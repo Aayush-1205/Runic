@@ -1,0 +1,27 @@
+// Phase 0: Message window + native Shell_NotifyIconW tray menu
+GetModuleHandleW
+RegisterClassExW
+UnregisterClassW
+CreateWindowExW
+DestroyWindow
+DefWindowProcW
+RegisterWindowMessageW
+PostMessageW
+SetForegroundWindow
+GetCursorPos
+LoadIconW
+Shell_NotifyIconW
+CreatePopupMenu
+AppendMenuW
+DestroyMenu
+TrackPopupMenuEx
+
+// Window messages & constants
+WM_NULL
+WM_APP
+WM_DESTROY
+WM_LBUTTONUP
+WM_RBUTTONUP
+WM_CONTEXTMENU
+WM_LBUTTONDBLCLK
+IDI_APPLICATION

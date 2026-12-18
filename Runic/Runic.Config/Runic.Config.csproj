@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Runic.Config</RootNamespace>
+    <AssemblyName>Runic.Config</AssemblyName>
+    <Description>JSON schema, defaults, validation, and debounced hot-reload for %APPDATA%\Runic\config.json.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Runic.Core\Runic.Core.csproj" />
+  </ItemGroup>
+</Project>

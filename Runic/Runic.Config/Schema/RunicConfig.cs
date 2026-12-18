@@ -1,0 +1,103 @@
+using System.Text.Json.Serialization;
+using Runic.Core.Models;
+
+namespace Runic.Config.Schema;
+
+public sealed record RunicConfig
+{
+    public int SchemaVersion { get; init; } = 1;
+    public GeneralConfig General { get; init; } = new();
+    public AppearanceConfig Appearance { get; init; } = new();
+    public TypographyConfig Typography { get; init; } = new();
+    public AnimationConfig Animation { get; init; } = new();
+    public RenderingConfig Rendering { get; init; } = new();
+    public ModulesConfig Modules { get; init; } = new();
+}
+
+public sealed record GeneralConfig
+{
+    [JsonConverter(typeof(JsonStringEnumConverter<BarAnchorMode>))]
+    public BarAnchorMode AnchorMode { get; init; } = BarAnchorMode.FloatingPill;
+
+    [JsonConverter(typeof(JsonStringEnumConverter<MonitorTargetMode>))]
+    public MonitorTargetMode MonitorTarget { get; init; } = MonitorTargetMode.Primary;
+
+    public float BarHeightDip { get; init; } = 34f;
+    public float TopOffsetDip { get; init; } = 8f;
+    public float HorizontalPaddingDip { get; init; } = 16f;
+    public float ZoneGapDip { get; init; } = 12f;
+    public bool StartWithWindows { get; init; }
+    public bool PauseOnBatterySaver { get; init; } = true;
+    public bool HideInFullscreen { get; init; } = true;
+    public OledHoverOnlyConfig OledHoverOnly { get; init; } = new();
+}
+
+public sealed record OledHoverOnlyConfig
+{
+    public bool Enabled { get; init; }
+    public int TriggerHeightPx { get; init; } = 4;
+    public int RevealDelayMs { get; init; } = 120;
+    public int HideDelayMs { get; init; } = 1500;
+}
+
+public sealed record AppearanceConfig
+{
+    public string ThemePreset { get; init; } = "Dark";
+    public bool FollowSystemTheme { get; init; } = true;
+
+    [JsonConverter(typeof(JsonStringEnumConverter<BackdropMode>))]
+    public BackdropMode BackdropMode { get; init; } = BackdropMode.LayeredTint;
+
+    public float PillCornerRadiusDip { get; init; } = 17f;
+    public string SurfaceTintHex { get; init; } = "#14161B";
+    public float SurfaceOpacity { get; init; } = 0.78f;
+    public string BorderColorHex { get; init; } = "#FFFFFF";
+    public float BorderOpacity { get; init; } = 0.14f;
+    public float BorderWidthDip { get; init; } = 1.0f;
+    public string TextPrimaryHex { get; init; } = "#F4F6FA";
+    public string TextSecondaryHex { get; init; } = "#A3ADBF";
+    public string AccentHex { get; init; } = "#6CA6FF";
+    public string AlertWarningHex { get; init; } = "#F5A524";
+    public string AlertCriticalHex { get; init; } = "#F31260";
+    public float BlurSigma { get; init; }
+}
+
+public sealed record TypographyConfig
+{
+    public string FontFamily { get; init; } = "Segoe UI Variable Text";
+    public float BaseFontSizeDip { get; init; } = 12.5f;
+    public int FontWeight { get; init; } = 500;
+    public bool UseTabularNumerals { get; init; } = true;
+}
+
+public sealed record AnimationConfig
+{
+    public bool RespectSystemReducedMotion { get; init; } = true;
+    public int MaxRefreshHz { get; init; } = 120;
+    public float SpringStiffness { get; init; } = 380f;
+    public float SpringDamping { get; init; } = 30f;
+    public float SpringMass { get; init; } = 1.0f;
+    public int HoverExpandDurationMs { get; init; } = 180;
+}
+
+public sealed record RenderingConfig
+{
+    [JsonConverter(typeof(JsonStringEnumConverter<RenderBackendMode>))]
+    public RenderBackendMode Backend { get; init; } = RenderBackendMode.SoftwareLayered;
+
+    public bool AllowD3DFallback { get; init; }
+}
+
+public sealed record ModulesConfig
+{
+    public IReadOnlyList<string> Enabled { get; init; } = ["debug.status"];
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true,
+    ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+    AllowTrailingCommas = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(RunicConfig))]
+internal sealed partial class RunicConfigJsonContext : JsonSerializerContext;

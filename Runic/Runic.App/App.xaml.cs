@@ -1,0 +1,108 @@
+using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Runic.App.Diagnostics;
+using Runic.App.Hosting;
+using Runic.Config;
+using Runic.Core.Contracts;
+using Runic.Core.Events;
+using Runic.Core.State;
+using Runic.Platform.Win32.NativeBridge;
+using Runic.Platform.Win32.Tray;
+
+namespace Runic.App;
+
+public partial class App : Application
+{
+    private const string SingleInstanceMutexName = @"Local\Runic.SingleInstance.Mutex";
+
+    private Mutex? _singleInstanceMutex;
+    private bool _ownsMutex;
+    private ServiceProvider? _serviceProvider;
+    private CrashGuards? _crashGuards;
+    private RunicHost? _host;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out _ownsMutex);
+        if (!_ownsMutex)
+        {
+            // Another Runic instance is already running for this user session.
+            Shutdown(0);
+            return;
+        }
+
+        ServiceCollection services = new();
+        ConfigureServices(services);
+        _serviceProvider = services.BuildServiceProvider();
+
+        _crashGuards = _serviceProvider.GetRequiredService<CrashGuards>();
+        _crashGuards.Install(this);
+
+        _host = _serviceProvider.GetRequiredService<RunicHost>();
+        _ = StartHostSafeAsync(_host, _serviceProvider.GetRequiredService<ILogger<App>>());
+    }
+
+    private async Task StartHostSafeAsync(RunicHost host, ILogger<App> logger)
+    {
+        try
+        {
+            await host.StartAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            logger.LogCritical(ex, "Fatal error during Runic host startup.");
+            _serviceProvider?.GetService<IAppBarCleanupGuard>()?.UnregisterAllSafe();
+            Shutdown(1);
+        }
+    }
+
+    private void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<ILoggerProvider, RollingFileLoggerProvider>();
+        services.AddLogging(builder =>
+        {
+            builder.ClearProviders();
+            builder.SetMinimumLevel(LogLevel.Information);
+        });
+
+        services.AddSingleton<Application>(this);
+
+        // Core services
+        services.AddSingleton<IEventBus, EventBus>();
+        services.AddSingleton<PriorityAlertQueue>();
+
+        // Config
+        services.AddSingleton<RunicConfigService>();
+        services.AddSingleton<IConfigService>(sp => sp.GetRequiredService<RunicConfigService>());
+
+        // Win32 platform & Rust-ready INativeEngine stubs
+        services.AddSingleton<ITrayIconService, NativeTrayIconService>();
+        services.AddSingleton<IAppBarCleanupGuard, NoOpAppBarCleanupGuard>();
+        services.AddSingleton<IAudioSpectrumProvider, StubAudioSpectrumProvider>();
+        services.AddSingleton<IScreenCaptureProvider, StubScreenCaptureProvider>();
+        services.AddSingleton<IHardwareSensorProvider, StubHardwareSensorProvider>();
+        services.AddSingleton<IFileConversionProvider, StubFileConversionProvider>();
+
+        // App orchestration & diagnostics
+        services.AddSingleton<CrashGuards>();
+        services.AddSingleton<RunicHost>();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _host?.Dispose();
+        _crashGuards?.Dispose();
+        _serviceProvider?.Dispose();
+
+        if (_ownsMutex && _singleInstanceMutex is not null)
+        {
+            _singleInstanceMutex.ReleaseMutex();
+        }
+
+        _singleInstanceMutex?.Dispose();
+        base.OnExit(e);
+    }
+}

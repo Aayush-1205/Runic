@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22000</TargetFramework>
+    <RootNamespace>Runic.App</RootNamespace>
+    <AssemblyName>Runic.App</AssemblyName>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>false</UseWindowsForms>
+    <PlatformTarget>$(Platform)</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Description>Composition root, WPF dispatcher host, single-instance mutex, crash guards, and tray orchestration for Runic.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Runic.Core\Runic.Core.csproj" />
+    <ProjectReference Include="..\Runic.Platform.Win32\Runic.Platform.Win32.csproj" />
+    <ProjectReference Include="..\Runic.Rendering\Runic.Rendering.csproj" />
+    <ProjectReference Include="..\Runic.Config\Runic.Config.csproj" />
+    <ProjectReference Include="..\Runic.Modules\Runic.Modules.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+</Project>

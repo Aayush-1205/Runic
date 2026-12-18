@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Runic.Modules</RootNamespace>
+    <AssemblyName>Runic.Modules</AssemblyName>
+    <Description>Plugin module container for Runic. Intentionally empty in foundation except DebugStatusModule proof-of-life (Phase 4).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Runic.Core\Runic.Core.csproj" />
+  </ItemGroup>
+</Project>

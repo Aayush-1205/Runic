@@ -1,0 +1,336 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.WindowsAndMessaging;
+using Runic.Core.Contracts;
+
+namespace Runic.Platform.Win32.Tray;
+
+/// <summary>
+/// Minimal native Win32 Shell_NotifyIconW tray host with zero WinForms dependency.
+/// Uses an unshown top-level HWND (not HWND_MESSAGE) so it receives Explorer's
+/// "TaskbarCreated" broadcast message and automatically re-adds the icon after restarts.
+/// Must be initialized and disposed on the UI thread pumping Win32 messages.
+/// </summary>
+public sealed class NativeTrayIconService : ITrayIconService
+{
+    private const string WindowClassName = "Runic.TrayHostWindow";
+    private const uint TrayIconId = 1;
+    private const uint CallbackMessage = PInvoke.WM_APP + 0x101;
+
+    private const nuint MenuIdTogglePause = 1001;
+    private const nuint MenuIdReloadConfig = 1002;
+    private const nuint MenuIdOpenConfigFolder = 1003;
+    private const nuint MenuIdExit = 1004;
+
+    private static NativeTrayIconService? s_instance;
+
+    private HWND _hwnd;
+    private HMODULE _module;
+    private HICON _icon;
+    private uint _wmTaskbarCreated;
+    private string _tooltip = "Runic";
+    private bool _isPaused;
+    private bool _iconAdded;
+    private bool _classRegistered;
+    private bool _disposed;
+
+    public event Action? TogglePauseRequested;
+    public event Action? ReloadConfigRequested;
+    public event Action? OpenConfigFolderRequested;
+    public event Action? ExitRequested;
+
+    public void Initialize(string tooltip)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (!_hwnd.IsNull)
+        {
+            SetTooltip(tooltip);
+            return;
+        }
+
+        _tooltip = string.IsNullOrWhiteSpace(tooltip) ? "Runic" : tooltip;
+        s_instance = this;
+
+        unsafe
+        {
+            _module = PInvoke.GetModuleHandle((PCWSTR)null);
+            _icon = PInvoke.LoadIcon(HINSTANCE.Null, PInvoke.IDI_APPLICATION);
+
+            fixed (char* taskbarMsg = "TaskbarCreated")
+            {
+                _wmTaskbarCreated = PInvoke.RegisterWindowMessage(new PCWSTR(taskbarMsg));
+            }
+
+            fixed (char* className = WindowClassName)
+            {
+                WNDCLASSEXW wc = new()
+                {
+                    cbSize = (uint)sizeof(WNDCLASSEXW),
+                    lpfnWndProc = &WndProc,
+                    hInstance = _module,
+                    lpszClassName = new PCWSTR(className),
+                };
+
+                ushort atom = PInvoke.RegisterClassEx(&wc);
+                if (atom == 0)
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to register Runic tray host window class.");
+                }
+
+                _classRegistered = true;
+
+                // Top-level invisible window (HWND.Null parent) ensures TaskbarCreated broadcasts arrive.
+                _hwnd = PInvoke.CreateWindowEx(
+                    WINDOW_EX_STYLE.WS_EX_TOOLWINDOW | WINDOW_EX_STYLE.WS_EX_NOACTIVATE,
+                    new PCWSTR(className),
+                    new PCWSTR(className),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND.Null,
+                    HMENU.Null,
+                    _module,
+                    null);
+            }
+
+            if (_hwnd.IsNull)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Runic tray host window.");
+            }
+        }
+
+        TryAddOrUpdateIcon(add: true);
+    }
+
+    public void SetPaused(bool isPaused)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isPaused = isPaused;
+        SetTooltip(_isPaused ? "Runic (Paused)" : "Runic");
+    }
+
+    public void SetTooltip(string tooltip)
+    {
+        if (_disposed || _hwnd.IsNull)
+        {
+            return;
+        }
+
+        _tooltip = string.IsNullOrWhiteSpace(tooltip) ? "Runic" : tooltip;
+        TryAddOrUpdateIcon(add: !_iconAdded);
+    }
+
+    private void TryAddOrUpdateIcon(bool add)
+    {
+        unsafe
+        {
+            NOTIFYICONDATAW data = new()
+            {
+                cbSize = (uint)sizeof(NOTIFYICONDATAW),
+                hWnd = _hwnd,
+                uID = TrayIconId,
+                uFlags = NOTIFY_ICON_DATA_FLAGS.NIF_MESSAGE
+                       | NOTIFY_ICON_DATA_FLAGS.NIF_ICON
+                       | NOTIFY_ICON_DATA_FLAGS.NIF_TIP,
+                uCallbackMessage = CallbackMessage,
+                hIcon = _icon,
+            };
+
+            Span<char> tipSpan = data.szTip.AsSpan();
+            tipSpan.Clear();
+            ReadOnlySpan<char> source = _tooltip.AsSpan(0, Math.Min(_tooltip.Length, tipSpan.Length - 1));
+            source.CopyTo(tipSpan);
+
+            NOTIFY_ICON_MESSAGE message = add ? NOTIFY_ICON_MESSAGE.NIM_ADD : NOTIFY_ICON_MESSAGE.NIM_MODIFY;
+            if (PInvoke.Shell_NotifyIcon(message, &data))
+            {
+                _iconAdded = true;
+            }
+        }
+    }
+
+    private void RemoveIcon()
+    {
+        if (!_iconAdded || _hwnd.IsNull)
+        {
+            return;
+        }
+
+        unsafe
+        {
+            NOTIFYICONDATAW data = new()
+            {
+                cbSize = (uint)sizeof(NOTIFYICONDATAW),
+                hWnd = _hwnd,
+                uID = TrayIconId,
+            };
+
+            _ = PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_DELETE, &data);
+            _iconAdded = false;
+        }
+    }
+
+    private void ShowContextMenu()
+    {
+        HMENU menu = PInvoke.CreatePopupMenu();
+        if (menu.IsNull)
+        {
+            return;
+        }
+
+        try
+        {
+            AppendMenuString(
+                menu,
+                _isPaused ? "Resume Runic" : "Pause Runic",
+                MenuIdTogglePause,
+                _isPaused ? MENU_ITEM_FLAGS.MF_CHECKED : MENU_ITEM_FLAGS.MF_UNCHECKED);
+            AppendMenuString(menu, "Reload Config", MenuIdReloadConfig);
+            AppendMenuString(menu, "Open Config Folder", MenuIdOpenConfigFolder);
+            AppendSeparator(menu);
+            AppendMenuString(menu, "Exit", MenuIdExit);
+
+            unsafe
+            {
+                POINT pt = default;
+                if (!PInvoke.GetCursorPos(&pt))
+                {
+                    return;
+                }
+
+                // Required per Win32 KB135788 so clicking outside dismisses the tray popup menu.
+                _ = PInvoke.SetForegroundWindow(_hwnd);
+
+                const uint flags = (uint)(
+                    TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD
+                    | TRACK_POPUP_MENU_FLAGS.TPM_NONOTIFY
+                    | TRACK_POPUP_MENU_FLAGS.TPM_RIGHTBUTTON);
+
+                int commandId = PInvoke.TrackPopupMenuEx(menu, flags, pt.X, pt.Y, _hwnd, null).Value;
+
+                _ = PInvoke.PostMessage(_hwnd, PInvoke.WM_NULL, default, default);
+
+                DispatchMenuCommand((nuint)commandId);
+            }
+        }
+        finally
+        {
+            _ = PInvoke.DestroyMenu(menu);
+        }
+    }
+
+    private void DispatchMenuCommand(nuint commandId)
+    {
+        switch (commandId)
+        {
+            case MenuIdTogglePause:
+                TogglePauseRequested?.Invoke();
+                break;
+            case MenuIdReloadConfig:
+                ReloadConfigRequested?.Invoke();
+                break;
+            case MenuIdOpenConfigFolder:
+                OpenConfigFolderRequested?.Invoke();
+                break;
+            case MenuIdExit:
+                ExitRequested?.Invoke();
+                break;
+        }
+    }
+
+    private static void AppendMenuString(
+        HMENU menu,
+        string label,
+        nuint itemId,
+        MENU_ITEM_FLAGS extraFlags = 0)
+    {
+        unsafe
+        {
+            fixed (char* ptr = label)
+            {
+                _ = PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING | extraFlags, itemId, new PCWSTR(ptr));
+            }
+        }
+    }
+
+    private static void AppendSeparator(HMENU menu)
+    {
+        unsafe
+        {
+            _ = PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, (PCWSTR)null);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
+    {
+        NativeTrayIconService? self = s_instance;
+        if (self is not null && !self._disposed)
+        {
+            if (self._wmTaskbarCreated != 0 && msg == self._wmTaskbarCreated)
+            {
+                self._iconAdded = false;
+                self.TryAddOrUpdateIcon(add: true);
+                return new LRESULT(0);
+            }
+
+            if (msg == CallbackMessage)
+            {
+                uint mouseEvent = (uint)(lParam.Value & 0xFFFF);
+                if (mouseEvent is PInvoke.WM_RBUTTONUP or PInvoke.WM_CONTEXTMENU or PInvoke.WM_LBUTTONUP)
+                {
+                    self.ShowContextMenu();
+                    return new LRESULT(0);
+                }
+            }
+        }
+
+        return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        RemoveIcon();
+
+        if (!_hwnd.IsNull)
+        {
+            _ = PInvoke.DestroyWindow(_hwnd);
+            _hwnd = HWND.Null;
+        }
+
+        if (_classRegistered)
+        {
+            unsafe
+            {
+                fixed (char* className = WindowClassName)
+                {
+                    _ = PInvoke.UnregisterClass(new PCWSTR(className), _module);
+                }
+            }
+
+            _classRegistered = false;
+        }
+
+        if (ReferenceEquals(s_instance, this))
+        {
+            s_instance = null;
+        }
+    }
+}

@@ -44,7 +44,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
     {
         ArgumentNullException.ThrowIfNull(mediaService);
         _mediaService = mediaService;
-        _requestPopoverInvalidate = requestPopoverInvalidate ?? static () => { };
+       _requestPopoverInvalidate = requestPopoverInvalidate ?? (() => { });
     }
 
     public void Initialize(IModuleContext context)

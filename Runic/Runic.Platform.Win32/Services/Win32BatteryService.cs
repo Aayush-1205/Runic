@@ -109,7 +109,7 @@ public sealed class Win32BatteryService : IBatteryService
 
             int percent = sps.BatteryLifePercent == UnknownByte
                 ? 0
-                : Math.Clamp(sps.BatteryLifePercent, 0, 100);
+                : Math.Clamp((int)sps.BatteryLifePercent, 0, 100);
             bool isCharging = sps.BatteryFlag != UnknownByte && (sps.BatteryFlag & BatteryFlagCharging) != 0;
             TimeSpan? remaining = sps.BatteryLifeTime != uint.MaxValue
                 ? TimeSpan.FromSeconds(sps.BatteryLifeTime)

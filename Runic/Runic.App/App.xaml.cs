@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -11,6 +12,9 @@ using Runic.Platform.Win32.NativeBridge;
 using Runic.Platform.Win32.Tray;
 
 namespace Runic.App;
+
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "_singleInstanceMutex is explicitly disposed in OnExit.")]
 
 public partial class App : Application
 {

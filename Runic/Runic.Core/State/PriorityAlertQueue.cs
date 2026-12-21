@@ -2,10 +2,10 @@ using Runic.Core.Models;
 
 namespace Runic.Core.State;
 
-/// <summary>
-/// Thread-safe priority preemption queue for center-zone alerts and live activities.
-/// Ordered by (Priority desc, EnqueuedAt asc) with TTL expiry and ReplaceKey deduplication.
-/// </summary>
+using System.Diagnostics.CodeAnalysis;
+
+[SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
+    Justification = "Represents a domain-specific alert preemption queue rather than a generic collection.")]
 public sealed class PriorityAlertQueue
 {
     private readonly Lock _gate = new();

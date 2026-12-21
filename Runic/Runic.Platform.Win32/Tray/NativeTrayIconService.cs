@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -203,7 +204,7 @@ public sealed class NativeTrayIconService : ITrayIconService
 
             unsafe
             {
-                POINT pt = default;
+                Point pt = default;
                 if (!PInvoke.GetCursorPos(&pt))
                 {
                     return;

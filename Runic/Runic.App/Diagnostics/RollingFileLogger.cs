@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -148,7 +149,7 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
             }
 
             string message = formatter(state, exception);
-            string timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
+            string timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
             string line = $"{timestamp} [{logLevel,-11}] [{categoryName}] {message}";
 
             if (exception is not null)

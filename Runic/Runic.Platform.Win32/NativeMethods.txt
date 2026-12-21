@@ -89,5 +89,12 @@ WM_SETTINGCHANGE
 IDI_APPLICATION
 HWND_TOPMOST
 
+// Phase 5: Native popover outside-click hook & temporary keyboard focus
+SetWindowsHookExW
+UnhookWindowsHookEx
+CallNextHookEx
+MSLLHOOKSTRUCT
+SetFocus
+
 // Explicit enum flags used where Win32 metadata types parameters as uint
 TRACK_POPUP_MENU_FLAGS

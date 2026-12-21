@@ -71,6 +71,122 @@ public sealed class SkiaRenderContext : IRenderContext
         _canvas.DrawCircle(centerX, centerY, radius, paint);
     }
 
+    public void DrawRoundedRectStroke(RectF bounds, float radius, float strokeWidthPx, string colorHex, float opacity)
+    {
+        if (bounds.IsEmpty || opacity <= 0f || strokeWidthPx <= 0f)
+        {
+            return;
+        }
+
+        byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255f), 0, 255);
+        SKColor color = ThemePainter.ParseColor(colorHex, SKColors.White).WithAlpha(alpha);
+        float half = strokeWidthPx * 0.5f;
+        SKRect rect = new(bounds.X + half, bounds.Y + half, bounds.Right - half, bounds.Bottom - half);
+
+        using SKPaint paint = new()
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = strokeWidthPx,
+            Color = color,
+        };
+
+        _canvas.DrawRoundRect(rect, radius, radius, paint);
+    }
+
+    public void DrawLine(float x1, float y1, float x2, float y2, float strokeWidthPx, string colorHex, float opacity)
+    {
+        if (opacity <= 0f || strokeWidthPx <= 0f)
+        {
+            return;
+        }
+
+        byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255f), 0, 255);
+        SKColor color = ThemePainter.ParseColor(colorHex, SKColors.White).WithAlpha(alpha);
+
+        using SKPaint paint = new()
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = strokeWidthPx,
+            StrokeCap = SKStrokeCap.Round,
+            Color = color,
+        };
+
+        _canvas.DrawLine(x1, y1, x2, y2, paint);
+    }
+
+    public void DrawPolygon(ReadOnlySpan<float> xyPoints, string colorHex, float opacity, bool fill = true, float strokeWidthPx = 1f)
+    {
+        if (xyPoints.Length < 4 || opacity <= 0f)
+        {
+            return;
+        }
+
+        using SKPath path = new();
+        path.MoveTo(xyPoints[0], xyPoints[1]);
+        for (int i = 2; i + 1 < xyPoints.Length; i += 2)
+        {
+            path.LineTo(xyPoints[i], xyPoints[i + 1]);
+        }
+
+        if (fill)
+        {
+            path.Close();
+        }
+
+        byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255f), 0, 255);
+        SKColor color = ThemePainter.ParseColor(colorHex, SKColors.White).WithAlpha(alpha);
+
+        using SKPaint paint = new()
+        {
+            IsAntialias = true,
+            Style = fill ? SKPaintStyle.Fill : SKPaintStyle.Stroke,
+            StrokeWidth = strokeWidthPx,
+            StrokeJoin = SKStrokeJoin.Round,
+            StrokeCap = SKStrokeCap.Round,
+            Color = color,
+        };
+
+        _canvas.DrawPath(path, paint);
+    }
+
+    public void DrawImageRounded(string cacheKey, byte[] imageBytes, RectF bounds, float radius, float opacity)
+    {
+        if (bounds.IsEmpty || opacity <= 0f || imageBytes is null || imageBytes.Length == 0)
+        {
+            return;
+        }
+
+        SKImage? image = _painter.GetOrDecodeImage(cacheKey, imageBytes);
+        if (image is null)
+        {
+            return;
+        }
+
+        SKRect dest = new(bounds.X, bounds.Y, bounds.Right, bounds.Bottom);
+        using SKRoundRect clipRect = new(dest, radius, radius);
+        int save = _canvas.Save();
+        _canvas.ClipRoundRect(clipRect, SKClipOperation.Intersect, antialias: true);
+
+        // Center-crop square/aspect fill without stretching artwork.
+        float srcAspect = (float)image.Width / Math.Max(1, image.Height);
+        float dstAspect = bounds.Width / Math.Max(1f, bounds.Height);
+        SKRect src = srcAspect > dstAspect
+            ? new SKRect((image.Width - (image.Height * dstAspect)) * 0.5f, 0f, (image.Width + (image.Height * dstAspect)) * 0.5f, image.Height)
+            : new SKRect(0f, (image.Height - (image.Width / dstAspect)) * 0.5f, image.Width, (image.Height + (image.Width / dstAspect)) * 0.5f);
+
+        byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255f), 0, 255);
+        using SKPaint paint = new()
+        {
+            IsAntialias = true,
+            Color = SKColors.White.WithAlpha(alpha),
+        };
+
+        _canvas.DrawImage(image, src, dest, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+        _canvas.RestoreToCount(save);
+    }
+
     public float MeasureTextWidth(string text, float fontSizeDip, int fontWeight, bool tabularNumerals)
     {
         if (string.IsNullOrEmpty(text))

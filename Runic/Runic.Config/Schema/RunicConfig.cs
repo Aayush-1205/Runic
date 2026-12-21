@@ -12,6 +12,8 @@ public sealed record RunicConfig
     public TypographyConfig Typography { get; init; } = new();
     public AnimationConfig Animation { get; init; } = new();
     public RenderingConfig Rendering { get; init; } = new();
+    public LayoutConfig Layout { get; init; } = new();
+    public PopoverConfig Popover { get; init; } = new();
     public ModulesConfig Modules { get; init; } = new();
 }
 
@@ -89,9 +91,26 @@ public sealed record RenderingConfig
     public bool AllowD3DFallback { get; init; }
 }
 
+public sealed record LayoutConfig
+{
+    public IReadOnlyList<string> Left { get; init; } = [];
+    public IReadOnlyList<string> Center { get; init; } = ["runic.media"];
+    public IReadOnlyList<string> Right { get; init; } = ["runic.system", "runic.clock"];
+}
+
+public sealed record PopoverConfig
+{
+    public float GapDip { get; init; } = 6f;
+    public float CornerRadiusDip { get; init; } = 14f;
+    public float PaddingDip { get; init; } = 14f;
+    public float MaxWidthDip { get; init; } = 360f;
+    public float MaxHeightDip { get; init; } = 480f;
+    public bool CloseOnOutsideClick { get; init; } = true;
+}
+
 public sealed record ModulesConfig
 {
-    public IReadOnlyList<string> Enabled { get; init; } = ["debug.status"];
+    public IReadOnlyList<string> Enabled { get; init; } = ["runic.media", "runic.system", "runic.clock"];
     public ModuleSettingsCollection Settings { get; init; } = new();
 }
 
@@ -101,6 +120,15 @@ public sealed record ModuleSettingsCollection
 {
     [JsonPropertyName("debug.status")]
     public DebugStatusSettings DebugStatus { get; init; } = new();
+
+    [JsonPropertyName("runic.clock")]
+    public ClockSettings Clock { get; init; } = new();
+
+    [JsonPropertyName("runic.system")]
+    public SystemSettings System { get; init; } = new();
+
+    [JsonPropertyName("runic.media")]
+    public MediaSettings Media { get; init; } = new();
 }
 
 public sealed record DebugStatusSettings
@@ -109,6 +137,24 @@ public sealed record DebugStatusSettings
     public bool ShowRamOnHover { get; init; } = true;
     public bool ShowFpsOnHover { get; init; } = true;
     public int SampleIntervalMs { get; init; } = 1000;
+}
+
+public sealed record ClockSettings
+{
+    public bool ShowSeconds { get; init; }
+    public bool Use24Hour { get; init; } = true;
+    public bool ShowDate { get; init; }
+}
+
+public sealed record SystemSettings
+{
+    public int VolumeScrollStepPercent { get; init; } = 2;
+}
+
+public sealed record MediaSettings
+{
+    public float MaxWidthDip { get; init; } = 220f;
+    public bool NotifyOnTrackChange { get; init; }
 }
 
 [JsonSourceGenerationOptions(

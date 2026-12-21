@@ -33,6 +33,8 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
     private const uint SpiSetWorkArea = 0x002F;
 
     private static readonly Guid s_powerSavingStatusGuid = new("E00958C0-C213-4ACE-AC77-FECCED2EEEA5");
+    private static readonly Guid s_acDcPowerSourceGuid = new("5D3E9A59-E9D5-4B00-A6BD-FF34FF516548");
+    private static readonly Guid s_batteryPercentageGuid = new("A7AD8041-B45A-4CAE-87A3-EECBB468A9E1");
     private static SystemLifecycleWatcher? s_instance;
 
     private readonly Lock _stateGate = new();
@@ -41,12 +43,15 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
     private HWND _hwnd;
     private HMODULE _module;
     private HPOWERNOTIFY _powerNotifyHandle;
+    private HPOWERNOTIFY _acDcNotifyHandle;
+    private HPOWERNOTIFY _batteryPctNotifyHandle;
     private bool _wtsRegistered;
     private bool _classRegistered;
     private bool _disposed;
 
     public event EventHandler<SystemPowerState>? PowerStateChanged;
     public event Action<OverlaySystemEventKind>? EnvironmentChanged;
+    public event Action? BatteryStatusChanged;
 
     public SystemPowerState PowerState
     {
@@ -119,6 +124,18 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
             _powerNotifyHandle = PInvoke.RegisterPowerSettingNotification(
                 new HANDLE(_hwnd.Value),
                 &powerGuid,
+                0);
+
+            Guid acDcGuid = s_acDcPowerSourceGuid;
+            _acDcNotifyHandle = PInvoke.RegisterPowerSettingNotification(
+                new HANDLE(_hwnd.Value),
+                &acDcGuid,
+                0);
+
+            Guid pctGuid = s_batteryPercentageGuid;
+            _batteryPctNotifyHandle = PInvoke.RegisterPowerSettingNotification(
+                new HANDLE(_hwnd.Value),
+                &pctGuid,
                 0);
 
             SYSTEM_POWER_STATUS sps = default;
@@ -198,6 +215,11 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
                                     : (*dataPtr != 0);
                                 self.UpdatePowerState(s => s with { IsBatterySaverActive = active });
                             }
+                            else if (setting->PowerSetting == s_acDcPowerSourceGuid
+                                  || setting->PowerSetting == s_batteryPercentageGuid)
+                            {
+                                self.BatteryStatusChanged?.Invoke();
+                            }
                         }
                     }
 
@@ -234,6 +256,18 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
         {
             _ = PInvoke.UnregisterPowerSettingNotification(_powerNotifyHandle);
             _powerNotifyHandle = default;
+        }
+
+        if (!_acDcNotifyHandle.IsNull)
+        {
+            _ = PInvoke.UnregisterPowerSettingNotification(_acDcNotifyHandle);
+            _acDcNotifyHandle = default;
+        }
+
+        if (!_batteryPctNotifyHandle.IsNull)
+        {
+            _ = PInvoke.UnregisterPowerSettingNotification(_batteryPctNotifyHandle);
+            _batteryPctNotifyHandle = default;
         }
 
         if (_wtsRegistered && !_hwnd.IsNull)

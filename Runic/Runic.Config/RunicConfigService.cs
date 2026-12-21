@@ -296,6 +296,21 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 SpringMass = Math.Clamp(cfg.Animation.SpringMass, 0.1f, 10f),
                 HoverExpandDurationMs = Math.Clamp(cfg.Animation.HoverExpandDurationMs, 0, 1000),
             },
+            Layout = (cfg.Layout ?? new LayoutConfig()) with
+            {
+                Left = cfg.Layout?.Left ?? [],
+                Center = cfg.Layout?.Center ?? [],
+                Right = cfg.Layout?.Right ?? [],
+            },
+            Popover = (cfg.Popover ?? new PopoverConfig()) with
+            {
+                GapDip = Math.Clamp(cfg.Popover?.GapDip ?? 6f, 0f, 32f),
+                CornerRadiusDip = Math.Clamp(cfg.Popover?.CornerRadiusDip ?? 14f, 0f, 32f),
+                PaddingDip = Math.Clamp(cfg.Popover?.PaddingDip ?? 14f, 0f, 48f),
+                MaxWidthDip = Math.Clamp(cfg.Popover?.MaxWidthDip ?? 360f, 180f, 960f),
+                MaxHeightDip = Math.Clamp(cfg.Popover?.MaxHeightDip ?? 480f, 120f, 960f),
+                CloseOnOutsideClick = cfg.Popover?.CloseOnOutsideClick ?? true,
+            },
             Modules = cfg.Modules with
             {
                 Enabled = cfg.Modules.Enabled ?? [],
@@ -304,6 +319,15 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     DebugStatus = (cfg.Modules.Settings?.DebugStatus ?? new DebugStatusSettings()) with
                     {
                         SampleIntervalMs = Math.Clamp(cfg.Modules.Settings?.DebugStatus.SampleIntervalMs ?? 1000, 250, 10000),
+                    },
+                    Clock = cfg.Modules.Settings?.Clock ?? new ClockSettings(),
+                    System = (cfg.Modules.Settings?.System ?? new SystemSettings()) with
+                    {
+                        VolumeScrollStepPercent = Math.Clamp(cfg.Modules.Settings?.System.VolumeScrollStepPercent ?? 2, 1, 20),
+                    },
+                    Media = (cfg.Modules.Settings?.Media ?? new MediaSettings()) with
+                    {
+                        MaxWidthDip = Math.Clamp(cfg.Modules.Settings?.Media.MaxWidthDip ?? 220f, 100f, 480f),
                     },
                 },
             },

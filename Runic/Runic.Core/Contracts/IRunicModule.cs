@@ -11,9 +11,22 @@ public interface IRenderContext
     float DpiScale { get; }
     ThemeTokens Tokens { get; }
     void DrawRoundedRect(RectF bounds, float radius, string colorHex, float opacity);
+    void DrawRoundedRectStroke(RectF bounds, float radius, float strokeWidthPx, string colorHex, float opacity);
     void DrawCircle(float centerX, float centerY, float radius, string colorHex, float opacity);
+    void DrawLine(float x1, float y1, float x2, float y2, float strokeWidthPx, string colorHex, float opacity);
+    void DrawPolygon(ReadOnlySpan<float> xyPoints, string colorHex, float opacity, bool fill = true, float strokeWidthPx = 1f);
+    void DrawImageRounded(string cacheKey, byte[] imageBytes, RectF bounds, float radius, float opacity);
     float MeasureTextWidth(string text, float fontSizeDip, int fontWeight, bool tabularNumerals);
     void DrawText(string text, float x, float centerY, string colorHex, float opacity, float fontSizeDip, int fontWeight, bool tabularNumerals);
+}
+
+/// <summary>
+/// Optional interface implemented by modules that expose a clickable popover panel.
+/// </summary>
+public interface IPopoverModule
+{
+    string PopoverOwnerId { get; }
+    IPopoverContent CreatePopoverContent();
 }
 
 /// <summary>

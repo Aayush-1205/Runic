@@ -32,6 +32,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private const nint MaNoActivate = 3;
     private const uint SpiSetWorkArea = 0x002F;
     private const uint WmMouseLeave = 0x02A3;
+    private const uint WmMouseWheel = 0x020A;
     private static readonly HWND HwndTopmost = new((nint)(-1));
 
     private static readonly Lock s_classGate = new();
@@ -532,6 +533,19 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                     }
 
                     return new LRESULT(0);
+
+                case WmMouseWheel:
+                {
+                    if (self._visible)
+                    {
+                        int delta = unchecked((short)((wParam.Value >> 16) & 0xFFFF));
+                        int localX = GetXLParam(lParam) - self._windowBounds.X;
+                        int localY = GetYLParam(lParam) - self._windowBounds.Y;
+                        self.PointerEvent?.Invoke(new PointerInput(PointerEventKind.Wheel, localX, localY, -1, delta, false, false, false));
+                    }
+
+                    return new LRESULT(0);
+                }
 
                 case AppBarController.AppBarCallbackMessage:
                     if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)

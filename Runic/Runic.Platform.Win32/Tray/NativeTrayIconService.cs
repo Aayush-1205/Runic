@@ -26,9 +26,10 @@ public sealed class NativeTrayIconService : ITrayIconService
     private const nuint MenuIdTogglePause = 1001;
     private const nuint MenuIdSwitchAnchorMode = 1002;
     private const nuint MenuIdTriggerTestAlert = 1003;
-    private const nuint MenuIdReloadConfig = 1004;
-    private const nuint MenuIdOpenConfigFolder = 1005;
-    private const nuint MenuIdExit = 1006;
+    private const nuint MenuIdTestPopover = 1004;
+    private const nuint MenuIdReloadConfig = 1005;
+    private const nuint MenuIdOpenConfigFolder = 1006;
+    private const nuint MenuIdExit = 1007;
 
     private static NativeTrayIconService? s_instance;
 
@@ -46,6 +47,7 @@ public sealed class NativeTrayIconService : ITrayIconService
     public event Action? TogglePauseRequested;
     public event Action? SwitchAnchorModeRequested;
     public event Action? TriggerTestAlertRequested;
+    public event Action? TestPopoverRequested;
     public event Action? ReloadConfigRequested;
     public event Action? OpenConfigFolderRequested;
     public event Action? ExitRequested;
@@ -218,6 +220,7 @@ public sealed class NativeTrayIconService : ITrayIconService
                 _anchorMode == BarAnchorMode.FloatingPill ? "Switch to Docked AppBar" : "Switch to Floating Pill",
                 MenuIdSwitchAnchorMode);
             AppendMenuString(menu, "Trigger Test Alert", MenuIdTriggerTestAlert);
+            AppendMenuString(menu, "Test Popover", MenuIdTestPopover);
             AppendSeparator(menu);
             AppendMenuString(menu, "Reload Config", MenuIdReloadConfig);
             AppendMenuString(menu, "Open Config Folder", MenuIdOpenConfigFolder);
@@ -265,6 +268,9 @@ public sealed class NativeTrayIconService : ITrayIconService
                 break;
             case MenuIdTriggerTestAlert:
                 TriggerTestAlertRequested?.Invoke();
+                break;
+            case MenuIdTestPopover:
+                TestPopoverRequested?.Invoke();
                 break;
             case MenuIdReloadConfig:
                 ReloadConfigRequested?.Invoke();

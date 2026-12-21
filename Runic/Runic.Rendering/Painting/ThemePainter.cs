@@ -9,9 +9,46 @@ namespace Runic.Rendering.Painting;
 /// </summary>
 public sealed class ThemePainter : IDisposable
 {
+    private const int MaxCachedImages = 8;
+
     private readonly Dictionary<(string Family, int Weight), SKTypeface> _typefaceCache = [];
     private readonly Dictionary<(string Family, int Weight, int SizeTenths), float> _digitAdvanceCache = [];
+    private readonly Dictionary<string, SKImage> _imageCache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _imageCacheOrder = [];
     private bool _disposed;
+
+    public SKImage? GetOrDecodeImage(string cacheKey, byte[] imageBytes)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (string.IsNullOrEmpty(cacheKey) || imageBytes.Length == 0)
+        {
+            return null;
+        }
+
+        if (_imageCache.TryGetValue(cacheKey, out SKImage? cached))
+        {
+            return cached;
+        }
+
+        SKImage? decoded = SKImage.FromEncodedData(imageBytes);
+        if (decoded is null)
+        {
+            return null;
+        }
+
+        while (_imageCache.Count >= MaxCachedImages && _imageCacheOrder.Count > 0)
+        {
+            string oldest = _imageCacheOrder.Dequeue();
+            if (_imageCache.Remove(oldest, out SKImage? evicted))
+            {
+                evicted.Dispose();
+            }
+        }
+
+        _imageCache[cacheKey] = decoded;
+        _imageCacheOrder.Enqueue(cacheKey);
+        return decoded;
+    }
 
     public SKTypeface GetTypeface(string familyName, int fontWeight)
     {
@@ -299,5 +336,13 @@ public sealed class ThemePainter : IDisposable
 
         _typefaceCache.Clear();
         _digitAdvanceCache.Clear();
+
+        foreach (SKImage img in _imageCache.Values)
+        {
+            img.Dispose();
+        }
+
+        _imageCache.Clear();
+        _imageCacheOrder.Clear();
     }
 }

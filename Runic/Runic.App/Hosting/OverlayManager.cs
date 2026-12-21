@@ -7,7 +7,10 @@ using Runic.Config.Schema;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Core.State;
+using Runic.Modules.ClockModule;
 using Runic.Modules.DebugStatusModule;
+using Runic.Modules.MediaModule;
+using Runic.Modules.SystemModule;
 using Runic.Platform.Win32.AppBar;
 using Runic.Platform.Win32.Windowing;
 using Runic.Rendering.Animation;
@@ -39,6 +42,11 @@ public sealed class OverlayManager : IDisposable
     private readonly IThemeProvider _themeProvider;
     private readonly PriorityAlertQueue _alertQueue;
     private readonly ThemePainter _themePainter;
+    private readonly IMediaService _mediaService;
+    private readonly IAudioService _audioService;
+    private readonly INetworkService _networkService;
+    private readonly IBatteryService _batteryService;
+    private readonly IPrivacyIndicatorService _privacyService;
     private readonly Dispatcher _dispatcher;
 
     private readonly DispatcherTimer _envDebounceTimer;
@@ -46,6 +54,10 @@ public sealed class OverlayManager : IDisposable
     private readonly DispatcherTimer _alertExpiryTimer;
     private readonly ZeroIdleRenderScheduler _scheduler;
     private readonly List<OverlayInstance> _instances = [];
+
+    public event Action<MonitorSnapshot, RectI>? DebugModuleClicked;
+    public event Action<IPopoverModule, MonitorSnapshot, RectI>? PopoverModuleRequested;
+    public event Action? MediaPopoverInvalidateRequested;
 
     private BarAnchorMode _activeAnchorMode;
     private bool _isPaused;
@@ -66,6 +78,11 @@ public sealed class OverlayManager : IDisposable
         IThemeProvider themeProvider,
         PriorityAlertQueue alertQueue,
         ThemePainter themePainter,
+        IMediaService mediaService,
+        IAudioService audioService,
+        INetworkService networkService,
+        IBatteryService batteryService,
+        IPrivacyIndicatorService privacyService,
         Application application)
     {
         _logger = logger;
@@ -75,6 +92,11 @@ public sealed class OverlayManager : IDisposable
         _themeProvider = themeProvider;
         _alertQueue = alertQueue;
         _themePainter = themePainter;
+        _mediaService = mediaService;
+        _audioService = audioService;
+        _networkService = networkService;
+        _batteryService = batteryService;
+        _privacyService = privacyService;
         _dispatcher = application.Dispatcher;
 
         _scheduler = new ZeroIdleRenderScheduler(new WpfFrameClock(), OnRenderFrame);
@@ -490,35 +512,159 @@ public sealed class OverlayManager : IDisposable
 
     private void LoadModulesForInstance(OverlayInstance instance, RunicConfig config)
     {
-        IReadOnlyList<string> enabledIds = config.Modules.Enabled;
-        for (int i = 0; i < enabledIds.Count; i++)
-        {
-            string id = enabledIds[i];
-            if (string.Equals(id, DebugStatusModule.ModuleId, StringComparison.OrdinalIgnoreCase))
-            {
-                DebugStatusSettings s = config.Modules.Settings.DebugStatus;
-                Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["showSeconds"] = s.ShowSeconds ? "true" : "false",
-                    ["showRamOnHover"] = s.ShowRamOnHover ? "true" : "false",
-                    ["showFpsOnHover"] = s.ShowFpsOnHover ? "true" : "false",
-                    ["sampleIntervalMs"] = s.SampleIntervalMs.ToString(CultureInfo.InvariantCulture),
-                    ["baseFontSizeDip"] = config.Typography.BaseFontSizeDip.ToString(CultureInfo.InvariantCulture),
-                };
+        LayoutConfig layout = config.Layout;
+        bool hasExplicitLayout = layout.Left.Count > 0 || layout.Center.Count > 0 || layout.Right.Count > 0;
 
-                DebugStatusModule module = new();
-                HostModuleContext context = new(this, instance, settings);
-                module.Initialize(context);
-                instance.Modules.Add(module);
-            }
-            else
+        if (hasExplicitLayout)
+        {
+            LoadZoneList(instance, config, layout.Left, LayoutZone.Left);
+            LoadZoneList(instance, config, layout.Center, LayoutZone.Center);
+            LoadZoneList(instance, config, layout.Right, LayoutZone.Right);
+        }
+        else
+        {
+            IReadOnlyList<string> enabledIds = config.Modules.Enabled;
+            for (int i = 0; i < enabledIds.Count; i++)
             {
-                _logger.LogWarning("Skipping unrecognized module id '{ModuleId}' from config.json.", id);
+                TryAddModule(instance, config, enabledIds[i], overrideZone: null, order: i);
             }
         }
 
         instance.Modules.Sort(static (a, b) => a.Order.CompareTo(b.Order));
     }
+
+    private void LoadZoneList(OverlayInstance instance, RunicConfig config, IReadOnlyList<string> moduleIds, LayoutZone zone)
+    {
+        for (int i = 0; i < moduleIds.Count; i++)
+        {
+            TryAddModule(instance, config, moduleIds[i], zone, order: i);
+        }
+    }
+
+    private void TryAddModule(OverlayInstance instance, RunicConfig config, string id, LayoutZone? overrideZone, int order)
+    {
+        string baseFont = config.Typography.BaseFontSizeDip.ToString(CultureInfo.InvariantCulture);
+
+        if (string.Equals(id, ClockModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            ClockSettings s = config.Modules.Settings.Clock;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["showSeconds"] = s.ShowSeconds ? "true" : "false",
+                ["use24Hour"] = s.Use24Hour ? "true" : "false",
+                ["showDate"] = s.ShowDate ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            ClockModule module = new();
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, SystemStatusModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            SystemSettings s = config.Modules.Settings.System;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["volumeScrollStepPercent"] = s.VolumeScrollStepPercent.ToString(CultureInfo.InvariantCulture),
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            SystemStatusModule module = new(_audioService, _networkService, _batteryService, _privacyService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, MediaPillModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            MediaSettings s = config.Modules.Settings.Media;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["maxWidthDip"] = s.MaxWidthDip.ToString(CultureInfo.InvariantCulture),
+                ["notifyOnTrackChange"] = s.NotifyOnTrackChange ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            MediaPillModule module = new(_mediaService, OnMediaPopoverTickRequested);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, DebugStatusModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            DebugStatusSettings s = config.Modules.Settings.DebugStatus;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["showSeconds"] = s.ShowSeconds ? "true" : "false",
+                ["showRamOnHover"] = s.ShowRamOnHover ? "true" : "false",
+                ["showFpsOnHover"] = s.ShowFpsOnHover ? "true" : "false",
+                ["sampleIntervalMs"] = s.SampleIntervalMs.ToString(CultureInfo.InvariantCulture),
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            DebugStatusModule module = new();
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else
+        {
+            _logger.LogWarning("Skipping unrecognized module id '{ModuleId}' from config.json.", id);
+        }
+    }
+
+    private void OnMediaPopoverTickRequested()
+    {
+        if (!_disposed)
+        {
+            MediaPopoverInvalidateRequested?.Invoke();
+        }
+    }
+
+    public (MonitorSnapshot Monitor, RectI AnchorScreenRect) GetPrimaryAnchor()
+    {
+        OverlayInstance? target = null;
+        for (int i = 0; i < _instances.Count; i++)
+        {
+            if (_instances[i].Monitor.IsPrimary)
+            {
+                target = _instances[i];
+                break;
+            }
+        }
+
+        target ??= _instances.Count > 0 ? _instances[0] : null;
+        if (target is null)
+        {
+            MonitorSnapshot primary = _monitorProvider.GetPrimaryMonitor();
+            return (primary, RectI.Empty);
+        }
+
+        RectI win = target.Window.WindowBounds;
+        if (target.IsVisible == true)
+        {
+            string[] preferred = [ClockModule.ModuleId, SystemStatusModule.ModuleId, DebugStatusModule.ModuleId];
+            for (int i = 0; i < preferred.Length; i++)
+            {
+                if (target.LastPlacements.TryGetValue(preferred[i], out RectF modRect) && !modRect.IsEmpty)
+                {
+                    return (target.Monitor, ToScreenRect(win, modRect));
+                }
+            }
+
+            foreach (KeyValuePair<string, RectF> kvp in target.LastPlacements)
+            {
+                if (!kvp.Value.IsEmpty)
+                {
+                    return (target.Monitor, ToScreenRect(win, kvp.Value));
+                }
+            }
+        }
+
+        return (target.Monitor, target.IsVisible == true ? win : RectI.Empty);
+    }
+
+    private static RectI ToScreenRect(RectI windowBounds, RectF localRectPx) => new(
+        windowBounds.X + (int)MathF.Floor(localRectPx.X),
+        windowBounds.Y + (int)MathF.Floor(localRectPx.Y),
+        (int)MathF.Ceiling(localRectPx.Width),
+        (int)MathF.Ceiling(localRectPx.Height));
 
     private void ApplyVisibilityAndSuspension()
     {
@@ -553,7 +699,7 @@ public sealed class OverlayManager : IDisposable
                 {
                     for (int i = 0; i < instance.Modules.Count; i++)
                     {
-                        instance.Modules[i].OnResumed();
+                        instance.Modules[i].Module.OnResumed();
                     }
 
                     instance.NeedsPaint = true;
@@ -564,13 +710,15 @@ public sealed class OverlayManager : IDisposable
                     instance.OledHideTimer.Stop();
                     for (int i = 0; i < instance.Modules.Count; i++)
                     {
-                        instance.Modules[i].OnSuspended();
+                        instance.Modules[i].Module.OnSuspended();
                     }
                 }
             }
         }
 
-        _scheduler.SetSuspended(globallyHidden || !anyVisible);
+        bool suspended = globallyHidden || !anyVisible;
+        _privacyService.SetSuspended(suspended);
+        _scheduler.SetSuspended(suspended);
     }
 
     private void OnRenderFrame(float dtSeconds, RectI requestedDirty)
@@ -663,16 +811,16 @@ public sealed class OverlayManager : IDisposable
 
         for (int i = 0; i < instance.Modules.Count; i++)
         {
-            IRunicModule module = instance.Modules[i];
-            if (activeAlert is not null && module.Zone == LayoutZone.Center)
+            HostedModule hosted = instance.Modules[i];
+            if (activeAlert is not null && hosted.Zone == LayoutZone.Center)
             {
                 // Center-zone modules are preempted while an alert is active.
                 continue;
             }
 
-            ModuleSize measured = module.Measure(maxWidthDip, maxHeightDip, dpi);
-            layoutItems.Add(new ZoneLayoutItem(module.Id, module.Zone, measured));
-            moduleMap[module.Id] = module;
+            ModuleSize measured = hosted.Module.Measure(maxWidthDip, maxHeightDip, dpi);
+            layoutItems.Add(new ZoneLayoutItem(hosted.Module.Id, hosted.Zone, measured));
+            moduleMap[hosted.Module.Id] = hosted.Module;
         }
 
         float extraWidthDip = Math.Max(0f, hover * 16f);
@@ -821,9 +969,46 @@ public sealed class OverlayManager : IDisposable
             }
 
             _ = instance.PressSpring.SetTarget(1f);
-            ForwardPointerToModules(instance, input);
+
+            if (TryFindHitModule(instance, input.X, input.Y, out HostedModule? hit, out RectF hitRect))
+            {
+                PointerResult result = hit.Module.OnPointerEvent(input);
+                if (result.RequestRepaint)
+                {
+                    instance.NeedsPaint = true;
+                }
+
+                if (input.Button == 0 && _alertQueue.ActiveAlert is null)
+                {
+                    RectI anchor = ToScreenRect(instance.Window.WindowBounds, hitRect);
+                    if (hit.Module is IPopoverModule popoverModule)
+                    {
+                        PopoverModuleRequested?.Invoke(popoverModule, instance.Monitor, anchor);
+                    }
+                    else if (hit.Module is DebugStatusModule)
+                    {
+                        DebugModuleClicked?.Invoke(instance.Monitor, anchor);
+                    }
+                }
+            }
+
             instance.NeedsPaint = true;
             _scheduler.NotifyMotionStarted();
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Wheel)
+        {
+            if (TryFindHitModule(instance, input.X, input.Y, out HostedModule? hit, out _, padY: 6f))
+            {
+                PointerResult result = hit.Module.OnPointerEvent(input);
+                if (result.RequestRepaint)
+                {
+                    instance.NeedsPaint = true;
+                    _scheduler.InvalidateRect(RectI.Empty);
+                }
+            }
+
             return;
         }
 
@@ -839,17 +1024,54 @@ public sealed class OverlayManager : IDisposable
         ForwardPointerToModules(instance, input);
     }
 
-    private void ForwardPointerToModules(OverlayInstance instance, PointerInput input)
+    private bool TryFindHitModule(
+        OverlayInstance instance,
+        float x,
+        float y,
+        out HostedModule hitModule,
+        out RectF hitBoundsPx,
+        float padX = 4f,
+        float padY = 4f)
     {
         for (int i = 0; i < instance.Modules.Count; i++)
         {
-            IRunicModule module = instance.Modules[i];
-            if (_alertQueue.ActiveAlert is not null && module.Zone == LayoutZone.Center)
+            HostedModule hosted = instance.Modules[i];
+            if (_alertQueue.ActiveAlert is not null && hosted.Zone == LayoutZone.Center)
             {
                 continue;
             }
 
-            PointerResult result = module.OnPointerEvent(input);
+            if (instance.LastPlacements.TryGetValue(hosted.Module.Id, out RectF rect) && !rect.IsEmpty)
+            {
+                float minX = rect.X - padX;
+                float maxX = rect.Right + padX;
+                float minY = rect.Y - padY;
+                float maxY = rect.Bottom + padY;
+                if (x >= minX && x <= maxX && y >= minY && y <= maxY)
+                {
+                    hitModule = hosted;
+                    hitBoundsPx = rect;
+                    return true;
+                }
+            }
+        }
+
+        hitModule = null!;
+        hitBoundsPx = RectF.Empty;
+        return false;
+    }
+
+    private void ForwardPointerToModules(OverlayInstance instance, PointerInput input)
+    {
+        for (int i = 0; i < instance.Modules.Count; i++)
+        {
+            HostedModule hosted = instance.Modules[i];
+            if (_alertQueue.ActiveAlert is not null && hosted.Zone == LayoutZone.Center)
+            {
+                continue;
+            }
+
+            PointerResult result = hosted.Module.OnPointerEvent(input);
             if (result.RequestRepaint)
             {
                 instance.NeedsPaint = true;
@@ -1008,7 +1230,7 @@ public sealed class OverlayManager : IDisposable
 
         for (int i = 0; i < instance.Modules.Count; i++)
         {
-            ValueTask disposeTask = instance.Modules[i].DisposeAsync();
+            ValueTask disposeTask = instance.Modules[i].Module.DisposeAsync();
             if (!disposeTask.IsCompleted)
             {
                 disposeTask.AsTask().GetAwaiter().GetResult();
@@ -1071,6 +1293,8 @@ public sealed class OverlayManager : IDisposable
         public IDisposable EnqueueAlert(AlertItem alert) => owner._alertQueue.Enqueue(alert);
     }
 
+    private sealed record HostedModule(IRunicModule Module, LayoutZone Zone, int Order);
+
     private sealed class OverlayInstance(
         LayeredOverlayWindow window,
         SkiaOverlaySurfaceRenderer renderer,
@@ -1088,7 +1312,7 @@ public sealed class OverlayManager : IDisposable
         public SpringTrack PressSpring { get; } = pressSpring;
         public DispatcherTimer OledRevealTimer { get; } = oledRevealTimer;
         public DispatcherTimer OledHideTimer { get; } = oledHideTimer;
-        public List<IRunicModule> Modules { get; } = [];
+        public List<HostedModule> Modules { get; } = [];
         public Dictionary<string, RectF> LastPlacements { get; } = new(StringComparer.Ordinal);
         public bool IsOledRevealed { get; set; } = isOledRevealed;
         public bool IsPointerInside { get; set; }

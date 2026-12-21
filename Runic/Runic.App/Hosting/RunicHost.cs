@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using Microsoft.Extensions.Logging;
@@ -6,16 +7,22 @@ using Runic.Config;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Core.State;
+using Runic.Modules.DebugStatusModule;
 
 namespace Runic.App.Hosting;
 
 /// <summary>
-/// Phase 4 coordinator: loads and hot-watches config.json, wires IThemeProvider,
-/// native tray icon (including Trigger Test Alert), layered overlay module host,
-/// off-UI SetWinEventHook fullscreen detector, and session/power/battery-saver watcher.
+/// Phase 5 coordinator: loads and hot-watches config.json (including layout &amp; popover),
+/// wires IThemeProvider, event-driven OS services (Media/Audio/Battery/Network/Privacy),
+/// native tray icon (Trigger Test Alert + Test Popover), layered overlay module host,
+/// native popover host, off-UI SetWinEventHook fullscreen detector, and lifecycle watcher.
 /// </summary>
 public sealed class RunicHost : IDisposable
 {
+    private const string SnapshotPopoverOwnerId = "debug.status.popover";
+    private const string SystemPopoverOwnerId = "runic.system.quickcontrols";
+    private const string MediaPopoverOwnerId = "runic.media.nowplaying";
+
     private readonly ILogger<RunicHost> _logger;
     private readonly RunicConfigService _configService;
     private readonly IThemeProvider _themeProvider;
@@ -23,9 +30,16 @@ public sealed class RunicHost : IDisposable
     private readonly ITrayIconService _trayIconService;
     private readonly IAppBarCleanupGuard _appBarCleanupGuard;
     private readonly OverlayManager _overlayManager;
+    private readonly PopoverManager _popoverManager;
     private readonly IFullscreenDetector _fullscreenDetector;
     private readonly ISystemLifecycleWatcher _lifecycleWatcher;
+    private readonly IMediaService _mediaService;
+    private readonly IAudioService _audioService;
+    private readonly IBatteryService _batteryService;
+    private readonly INetworkService _networkService;
+    private readonly IPrivacyIndicatorService _privacyService;
     private readonly Application _application;
+    private readonly SystemSnapshotPopoverContent _snapshotPopover;
 
     private int _testAlertCounter;
     private bool _isPaused;
@@ -39,8 +53,14 @@ public sealed class RunicHost : IDisposable
         ITrayIconService trayIconService,
         IAppBarCleanupGuard appBarCleanupGuard,
         OverlayManager overlayManager,
+        PopoverManager popoverManager,
         IFullscreenDetector fullscreenDetector,
         ISystemLifecycleWatcher lifecycleWatcher,
+        IMediaService mediaService,
+        IAudioService audioService,
+        IBatteryService batteryService,
+        INetworkService networkService,
+        IPrivacyIndicatorService privacyService,
         Application application)
     {
         _logger = logger;
@@ -50,9 +70,22 @@ public sealed class RunicHost : IDisposable
         _trayIconService = trayIconService;
         _appBarCleanupGuard = appBarCleanupGuard;
         _overlayManager = overlayManager;
+        _popoverManager = popoverManager;
         _fullscreenDetector = fullscreenDetector;
         _lifecycleWatcher = lifecycleWatcher;
+        _mediaService = mediaService;
+        _audioService = audioService;
+        _batteryService = batteryService;
+        _networkService = networkService;
+        _privacyService = privacyService;
         _application = application;
+
+        _snapshotPopover = new SystemSnapshotPopoverContent(
+            () => _mediaService.Current,
+            () => _audioService.Current,
+            () => _batteryService.Current,
+            () => _networkService.Current,
+            () => _privacyService.Current);
     }
 
     public async Task StartAsync()
@@ -61,10 +94,10 @@ public sealed class RunicHost : IDisposable
 
         _themeProvider.ApplySystemTheme(isDarkMode: true, isHighContrast: SystemParameters.HighContrast);
 
-        // Initialize native Win32 tray and lifecycle windows synchronously on the WPF UI thread.
         _trayIconService.TogglePauseRequested += OnTogglePauseRequested;
         _trayIconService.SwitchAnchorModeRequested += OnSwitchAnchorModeRequested;
         _trayIconService.TriggerTestAlertRequested += OnTriggerTestAlertRequested;
+        _trayIconService.TestPopoverRequested += OnTestPopoverRequested;
         _trayIconService.ReloadConfigRequested += OnReloadConfigRequested;
         _trayIconService.OpenConfigFolderRequested += OnOpenConfigFolderRequested;
         _trayIconService.ExitRequested += OnExitRequested;
@@ -74,6 +107,21 @@ public sealed class RunicHost : IDisposable
         _lifecycleWatcher.EnvironmentChanged += OnEnvironmentChanged;
         _lifecycleWatcher.Start();
 
+        _mediaService.Changed += OnMediaChanged;
+        _audioService.Changed += OnAudioChanged;
+        _batteryService.Changed += OnBatteryChanged;
+        _networkService.Changed += OnNetworkChanged;
+        _privacyService.Changed += OnPrivacyChanged;
+
+        _batteryService.Start();
+        _networkService.Start();
+        _audioService.Start();
+        _mediaService.Start();
+        _privacyService.Start();
+
+        _overlayManager.DebugModuleClicked += OnDebugModuleClicked;
+        _overlayManager.PopoverModuleRequested += OnPopoverModuleRequested;
+        _overlayManager.MediaPopoverInvalidateRequested += OnMediaPopoverInvalidateRequested;
         _fullscreenDetector.FullscreenChanged += OnFullscreenChanged;
 
         ConfigSnapshotSummary summary = await _configService.ReloadAsync().ConfigureAwait(true);
@@ -94,8 +142,78 @@ public sealed class RunicHost : IDisposable
 
         _fullscreenDetector.Start();
         _logger.LogInformation(
-            "OS hooks and module host started (BatterySaver={BatterySaver}).",
+            "OS hooks, shared OS services, module host, and popover host started (BatterySaver={BatterySaver}).",
             _lifecycleWatcher.PowerState.IsBatterySaverActive);
+    }
+
+    private void OnMediaChanged(object? sender, MediaSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, MediaPopoverOwnerId);
+
+    private void OnAudioChanged(object? sender, AudioSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
+
+    private void OnBatteryChanged(object? sender, BatterySnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
+
+    private void OnNetworkChanged(object? sender, NetworkSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
+
+    private void OnPrivacyChanged(object? sender, PrivacySnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
+
+    private void OnMediaPopoverInvalidateRequested() =>
+        InvalidatePopoverIfOpen(MediaPopoverOwnerId);
+
+    private void InvalidatePopoverIfOpen(string primaryOwnerId, string? secondaryOwnerId = null)
+    {
+        if (_disposed || !_popoverManager.IsOpen)
+        {
+            return;
+        }
+
+        string? active = _popoverManager.ActiveOwnerId;
+        if (string.Equals(active, primaryOwnerId, StringComparison.Ordinal)
+            || (secondaryOwnerId is not null && string.Equals(active, secondaryOwnerId, StringComparison.Ordinal)))
+        {
+            _popoverManager.Invalidate();
+        }
+    }
+
+    private void OnPopoverModuleRequested(IPopoverModule module, MonitorSnapshot monitor, RectI anchorScreenRect)
+    {
+        if (_popoverManager.IsOpen && string.Equals(_popoverManager.ActiveOwnerId, module.PopoverOwnerId, StringComparison.Ordinal))
+        {
+            _popoverManager.Close(module.PopoverOwnerId);
+            return;
+        }
+
+        _popoverManager.Open(new PopoverOpenRequest(
+            module.PopoverOwnerId,
+            anchorScreenRect,
+            monitor,
+            module.CreatePopoverContent(),
+            RequestTemporaryFocus: false));
+    }
+
+    private void OnDebugModuleClicked(MonitorSnapshot monitor, RectI anchorScreenRect)
+    {
+        _popoverManager.Toggle(new PopoverOpenRequest(
+            SnapshotPopoverOwnerId,
+            anchorScreenRect,
+            monitor,
+            _snapshotPopover,
+            RequestTemporaryFocus: false));
+    }
+
+    private void OnTestPopoverRequested()
+    {
+        (MonitorSnapshot monitor, RectI anchorRect) = _overlayManager.GetPrimaryAnchor();
+        _popoverManager.Toggle(new PopoverOpenRequest(
+            SnapshotPopoverOwnerId,
+            anchorRect,
+            monitor,
+            _snapshotPopover,
+            RequestTemporaryFocus: false));
     }
 
     private void OnFullscreenChanged(object? sender, FullscreenState state)
@@ -106,6 +224,11 @@ public sealed class RunicHost : IDisposable
             state.Reason,
             state.MonitorHandle,
             state.ForegroundHwnd);
+        if (state.IsFullscreen)
+        {
+            _popoverManager.Close();
+        }
+
         _overlayManager.SetFullscreenState(state);
     }
 
@@ -116,6 +239,11 @@ public sealed class RunicHost : IDisposable
             state.IsSessionLocked,
             state.IsSystemSuspended,
             state.IsBatterySaverActive);
+        if (state.IsSessionLocked || state.IsSystemSuspended)
+        {
+            _popoverManager.Close();
+        }
+
         _overlayManager.SetPowerState(state);
     }
 
@@ -126,7 +254,6 @@ public sealed class RunicHost : IDisposable
 
     private void OnConfigChanged(object? sender, ConfigReloadEventArgs e)
     {
-        // FileSystemWatcher callbacks arrive on a thread-pool thread; marshal updates onto the WPF dispatcher.
         _ = _application.Dispatcher.BeginInvoke(() =>
         {
             if (_disposed)
@@ -147,12 +274,18 @@ public sealed class RunicHost : IDisposable
                 e.Summary.HideInFullscreen);
             _trayIconService.SetAnchorMode(e.Summary.AnchorMode);
             _overlayManager.ApplyConfig();
+            _popoverManager.ApplyConfig();
         });
     }
 
     private void OnTogglePauseRequested()
     {
         _isPaused = !_isPaused;
+        if (_isPaused)
+        {
+            _popoverManager.Close();
+        }
+
         _trayIconService.SetPaused(_isPaused);
         _overlayManager.SetPaused(_isPaused);
         _logger.LogInformation("Runic paused state toggled to {IsPaused}.", _isPaused);
@@ -160,6 +293,7 @@ public sealed class RunicHost : IDisposable
 
     private void OnSwitchAnchorModeRequested()
     {
+        _popoverManager.Close();
         BarAnchorMode nextMode = _overlayManager.ToggleAnchorMode();
         _trayIconService.SetAnchorMode(nextMode);
         _logger.LogInformation("Runic anchor mode switched to {AnchorMode}.", nextMode);
@@ -172,7 +306,7 @@ public sealed class RunicHost : IDisposable
             Guid.NewGuid(),
             SourceId: "tray.test",
             Title: "Test Alert",
-            Subtitle: string.Create(System.Globalization.CultureInfo.InvariantCulture, $"#{seq} · 4s"),
+            Subtitle: string.Create(CultureInfo.InvariantCulture, $"#{seq} · 4s"),
             Priority: AlertPriority.High,
             EnqueuedAt: DateTimeOffset.UtcNow,
             Duration: TimeSpan.FromSeconds(4),
@@ -229,22 +363,38 @@ public sealed class RunicHost : IDisposable
 
         _disposed = true;
         _configService.Changed -= OnConfigChanged;
+        _overlayManager.DebugModuleClicked -= OnDebugModuleClicked;
+        _overlayManager.PopoverModuleRequested -= OnPopoverModuleRequested;
+        _overlayManager.MediaPopoverInvalidateRequested -= OnMediaPopoverInvalidateRequested;
         _fullscreenDetector.FullscreenChanged -= OnFullscreenChanged;
         _lifecycleWatcher.PowerStateChanged -= OnPowerStateChanged;
         _lifecycleWatcher.EnvironmentChanged -= OnEnvironmentChanged;
 
+        _mediaService.Changed -= OnMediaChanged;
+        _audioService.Changed -= OnAudioChanged;
+        _batteryService.Changed -= OnBatteryChanged;
+        _networkService.Changed -= OnNetworkChanged;
+        _privacyService.Changed -= OnPrivacyChanged;
+
         _trayIconService.TogglePauseRequested -= OnTogglePauseRequested;
         _trayIconService.SwitchAnchorModeRequested -= OnSwitchAnchorModeRequested;
         _trayIconService.TriggerTestAlertRequested -= OnTriggerTestAlertRequested;
+        _trayIconService.TestPopoverRequested -= OnTestPopoverRequested;
         _trayIconService.ReloadConfigRequested -= OnReloadConfigRequested;
         _trayIconService.OpenConfigFolderRequested -= OnOpenConfigFolderRequested;
         _trayIconService.ExitRequested -= OnExitRequested;
 
+        _popoverManager.Dispose();
         _fullscreenDetector.Dispose();
+        _privacyService.Dispose();
+        _mediaService.Dispose();
+        _audioService.Dispose();
+        _networkService.Dispose();
+        _batteryService.Dispose();
         _lifecycleWatcher.Dispose();
         _overlayManager.Dispose();
         _appBarCleanupGuard.UnregisterAllSafe();
         _trayIconService.Dispose();
-        _logger.LogInformation("Runic host, config watcher, module host, and OS hooks shut down cleanly.");
+        _logger.LogInformation("Runic host, OS services, popover host, config watcher, and hooks shut down cleanly.");
     }
 }

@@ -12,6 +12,7 @@ using Runic.Platform.Win32.AppBar;
 using Runic.Platform.Win32.Hooks;
 using Runic.Platform.Win32.Monitors;
 using Runic.Platform.Win32.NativeBridge;
+using Runic.Platform.Win32.Services;
 using Runic.Platform.Win32.Tray;
 using Runic.Rendering.Painting;
 
@@ -100,10 +101,19 @@ public partial class App : Application
         services.AddSingleton<IHardwareSensorProvider, StubHardwareSensorProvider>();
         services.AddSingleton<IFileConversionProvider, StubFileConversionProvider>();
 
+        // Shared event-driven OS services
+        services.AddSingleton<IMediaService, Win32MediaService>();
+        services.AddSingleton<IAudioService, Win32AudioService>();
+        services.AddSingleton<IBatteryService, Win32BatteryService>();
+        services.AddSingleton<INetworkService, Win32NetworkService>();
+        services.AddSingleton<IPrivacyIndicatorService, Win32PrivacyIndicatorService>();
+
         // Rendering
         services.AddSingleton<ThemePainter>();
 
         // App orchestration & diagnostics
+        services.AddSingleton<PopoverManager>();
+        services.AddSingleton<IPopoverHost>(sp => sp.GetRequiredService<PopoverManager>());
         services.AddSingleton<OverlayManager>();
         services.AddSingleton<CrashGuards>();
         services.AddSingleton<RunicHost>();

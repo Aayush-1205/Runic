@@ -52,6 +52,7 @@ public interface ITrayIconService : IDisposable
     event Action? TogglePauseRequested;
     event Action? SwitchAnchorModeRequested;
     event Action? TriggerTestAlertRequested;
+    event Action? TestPopoverRequested;
     event Action? ReloadConfigRequested;
     event Action? OpenConfigFolderRequested;
     event Action? ExitRequested;

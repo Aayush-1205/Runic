@@ -157,12 +157,12 @@ public static class ZoneLayoutEngine
 
         for (int i = 0; i < items.Length; i++)
         {
-            if (items[i].Zone != zone)
+            if (items[i].Zone != zone || items[i].SizeDip.Width <= 0f)
             {
                 continue;
             }
 
-            total += Math.Max(0f, items[i].SizeDip.Width);
+            total += items[i].SizeDip.Width;
             count++;
         }
 

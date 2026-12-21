@@ -6,6 +6,7 @@ using Runic.Config;
 using Runic.Config.Schema;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Core.Plugins;
 using Runic.Core.State;
 using Runic.Modules.ClockModule;
 using Runic.Modules.DebugStatusModule;
@@ -47,6 +48,7 @@ public sealed class OverlayManager : IDisposable
     private readonly INetworkService _networkService;
     private readonly IBatteryService _batteryService;
     private readonly IPrivacyIndicatorService _privacyService;
+    private readonly IPluginLoader _pluginLoader;
     private readonly Dispatcher _dispatcher;
 
     private readonly DispatcherTimer _envDebounceTimer;
@@ -83,6 +85,7 @@ public sealed class OverlayManager : IDisposable
         INetworkService networkService,
         IBatteryService batteryService,
         IPrivacyIndicatorService privacyService,
+        IPluginLoader pluginLoader,
         Application application)
     {
         _logger = logger;
@@ -97,6 +100,7 @@ public sealed class OverlayManager : IDisposable
         _networkService = networkService;
         _batteryService = batteryService;
         _privacyService = privacyService;
+        _pluginLoader = pluginLoader;
         _dispatcher = application.Dispatcher;
 
         _scheduler = new ZeroIdleRenderScheduler(new WpfFrameClock(), OnRenderFrame);
@@ -605,7 +609,56 @@ public sealed class OverlayManager : IDisposable
         }
         else
         {
-            _logger.LogWarning("Skipping unrecognized module id '{ModuleId}' from config.json.", id);
+            PluginInfo? plugin = _pluginLoader.DiscoveredPlugins.FirstOrDefault(p =>
+                string.Equals(p.Manifest.Id, id, StringComparison.OrdinalIgnoreCase));
+
+            if (plugin is null)
+            {
+                _logger.LogWarning("Skipping unrecognized module id '{ModuleId}' from config.json.", id);
+                return;
+            }
+
+            if (plugin.Status != PluginLoadStatus.Loaded)
+            {
+                _logger.LogWarning(
+                    "Skipping external plugin '{PluginId}' (Status={Status}, Error={Error}).",
+                    plugin.Manifest.Id,
+                    plugin.Status,
+                    plugin.ErrorMessage ?? "none");
+                return;
+            }
+
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            for (int i = 0; i < plugin.Manifest.SettingsSchema.Count; i++)
+            {
+                PluginSettingDescriptor descriptor = plugin.Manifest.SettingsSchema[i];
+                if (!string.IsNullOrWhiteSpace(descriptor.Key) && descriptor.DefaultValue is not null)
+                {
+                    settings[descriptor.Key] = descriptor.DefaultValue;
+                }
+            }
+
+            if (config.Modules.Settings.Plugins.TryGetValue(plugin.Manifest.Id, out Dictionary<string, string>? userSettings))
+            {
+                foreach (KeyValuePair<string, string> kvp in userSettings)
+                {
+                    settings[kvp.Key] = kvp.Value;
+                }
+            }
+
+            IRunicModule? externalModule = _pluginLoader.CreateModuleInstance(plugin.Manifest.Id, out string? errorMessage);
+            if (externalModule is null)
+            {
+                _logger.LogWarning("Failed creating instance of plugin '{PluginId}': {Error}", plugin.Manifest.Id, errorMessage ?? "unknown error");
+                return;
+            }
+
+            externalModule.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(externalModule, overrideZone ?? plugin.Manifest.DefaultZone, order));
         }
     }
 

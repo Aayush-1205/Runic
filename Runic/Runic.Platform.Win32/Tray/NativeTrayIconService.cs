@@ -23,12 +23,14 @@ public sealed class NativeTrayIconService : ITrayIconService
     private const uint TrayIconId = 1;
     private const uint CallbackMessage = PInvoke.WM_APP + 0x101;
 
+    private const nuint MenuIdCustomize = 1000;
     private const nuint MenuIdTogglePause = 1001;
     private const nuint MenuIdSwitchAnchorMode = 1002;
     private const nuint MenuIdTriggerTestAlert = 1003;
     private const nuint MenuIdTestPopover = 1004;
     private const nuint MenuIdReloadConfig = 1005;
     private const nuint MenuIdOpenConfigFolder = 1006;
+    private const nuint MenuIdOpenPluginsFolder = 1008;
     private const nuint MenuIdExit = 1007;
 
     private static NativeTrayIconService? s_instance;
@@ -44,12 +46,14 @@ public sealed class NativeTrayIconService : ITrayIconService
     private bool _classRegistered;
     private bool _disposed;
 
+    public event Action? CustomizeRequested;
     public event Action? TogglePauseRequested;
     public event Action? SwitchAnchorModeRequested;
     public event Action? TriggerTestAlertRequested;
     public event Action? TestPopoverRequested;
     public event Action? ReloadConfigRequested;
     public event Action? OpenConfigFolderRequested;
+    public event Action? OpenPluginsFolderRequested;
     public event Action? ExitRequested;
 
     public void Initialize(string tooltip)
@@ -210,6 +214,8 @@ public sealed class NativeTrayIconService : ITrayIconService
 
         try
         {
+            AppendMenuString(menu, "Customize Runic...", MenuIdCustomize);
+            AppendSeparator(menu);
             AppendMenuString(
                 menu,
                 _isPaused ? "Resume Runic" : "Pause Runic",
@@ -224,6 +230,7 @@ public sealed class NativeTrayIconService : ITrayIconService
             AppendSeparator(menu);
             AppendMenuString(menu, "Reload Config", MenuIdReloadConfig);
             AppendMenuString(menu, "Open Config Folder", MenuIdOpenConfigFolder);
+            AppendMenuString(menu, "Open Plugins Folder", MenuIdOpenPluginsFolder);
             AppendSeparator(menu);
             AppendMenuString(menu, "Exit", MenuIdExit);
 
@@ -260,6 +267,9 @@ public sealed class NativeTrayIconService : ITrayIconService
     {
         switch (commandId)
         {
+            case MenuIdCustomize:
+                CustomizeRequested?.Invoke();
+                break;
             case MenuIdTogglePause:
                 TogglePauseRequested?.Invoke();
                 break;
@@ -277,6 +287,9 @@ public sealed class NativeTrayIconService : ITrayIconService
                 break;
             case MenuIdOpenConfigFolder:
                 OpenConfigFolderRequested?.Invoke();
+                break;
+            case MenuIdOpenPluginsFolder:
+                OpenPluginsFolderRequested?.Invoke();
                 break;
             case MenuIdExit:
                 ExitRequested?.Invoke();

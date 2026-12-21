@@ -129,6 +129,9 @@ public sealed record ModuleSettingsCollection
 
     [JsonPropertyName("runic.media")]
     public MediaSettings Media { get; init; } = new();
+
+    [JsonPropertyName("plugins")]
+    public Dictionary<string, Dictionary<string, string>> Plugins { get; init; } = [];
 }
 
 public sealed record DebugStatusSettings

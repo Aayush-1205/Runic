@@ -1,0 +1,678 @@
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using System.Windows.Threading;
+using Runic.Config;
+using Runic.Config.Defaults;
+using Runic.Config.Schema;
+using Runic.Core.Contracts;
+using Runic.Core.Models;
+using Runic.Core.Plugins;
+
+namespace Runic.App.Customizer;
+
+internal sealed record RuneDescriptor(
+    string Id,
+    string DisplayName,
+    string Description,
+    LayoutZone DefaultZone,
+    bool IsExternal = false,
+    string? Version = null,
+    string? Author = null,
+    PluginLoadStatus Status = PluginLoadStatus.Loaded,
+    string? ErrorMessage = null,
+    IReadOnlyList<PluginSettingDescriptor>? SettingsSchema = null);
+
+internal sealed record EngineStatusEntry(string DisplayName, string EngineId, string BackendName, bool IsAvailable);
+
+/// <summary>
+/// Manages Customizer draft state, zone reordering, 150 ms debounced atomic saves,
+/// preset import/export, and read-only native engine status without third-party UI dependencies.
+/// </summary>
+internal sealed class CustomizerViewModel
+{
+    private static readonly TimeSpan SaveDebounceInterval = TimeSpan.FromMilliseconds(150);
+
+    public static readonly IReadOnlyList<RuneDescriptor> KnownRunes =
+    [
+        new("runic.clock", "Clock & Calendar", "Tabular clock with minute-boundary wakes and month-grid popover.", LayoutZone.Right),
+        new("runic.system", "System Status", "Audio wheel, network, battery (laptops), privacy dot, and quick controls.", LayoutZone.Right),
+        new("runic.media", "Live Media Pill", "SMTC now-playing pill with lazy album art and transport popover.", LayoutZone.Center),
+        new("debug.status", "Debug Status", "Diagnostic proof-of-life status rune with RAM/FPS hover readout.", LayoutZone.Left),
+    ];
+
+    private readonly RunicConfigService _configService;
+    private readonly IThemeProvider _themeProvider;
+    private readonly IPluginLoader _pluginLoader;
+    private readonly DispatcherTimer _saveDebounceTimer;
+    private readonly IReadOnlyList<INativeEngine> _nativeEngines;
+
+    private RunicConfig _draft;
+    private bool _hasPendingSave;
+    private bool _isSaving;
+    private bool _suppressExternalReload;
+    private bool _closed;
+
+    public event Action<string, bool>? StatusChanged;
+    public event Action<RunicConfig>? ExternalConfigSynced;
+    public event Action<ThemeTokens>? ThemeUpdated;
+    public event Action? PluginsUpdated;
+
+    public RunicConfig Draft => _draft;
+    public bool IsDarkMode => _themeProvider.ActiveTokens.IsDarkMode;
+    public string ConfigFilePath => _configService.ConfigFilePath;
+    public string PluginsDirectoryPath => _pluginLoader.PluginsDirectoryPath;
+
+    public CustomizerViewModel(
+        RunicConfigService configService,
+        IThemeProvider themeProvider,
+        IPluginLoader pluginLoader,
+        Dispatcher dispatcher,
+        IAudioSpectrumProvider audioSpectrumProvider,
+        IScreenCaptureProvider screenCaptureProvider,
+        IHardwareSensorProvider hardwareSensorProvider,
+        IFileConversionProvider fileConversionProvider)
+    {
+        ArgumentNullException.ThrowIfNull(configService);
+        ArgumentNullException.ThrowIfNull(themeProvider);
+        ArgumentNullException.ThrowIfNull(pluginLoader);
+        ArgumentNullException.ThrowIfNull(dispatcher);
+
+        _configService = configService;
+        _themeProvider = themeProvider;
+        _pluginLoader = pluginLoader;
+        _draft = configService.Current;
+        _nativeEngines = [audioSpectrumProvider, screenCaptureProvider, hardwareSensorProvider, fileConversionProvider];
+
+        _saveDebounceTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+        {
+            Interval = SaveDebounceInterval,
+        };
+        _saveDebounceTimer.Tick += OnSaveDebounceTick;
+
+        _configService.Changed += OnExternalConfigChanged;
+        _themeProvider.ThemeChanged += OnThemeChanged;
+        _pluginLoader.PluginsChanged += OnPluginsChanged;
+    }
+
+    public IReadOnlyList<EngineStatusEntry> GetEngineStatuses()
+    {
+        List<EngineStatusEntry> rows = new(_nativeEngines.Count);
+        string[] labels = ["Audio Spectrum", "Screen Capture", "Hardware Sensors", "File Conversion"];
+        for (int i = 0; i < _nativeEngines.Count; i++)
+        {
+            INativeEngine engine = _nativeEngines[i];
+            rows.Add(new EngineStatusEntry(labels[i], engine.EngineId, engine.Backend.ToString(), engine.IsAvailable));
+        }
+
+        return rows;
+    }
+
+    public IReadOnlyList<RuneDescriptor> GetAllRunes()
+    {
+        List<RuneDescriptor> all = [.. KnownRunes];
+        IReadOnlyList<PluginInfo> plugins = _pluginLoader.DiscoveredPlugins;
+        for (int i = 0; i < plugins.Count; i++)
+        {
+            PluginInfo p = plugins[i];
+            all.Add(new RuneDescriptor(
+                p.Manifest.Id,
+                p.Manifest.Name,
+                p.Manifest.Description,
+                p.Manifest.DefaultZone,
+                IsExternal: true,
+                Version: p.Manifest.Version,
+                Author: p.Manifest.Author,
+                Status: p.Status,
+                ErrorMessage: p.ErrorMessage,
+                SettingsSchema: p.Manifest.SettingsSchema));
+        }
+
+        return all;
+    }
+
+    public RuneDescriptor GetDescriptor(string runeId)
+    {
+        for (int i = 0; i < KnownRunes.Count; i++)
+        {
+            if (string.Equals(KnownRunes[i].Id, runeId, StringComparison.OrdinalIgnoreCase))
+            {
+                return KnownRunes[i];
+            }
+        }
+
+        IReadOnlyList<PluginInfo> plugins = _pluginLoader.DiscoveredPlugins;
+        for (int i = 0; i < plugins.Count; i++)
+        {
+            PluginInfo p = plugins[i];
+            if (string.Equals(p.Manifest.Id, runeId, StringComparison.OrdinalIgnoreCase))
+            {
+                return new RuneDescriptor(
+                    p.Manifest.Id,
+                    p.Manifest.Name,
+                    p.Manifest.Description,
+                    p.Manifest.DefaultZone,
+                    IsExternal: true,
+                    Version: p.Manifest.Version,
+                    Author: p.Manifest.Author,
+                    Status: p.Status,
+                    ErrorMessage: p.ErrorMessage,
+                    SettingsSchema: p.Manifest.SettingsSchema);
+            }
+        }
+
+        return new RuneDescriptor(runeId, runeId, "Custom installed Rune.", LayoutZone.Right);
+    }
+
+    public string GetPluginSettingValue(string pluginId, PluginSettingDescriptor setting)
+    {
+        if (_draft.Modules.Settings.Plugins.TryGetValue(pluginId, out Dictionary<string, string>? dict)
+            && dict.TryGetValue(setting.Key, out string? value))
+        {
+            return value;
+        }
+
+        return setting.DefaultValue ?? string.Empty;
+    }
+
+    public void SetPluginSettingValue(string pluginId, string key, string value, bool saveImmediately = false)
+    {
+        UpdateDraft(cfg =>
+        {
+            Dictionary<string, Dictionary<string, string>> pluginsCopy = new(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, Dictionary<string, string>> entry in cfg.Modules.Settings.Plugins)
+            {
+                pluginsCopy[entry.Key] = new Dictionary<string, string>(entry.Value, StringComparer.OrdinalIgnoreCase);
+            }
+
+            if (!pluginsCopy.TryGetValue(pluginId, out Dictionary<string, string>? settings))
+            {
+                settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                pluginsCopy[pluginId] = settings;
+            }
+
+            settings[key] = value;
+
+            return cfg with
+            {
+                Modules = cfg.Modules with
+                {
+                    Settings = cfg.Modules.Settings with
+                    {
+                        Plugins = pluginsCopy,
+                    },
+                },
+            };
+        }, saveImmediately);
+    }
+
+    public async Task RescanPluginsAsync()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<PluginInfo> plugins = await _pluginLoader.ScanAndLoadAsync().ConfigureAwait(true);
+            int loaded = plugins.Count(p => p.Status == PluginLoadStatus.Loaded);
+            int faulted = plugins.Count(p => p.Status is PluginLoadStatus.Faulted or PluginLoadStatus.Incompatible);
+            StatusChanged?.Invoke(
+                string.Create(CultureInfo.InvariantCulture, $"Scanned {plugins.Count} plugin(s): {loaded} loaded, {faulted} faulted."),
+                faulted > 0);
+            PluginsUpdated?.Invoke();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusChanged?.Invoke($"Plugin rescan failed: {ex.Message}", true);
+        }
+    }
+
+    public void UpdateDraft(Func<RunicConfig, RunicConfig> mutator, bool saveImmediately = false)
+    {
+        ArgumentNullException.ThrowIfNull(mutator);
+        if (_closed)
+        {
+            return;
+        }
+
+        _draft = mutator(_draft);
+        _hasPendingSave = true;
+
+        if (saveImmediately)
+        {
+            _saveDebounceTimer.Stop();
+            _ = PersistPendingAsync();
+        }
+        else
+        {
+            _saveDebounceTimer.Stop();
+            _saveDebounceTimer.Start();
+            StatusChanged?.Invoke("Saving changes...", false);
+        }
+    }
+
+    public IReadOnlyList<string> GetZoneIds(LayoutZone zone) => zone switch
+    {
+        LayoutZone.Left => _draft.Layout.Left,
+        LayoutZone.Center => _draft.Layout.Center,
+        _ => _draft.Layout.Right,
+    };
+
+    public bool IsRuneEnabled(string runeId) =>
+        _draft.Modules.Enabled.Any(id => string.Equals(id, runeId, StringComparison.OrdinalIgnoreCase));
+
+    public LayoutZone? FindRuneZone(string runeId)
+    {
+        if (ContainsId(_draft.Layout.Left, runeId))
+        {
+            return LayoutZone.Left;
+        }
+
+        if (ContainsId(_draft.Layout.Center, runeId))
+        {
+            return LayoutZone.Center;
+        }
+
+        if (ContainsId(_draft.Layout.Right, runeId))
+        {
+            return LayoutZone.Right;
+        }
+
+        return null;
+    }
+
+    public void SetRuneEnabled(string runeId, bool enabled)
+    {
+        UpdateDraft(cfg =>
+        {
+            List<string> left = RemoveId(cfg.Layout.Left, runeId);
+            List<string> center = RemoveId(cfg.Layout.Center, runeId);
+            List<string> right = RemoveId(cfg.Layout.Right, runeId);
+            List<string> enabledList = RemoveId(cfg.Modules.Enabled, runeId);
+
+            if (enabled)
+            {
+                enabledList.Add(runeId);
+                LayoutZone targetZone = FindRuneZone(runeId) ?? GetDescriptor(runeId).DefaultZone;
+                GetListForZone(left, center, right, targetZone).Add(runeId);
+            }
+
+            return cfg with
+            {
+                Layout = new LayoutConfig { Left = left, Center = center, Right = right },
+                Modules = cfg.Modules with { Enabled = enabledList },
+            };
+        }, saveImmediately: true);
+    }
+
+    public void MoveRuneToZone(string runeId, LayoutZone targetZone, int targetIndex = -1)
+    {
+        UpdateDraft(cfg =>
+        {
+            List<string> left = RemoveId(cfg.Layout.Left, runeId);
+            List<string> center = RemoveId(cfg.Layout.Center, runeId);
+            List<string> right = RemoveId(cfg.Layout.Right, runeId);
+            List<string> enabledList = [.. cfg.Modules.Enabled];
+
+            if (!ContainsId(enabledList, runeId))
+            {
+                enabledList.Add(runeId);
+            }
+
+            List<string> dest = GetListForZone(left, center, right, targetZone);
+            if (targetIndex < 0 || targetIndex >= dest.Count)
+            {
+                dest.Add(runeId);
+            }
+            else
+            {
+                dest.Insert(targetIndex, runeId);
+            }
+
+            return cfg with
+            {
+                Layout = new LayoutConfig { Left = left, Center = center, Right = right },
+                Modules = cfg.Modules with { Enabled = enabledList },
+            };
+        }, saveImmediately: true);
+    }
+
+    public void MoveRuneOrder(string runeId, int delta)
+    {
+        LayoutZone? currentZone = FindRuneZone(runeId);
+        if (currentZone is not LayoutZone zone)
+        {
+            return;
+        }
+
+        UpdateDraft(cfg =>
+        {
+            List<string> left = [.. cfg.Layout.Left];
+            List<string> center = [.. cfg.Layout.Center];
+            List<string> right = [.. cfg.Layout.Right];
+            List<string> list = GetListForZone(left, center, right, zone);
+
+            int index = FindIndex(list, runeId);
+            if (index < 0)
+            {
+                return cfg;
+            }
+
+            int nextIndex = Math.Clamp(index + delta, 0, list.Count - 1);
+            if (nextIndex == index)
+            {
+                return cfg;
+            }
+
+            string item = list[index];
+            list.RemoveAt(index);
+            list.Insert(nextIndex, item);
+
+            return cfg with
+            {
+                Layout = new LayoutConfig { Left = left, Center = center, Right = right },
+            };
+        }, saveImmediately: true);
+    }
+
+    public void ApplyThemePreset(string presetMode)
+    {
+        UpdateDraft(cfg =>
+        {
+            if (string.Equals(presetMode, "Light", StringComparison.OrdinalIgnoreCase))
+            {
+                RunicConfig light = RunicConfigDefaults.CreateLightPreset();
+                return cfg with
+                {
+                    Appearance = cfg.Appearance with
+                    {
+                        ThemePreset = "Light",
+                        FollowSystemTheme = false,
+                        SurfaceTintHex = light.Appearance.SurfaceTintHex,
+                        SurfaceOpacity = light.Appearance.SurfaceOpacity,
+                        BorderColorHex = light.Appearance.BorderColorHex,
+                        BorderOpacity = light.Appearance.BorderOpacity,
+                        TextPrimaryHex = light.Appearance.TextPrimaryHex,
+                        TextSecondaryHex = light.Appearance.TextSecondaryHex,
+                        AccentHex = light.Appearance.AccentHex,
+                    },
+                };
+            }
+
+            if (string.Equals(presetMode, "FollowSystem", StringComparison.OrdinalIgnoreCase))
+            {
+                return cfg with
+                {
+                    Appearance = cfg.Appearance with
+                    {
+                        FollowSystemTheme = true,
+                    },
+                };
+            }
+
+            RunicConfig dark = RunicConfigDefaults.CreateDarkDefault();
+            return cfg with
+            {
+                Appearance = cfg.Appearance with
+                {
+                    ThemePreset = "Dark",
+                    FollowSystemTheme = false,
+                    SurfaceTintHex = dark.Appearance.SurfaceTintHex,
+                    SurfaceOpacity = dark.Appearance.SurfaceOpacity,
+                    BorderColorHex = dark.Appearance.BorderColorHex,
+                    BorderOpacity = dark.Appearance.BorderOpacity,
+                    TextPrimaryHex = dark.Appearance.TextPrimaryHex,
+                    TextSecondaryHex = dark.Appearance.TextSecondaryHex,
+                    AccentHex = dark.Appearance.AccentHex,
+                },
+            };
+        }, saveImmediately: true);
+    }
+
+    public async Task ResetToDefaultsAsync()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _saveDebounceTimer.Stop();
+        _hasPendingSave = false;
+        _suppressExternalReload = true;
+        try
+        {
+            await _configService.ResetToDefaultsAsync().ConfigureAwait(true);
+            _draft = _configService.Current;
+            ExternalConfigSynced?.Invoke(_draft);
+            StatusChanged?.Invoke("Reset to defaults.", false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusChanged?.Invoke($"Reset failed: {ex.Message}", true);
+        }
+        finally
+        {
+            _suppressExternalReload = false;
+        }
+    }
+
+    public async Task ExportPresetAsync(string filePath)
+    {
+        try
+        {
+            await RunicConfigService.ExportPresetAsync(_draft, filePath).ConfigureAwait(true);
+            StatusChanged?.Invoke($"Exported preset to {Path.GetFileName(filePath)}.", false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            StatusChanged?.Invoke($"Export failed: {ex.Message}", true);
+        }
+    }
+
+    public async Task ImportPresetAsync(string filePath)
+    {
+        try
+        {
+            RunicConfig imported = await RunicConfigService.ImportPresetAsync(filePath).ConfigureAwait(true);
+            _saveDebounceTimer.Stop();
+            _hasPendingSave = false;
+            _draft = imported;
+            _suppressExternalReload = true;
+            try
+            {
+                _ = await _configService.SaveAsync(imported).ConfigureAwait(true);
+                _draft = _configService.Current;
+            }
+            finally
+            {
+                _suppressExternalReload = false;
+            }
+
+            ExternalConfigSynced?.Invoke(_draft);
+            StatusChanged?.Invoke($"Imported preset from {Path.GetFileName(filePath)}.", false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            StatusChanged?.Invoke($"Import failed: {ex.Message}", true);
+        }
+    }
+
+    public static bool IsValidHex(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        string trimmed = text.Trim();
+        if (!trimmed.StartsWith('#'))
+        {
+            return false;
+        }
+
+        int len = trimmed.Length - 1;
+        if (len is not (3 or 4 or 6 or 8))
+        {
+            return false;
+        }
+
+        for (int i = 1; i < trimmed.Length; i++)
+        {
+            char c = trimmed[i];
+            if (!(c is (>= '0' and <= '9') or (>= 'a' and <= 'f') or (>= 'A' and <= 'F')))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static string FormatFloat(float value, string format = "0.##") =>
+        value.ToString(format, CultureInfo.InvariantCulture);
+
+    public static string FormatInt(int value) =>
+        value.ToString(CultureInfo.InvariantCulture);
+
+    public void CloseAndFlush()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _saveDebounceTimer.Stop();
+        bool flush = _hasPendingSave;
+        RunicConfig finalDraft = _draft;
+        _hasPendingSave = false;
+        _closed = true;
+
+        _configService.Changed -= OnExternalConfigChanged;
+        _themeProvider.ThemeChanged -= OnThemeChanged;
+        _pluginLoader.PluginsChanged -= OnPluginsChanged;
+
+        if (flush)
+        {
+            _ = FlushFinalSaveAsync(finalDraft);
+        }
+    }
+
+    private async Task FlushFinalSaveAsync(RunicConfig snapshot)
+    {
+        try
+        {
+            _ = await _configService.SaveAsync(snapshot).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            // Ignore shutdown/transient write error on window close.
+        }
+    }
+
+    private void OnSaveDebounceTick(object? sender, EventArgs e)
+    {
+        _saveDebounceTimer.Stop();
+        _ = PersistPendingAsync();
+    }
+
+    private async Task PersistPendingAsync()
+    {
+        if (_closed || _isSaving || !_hasPendingSave)
+        {
+            return;
+        }
+
+        _isSaving = true;
+        _hasPendingSave = false;
+        RunicConfig snapshot = _draft;
+        _suppressExternalReload = true;
+
+        try
+        {
+            _ = await _configService.SaveAsync(snapshot).ConfigureAwait(true);
+            StatusChanged?.Invoke("Saved atomically to config.json", false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusChanged?.Invoke($"Save failed: {ex.Message}", true);
+        }
+        finally
+        {
+            _suppressExternalReload = false;
+            _isSaving = false;
+        }
+
+        if (_hasPendingSave && !_closed)
+        {
+            _saveDebounceTimer.Stop();
+            _saveDebounceTimer.Start();
+        }
+    }
+
+    private void OnExternalConfigChanged(object? sender, ConfigReloadEventArgs e)
+    {
+        if (_closed || _suppressExternalReload || e.WarningMessage is not null)
+        {
+            return;
+        }
+
+        _draft = _configService.Current;
+        ExternalConfigSynced?.Invoke(_draft);
+    }
+
+    private void OnThemeChanged(object? sender, ThemeTokens tokens)
+    {
+        if (!_closed)
+        {
+            ThemeUpdated?.Invoke(tokens);
+        }
+    }
+
+    private void OnPluginsChanged(object? sender, EventArgs e)
+    {
+        if (!_closed)
+        {
+            PluginsUpdated?.Invoke();
+        }
+    }
+
+    private static List<string> GetListForZone(List<string> left, List<string> center, List<string> right, LayoutZone zone) =>
+        zone switch
+        {
+            LayoutZone.Left => left,
+            LayoutZone.Center => center,
+            _ => right,
+        };
+
+    private static bool ContainsId(IReadOnlyList<string> list, string runeId) =>
+        FindIndex(list, runeId) >= 0;
+
+    private static int FindIndex(IReadOnlyList<string> list, string runeId)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i], runeId, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static List<string> RemoveId(IReadOnlyList<string> source, string runeId)
+    {
+        List<string> result = new(source.Count);
+        for (int i = 0; i < source.Count; i++)
+        {
+            if (!string.Equals(source[i], runeId, StringComparison.OrdinalIgnoreCase))
+            {
+                result.Add(source[i]);
+            }
+        }
+
+        return result;
+    }
+}

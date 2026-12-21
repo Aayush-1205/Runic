@@ -145,17 +145,19 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         return nextSummary;
     }
 
-    public async Task ResetToDefaultsAsync(CancellationToken cancellationToken = default)
+    public async Task<ConfigSnapshotSummary> SaveAsync(RunicConfig updated, CancellationToken cancellationToken = default)
     {
-        Directory.CreateDirectory(ConfigDirectoryPath);
+        ArgumentNullException.ThrowIfNull(updated);
+        ObjectDisposedException.ThrowIf(_disposed, this);
 
-        RunicConfig defaults = RunicConfigDefaults.CreateDarkDefault();
-        string json = JsonSerializer.Serialize(defaults, RunicConfigJsonContext.Default.RunicConfig);
+        Directory.CreateDirectory(ConfigDirectoryPath);
+        RunicConfig validated = ClampAndValidate(updated);
+        string json = JsonSerializer.Serialize(validated, RunicConfigJsonContext.Default.RunicConfig);
 
         _ = Interlocked.Increment(ref _suppressWatcherCount);
         try
         {
-            await File.WriteAllTextAsync(ConfigFilePath, json, cancellationToken).ConfigureAwait(false);
+            await WriteAtomicAsync(ConfigFilePath, json, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -165,12 +167,103 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         ConfigSnapshotSummary nextSummary;
         lock (_gate)
         {
-            _current = defaults;
-            _summary = BuildSummary(defaults, isValid: true);
+            _current = validated;
+            _summary = BuildSummary(validated, isValid: true);
             nextSummary = _summary;
         }
 
         Changed?.Invoke(this, new ConfigReloadEventArgs(nextSummary));
+        return nextSummary;
+    }
+
+    public async Task<ConfigSnapshotSummary> SaveJsonAsync(string configJson, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configJson);
+
+        RunicConfig parsed = JsonSerializer.Deserialize(configJson, RunicConfigJsonContext.Default.RunicConfig)
+            ?? throw new InvalidDataException("Configuration JSON deserialized to null.");
+
+        return await SaveAsync(parsed, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task ExportPresetAsync(RunicConfig config, string destinationPath, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+
+        string? directory = Path.GetDirectoryName(destinationPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        RunicConfig validated = ClampAndValidate(config);
+        string json = JsonSerializer.Serialize(validated, RunicConfigJsonContext.Default.RunicConfig);
+        await WriteAtomicAsync(destinationPath, json, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<RunicConfig> ImportPresetAsync(string sourcePath, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+
+        string json = await ReadFileWithRetryAsync(sourcePath, cancellationToken).ConfigureAwait(false);
+        RunicConfig parsed = JsonSerializer.Deserialize(json, RunicConfigJsonContext.Default.RunicConfig)
+            ?? throw new InvalidDataException("Preset JSON deserialized to null.");
+
+        return ClampAndValidate(parsed);
+    }
+
+    public async Task ResetToDefaultsAsync(CancellationToken cancellationToken = default)
+    {
+        RunicConfig defaults = RunicConfigDefaults.CreateDarkDefault();
+        _ = await SaveAsync(defaults, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task WriteAtomicAsync(string destinationPath, string contents, CancellationToken cancellationToken)
+    {
+        string directory = Path.GetDirectoryName(destinationPath)
+            ?? throw new InvalidOperationException("Destination path must include a directory.");
+        Directory.CreateDirectory(directory);
+
+        string tempPath = Path.Combine(directory, $".runic.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (FileStream stream = new(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 4096,
+                useAsync: true))
+            await using (StreamWriter writer = new(stream))
+            {
+                await writer.WriteAsync(contents.AsMemory(), cancellationToken).ConfigureAwait(false);
+                await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            File.Move(tempPath, destinationPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch (IOException)
+            {
+                // Best-effort temp cleanup.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Best-effort temp cleanup.
+            }
+
+            throw;
+        }
     }
 
     private static async Task<string> ReadFileWithRetryAsync(string path, CancellationToken cancellationToken)
@@ -329,9 +422,41 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     {
                         MaxWidthDip = Math.Clamp(cfg.Modules.Settings?.Media.MaxWidthDip ?? 220f, 100f, 480f),
                     },
+                    Plugins = SanitizePluginSettings(cfg.Modules.Settings?.Plugins),
                 },
             },
         };
+    }
+
+    private static Dictionary<string, Dictionary<string, string>> SanitizePluginSettings(
+        Dictionary<string, Dictionary<string, string>>? source)
+    {
+        Dictionary<string, Dictionary<string, string>> result = new(StringComparer.OrdinalIgnoreCase);
+        if (source is null)
+        {
+            return result;
+        }
+
+        foreach (KeyValuePair<string, Dictionary<string, string>> pluginEntry in source)
+        {
+            if (string.IsNullOrWhiteSpace(pluginEntry.Key) || pluginEntry.Value is null)
+            {
+                continue;
+            }
+
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, string> kvp in pluginEntry.Value)
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Key))
+                {
+                    settings[kvp.Key] = kvp.Value ?? string.Empty;
+                }
+            }
+
+            result[pluginEntry.Key] = settings;
+        }
+
+        return result;
     }
 
     private static string SanitizeHex(string? candidate, string fallback)

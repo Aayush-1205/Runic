@@ -3,9 +3,11 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using Microsoft.Extensions.Logging;
+using Runic.App.Customizer;
 using Runic.Config;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Core.Plugins;
 using Runic.Core.State;
 using Runic.Modules.DebugStatusModule;
 
@@ -38,9 +40,15 @@ public sealed class RunicHost : IDisposable
     private readonly IBatteryService _batteryService;
     private readonly INetworkService _networkService;
     private readonly IPrivacyIndicatorService _privacyService;
+    private readonly IAudioSpectrumProvider _audioSpectrumProvider;
+    private readonly IScreenCaptureProvider _screenCaptureProvider;
+    private readonly IHardwareSensorProvider _hardwareSensorProvider;
+    private readonly IFileConversionProvider _fileConversionProvider;
+    private readonly IPluginLoader _pluginLoader;
     private readonly Application _application;
     private readonly SystemSnapshotPopoverContent _snapshotPopover;
 
+    private CustomizerWindow? _customizerWindow;
     private int _testAlertCounter;
     private bool _isPaused;
     private bool _disposed;
@@ -61,6 +69,11 @@ public sealed class RunicHost : IDisposable
         IBatteryService batteryService,
         INetworkService networkService,
         IPrivacyIndicatorService privacyService,
+        IAudioSpectrumProvider audioSpectrumProvider,
+        IScreenCaptureProvider screenCaptureProvider,
+        IHardwareSensorProvider hardwareSensorProvider,
+        IFileConversionProvider fileConversionProvider,
+        IPluginLoader pluginLoader,
         Application application)
     {
         _logger = logger;
@@ -78,6 +91,11 @@ public sealed class RunicHost : IDisposable
         _batteryService = batteryService;
         _networkService = networkService;
         _privacyService = privacyService;
+        _audioSpectrumProvider = audioSpectrumProvider;
+        _screenCaptureProvider = screenCaptureProvider;
+        _hardwareSensorProvider = hardwareSensorProvider;
+        _fileConversionProvider = fileConversionProvider;
+        _pluginLoader = pluginLoader;
         _application = application;
 
         _snapshotPopover = new SystemSnapshotPopoverContent(
@@ -94,12 +112,14 @@ public sealed class RunicHost : IDisposable
 
         _themeProvider.ApplySystemTheme(isDarkMode: true, isHighContrast: SystemParameters.HighContrast);
 
+        _trayIconService.CustomizeRequested += OnCustomizeRequested;
         _trayIconService.TogglePauseRequested += OnTogglePauseRequested;
         _trayIconService.SwitchAnchorModeRequested += OnSwitchAnchorModeRequested;
         _trayIconService.TriggerTestAlertRequested += OnTriggerTestAlertRequested;
         _trayIconService.TestPopoverRequested += OnTestPopoverRequested;
         _trayIconService.ReloadConfigRequested += OnReloadConfigRequested;
         _trayIconService.OpenConfigFolderRequested += OnOpenConfigFolderRequested;
+        _trayIconService.OpenPluginsFolderRequested += OnOpenPluginsFolderRequested;
         _trayIconService.ExitRequested += OnExitRequested;
         _trayIconService.Initialize("Runic");
 
@@ -128,13 +148,17 @@ public sealed class RunicHost : IDisposable
         _configService.Changed += OnConfigChanged;
         _configService.StartWatching();
 
+        IReadOnlyList<PluginInfo> discovered = await _pluginLoader.ScanAndLoadAsync().ConfigureAwait(true);
+        _pluginLoader.PluginsChanged += OnPluginsChanged;
+
         _logger.LogInformation(
-            "Configuration loaded and watching {Path} (AnchorMode={AnchorMode}, MonitorTarget={MonitorTarget}, HideInFullscreen={HideInFullscreen}, Valid={IsValid}).",
+            "Configuration loaded and watching {Path} (AnchorMode={AnchorMode}, MonitorTarget={MonitorTarget}, HideInFullscreen={HideInFullscreen}, Valid={IsValid}, Plugins={PluginCount}).",
             summary.ConfigFilePath,
             summary.AnchorMode,
             summary.MonitorTarget,
             summary.HideInFullscreen,
-            summary.IsValid);
+            summary.IsValid,
+            discovered.Count);
 
         _trayIconService.SetAnchorMode(summary.AnchorMode);
         _overlayManager.SetPowerState(_lifecycleWatcher.PowerState);
@@ -278,6 +302,55 @@ public sealed class RunicHost : IDisposable
         });
     }
 
+    private void OnCustomizeRequested()
+    {
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_customizerWindow is not null)
+            {
+                if (_customizerWindow.WindowState == WindowState.Minimized)
+                {
+                    _customizerWindow.WindowState = WindowState.Normal;
+                }
+
+                _ = _customizerWindow.Activate();
+                return;
+            }
+
+            CustomizerViewModel viewModel = new(
+                _configService,
+                _themeProvider,
+                _pluginLoader,
+                _application.Dispatcher,
+                _audioSpectrumProvider,
+                _screenCaptureProvider,
+                _hardwareSensorProvider,
+                _fileConversionProvider);
+
+            CustomizerWindow window = new(viewModel);
+            window.Closed += OnCustomizerClosed;
+            _customizerWindow = window;
+            window.Show();
+            _logger.LogInformation("Runic Customizer opened lazily.");
+        });
+    }
+
+    private void OnCustomizerClosed(object? sender, EventArgs e)
+    {
+        if (sender is CustomizerWindow window)
+        {
+            window.Closed -= OnCustomizerClosed;
+        }
+
+        _customizerWindow = null;
+        _logger.LogInformation("Runic Customizer closed and references released.");
+    }
+
     private void OnTogglePauseRequested()
     {
         _isPaused = !_isPaused;
@@ -332,6 +405,38 @@ public sealed class RunicHost : IDisposable
         }
     }
 
+    private void OnPluginsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed)
+            {
+                _overlayManager.ApplyConfig();
+            }
+        });
+    }
+
+    private void OnOpenPluginsFolderRequested()
+    {
+        try
+        {
+            Directory.CreateDirectory(_pluginLoader.PluginsDirectoryPath);
+            Process.Start(new ProcessStartInfo(_pluginLoader.PluginsDirectoryPath)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _logger.LogError(ex, "Failed to open plugins folder: {Path}", _pluginLoader.PluginsDirectoryPath);
+        }
+    }
+
     private void OnOpenConfigFolderRequested()
     {
         try
@@ -363,6 +468,7 @@ public sealed class RunicHost : IDisposable
 
         _disposed = true;
         _configService.Changed -= OnConfigChanged;
+        _pluginLoader.PluginsChanged -= OnPluginsChanged;
         _overlayManager.DebugModuleClicked -= OnDebugModuleClicked;
         _overlayManager.PopoverModuleRequested -= OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested -= OnMediaPopoverInvalidateRequested;
@@ -376,13 +482,22 @@ public sealed class RunicHost : IDisposable
         _networkService.Changed -= OnNetworkChanged;
         _privacyService.Changed -= OnPrivacyChanged;
 
+        _trayIconService.CustomizeRequested -= OnCustomizeRequested;
         _trayIconService.TogglePauseRequested -= OnTogglePauseRequested;
         _trayIconService.SwitchAnchorModeRequested -= OnSwitchAnchorModeRequested;
         _trayIconService.TriggerTestAlertRequested -= OnTriggerTestAlertRequested;
         _trayIconService.TestPopoverRequested -= OnTestPopoverRequested;
         _trayIconService.ReloadConfigRequested -= OnReloadConfigRequested;
         _trayIconService.OpenConfigFolderRequested -= OnOpenConfigFolderRequested;
+        _trayIconService.OpenPluginsFolderRequested -= OnOpenPluginsFolderRequested;
         _trayIconService.ExitRequested -= OnExitRequested;
+
+        if (_customizerWindow is not null)
+        {
+            _customizerWindow.Closed -= OnCustomizerClosed;
+            _customizerWindow.Close();
+            _customizerWindow = null;
+        }
 
         _popoverManager.Dispose();
         _fullscreenDetector.Dispose();
@@ -393,6 +508,7 @@ public sealed class RunicHost : IDisposable
         _batteryService.Dispose();
         _lifecycleWatcher.Dispose();
         _overlayManager.Dispose();
+        _pluginLoader.Dispose();
         _appBarCleanupGuard.UnregisterAllSafe();
         _trayIconService.Dispose();
         _logger.LogInformation("Runic host, OS services, popover host, config watcher, and hooks shut down cleanly.");

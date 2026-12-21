@@ -24,6 +24,7 @@ public interface IConfigService
     event EventHandler<ConfigReloadEventArgs>? Changed;
 
     Task<ConfigSnapshotSummary> ReloadAsync(CancellationToken cancellationToken = default);
+    Task<ConfigSnapshotSummary> SaveJsonAsync(string configJson, CancellationToken cancellationToken = default);
     Task ResetToDefaultsAsync(CancellationToken cancellationToken = default);
 }
 
@@ -49,12 +50,14 @@ public interface ITrayIconService : IDisposable
     void SetAnchorMode(BarAnchorMode mode);
     void SetTooltip(string tooltip);
 
+    event Action? CustomizeRequested;
     event Action? TogglePauseRequested;
     event Action? SwitchAnchorModeRequested;
     event Action? TriggerTestAlertRequested;
     event Action? TestPopoverRequested;
     event Action? ReloadConfigRequested;
     event Action? OpenConfigFolderRequested;
+    event Action? OpenPluginsFolderRequested;
     event Action? ExitRequested;
 }
 

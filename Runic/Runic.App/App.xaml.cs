@@ -4,9 +4,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Runic.App.Diagnostics;
 using Runic.App.Hosting;
+using Runic.App.Plugins;
 using Runic.Config;
 using Runic.Core.Contracts;
 using Runic.Core.Events;
+using Runic.Core.Plugins;
 using Runic.Core.State;
 using Runic.Platform.Win32.AppBar;
 using Runic.Platform.Win32.Hooks;
@@ -111,7 +113,8 @@ public partial class App : Application
         // Rendering
         services.AddSingleton<ThemePainter>();
 
-        // App orchestration & diagnostics
+        // App orchestration, plugins & diagnostics
+        services.AddSingleton<IPluginLoader, PluginLoaderService>();
         services.AddSingleton<PopoverManager>();
         services.AddSingleton<IPopoverHost>(sp => sp.GetRequiredService<PopoverManager>());
         services.AddSingleton<OverlayManager>();

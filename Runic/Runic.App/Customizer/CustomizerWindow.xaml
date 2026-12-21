@@ -1,0 +1,388 @@
+<Window x:Class="Runic.App.Customizer.CustomizerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Runic Customizer"
+        Width="940"
+        Height="680"
+        MinWidth="800"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        FontSize="13"
+        Background="{DynamicResource BgWindowBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <SolidColorBrush x:Key="BgWindowBrush" Color="#111318" />
+        <SolidColorBrush x:Key="BgRailBrush" Color="#171A21" />
+        <SolidColorBrush x:Key="BgCardBrush" Color="#1D212A" />
+        <SolidColorBrush x:Key="BgControlBrush" Color="#262B36" />
+        <SolidColorBrush x:Key="BgControlHoverBrush" Color="#313746" />
+        <SolidColorBrush x:Key="BorderSubtleBrush" Color="#2F3542" />
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F4F6FA" />
+        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9AA5B8" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#6CA6FF" />
+        <SolidColorBrush x:Key="AccentSoftBrush" Color="#283A56" />
+        <SolidColorBrush x:Key="DangerBrush" Color="#F31260" />
+
+        <Style x:Key="CardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource BgCardBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="16" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+
+        <Style x:Key="NavButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgControlBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ActionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource BgControlBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12,7" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgControlHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.82" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Navigation Rail -->
+        <Border Grid.Column="0"
+                Background="{DynamicResource BgRailBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="0,0,1,0"
+                Padding="16,20,16,16">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="4,0,0,22">
+                    <TextBlock Text="Runic"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="Overlay Customizer"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Separator Background="{DynamicResource BorderSubtleBrush}" Margin="0,0,0,12" />
+                    <Button Content="Import Preset..."
+                            Style="{StaticResource ActionButtonStyle}"
+                            Margin="0,0,0,6"
+                            Click="OnImportPresetClick" />
+                    <Button Content="Export Preset..."
+                            Style="{StaticResource ActionButtonStyle}"
+                            Margin="0,0,0,6"
+                            Click="OnExportPresetClick" />
+                    <Button Content="Reset to Defaults"
+                            Style="{StaticResource ActionButtonStyle}"
+                            Click="OnResetDefaultsClick" />
+                </StackPanel>
+
+                <StackPanel>
+                    <Button x:Name="NavLayoutBtn"
+                            Content="Layout &amp; Runes"
+                            Style="{StaticResource NavButtonStyle}"
+                            Tag="Layout"
+                            Click="OnNavButtonClick" />
+                    <Button x:Name="NavThemeBtn"
+                            Content="Theme &amp; Style"
+                            Style="{StaticResource NavButtonStyle}"
+                            Tag="Theme"
+                            Click="OnNavButtonClick" />
+                    <Button x:Name="NavBehaviorBtn"
+                            Content="Behavior &amp; Monitors"
+                            Style="{StaticResource NavButtonStyle}"
+                            Tag="Behavior"
+                            Click="OnNavButtonClick" />
+                    <Button x:Name="NavMotionBtn"
+                            Content="Motion &amp; Performance"
+                            Style="{StaticResource NavButtonStyle}"
+                            Tag="Motion"
+                            Click="OnNavButtonClick" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main Content Area -->
+        <DockPanel Grid.Column="1" LastChildFill="True">
+            <!-- Status Footer -->
+            <Border DockPanel.Dock="Bottom"
+                    Background="{DynamicResource BgRailBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="20,9">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="StatusTextBlock"
+                               Grid.Column="0"
+                               Text="Changes save atomically and apply live."
+                               FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="ConfigPathTextBlock"
+                               Grid.Column="1"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="16,0,0,0"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <!-- Scrollable Page Container -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="24,20,24,12">
+                <Grid MaxWidth="760" HorizontalAlignment="Stretch">
+                    <!-- Section 1: Layout & Runes -->
+                    <StackPanel x:Name="LayoutSection">
+                        <TextBlock Text="Layout &amp; Runes"
+                                   FontSize="22"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,4" />
+                        <TextBlock Text="Drag Runes between Left, Center, and Right zones, or use the quick move buttons."
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,0,0,16" />
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="LeftZoneHost"
+                                    Grid.Column="0"
+                                    Style="{StaticResource CardStyle}"
+                                    Padding="12"
+                                    Margin="0"
+                                    AllowDrop="True"
+                                    Tag="Left"
+                                    DragOver="OnZoneDragOver"
+                                    Drop="OnZoneDrop">
+                                <StackPanel>
+                                    <TextBlock Text="LEFT ZONE"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Margin="2,0,0,8" />
+                                    <StackPanel x:Name="LeftZonePanel" MinHeight="120" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="CenterZoneHost"
+                                    Grid.Column="2"
+                                    Style="{StaticResource CardStyle}"
+                                    Padding="12"
+                                    Margin="0"
+                                    AllowDrop="True"
+                                    Tag="Center"
+                                    DragOver="OnZoneDragOver"
+                                    Drop="OnZoneDrop">
+                                <StackPanel>
+                                    <TextBlock Text="CENTER ZONE"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Margin="2,0,0,8" />
+                                    <StackPanel x:Name="CenterZonePanel" MinHeight="120" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="RightZoneHost"
+                                    Grid.Column="4"
+                                    Style="{StaticResource CardStyle}"
+                                    Padding="12"
+                                    Margin="0"
+                                    AllowDrop="True"
+                                    Tag="Right"
+                                    DragOver="OnZoneDragOver"
+                                    Drop="OnZoneDrop">
+                                <StackPanel>
+                                    <TextBlock Text="RIGHT ZONE"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Margin="2,0,0,8" />
+                                    <StackPanel x:Name="RightZonePanel" MinHeight="120" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="Installed Runes"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <Button Grid.Column="1"
+                                            Content="Open Plugins Folder"
+                                            Style="{StaticResource ActionButtonStyle}"
+                                            Padding="10,4"
+                                            Margin="8,0,6,0"
+                                            Click="OnOpenPluginsFolderClick" />
+                                    <Button Grid.Column="2"
+                                            Content="Rescan Plugins"
+                                            Style="{StaticResource ActionButtonStyle}"
+                                            Padding="10,4"
+                                            Click="OnRescanPluginsClick" />
+                                </Grid>
+                                <StackPanel x:Name="InstalledRunesPanel" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock x:Name="SelectedRuneSettingsTitle"
+                                           Text="Rune Settings"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,10" />
+                                <StackPanel x:Name="SelectedRuneSettingsPanel" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section 2: Theme & Style -->
+                    <StackPanel x:Name="ThemeSection" Visibility="Collapsed">
+                        <TextBlock Text="Theme &amp; Style"
+                                   FontSize="22"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,4" />
+                        <TextBlock Text="Adjust surface geometry, colors, typography, and popover appearance live."
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,0,0,16" />
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="ThemePresetPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="ThemeDimensionsPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="ThemeColorsPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="PopoverStylePanel" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section 3: Behavior & Monitors -->
+                    <StackPanel x:Name="BehaviorSection" Visibility="Collapsed">
+                        <TextBlock Text="Behavior &amp; Monitors"
+                                   FontSize="22"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,4" />
+                        <TextBlock Text="Control anchoring, monitor targeting, fullscreen hiding, and OLED protection."
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,0,0,16" />
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="BehaviorGeneralPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="BehaviorOledPanel" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section 4: Motion & Performance -->
+                    <StackPanel x:Name="MotionSection" Visibility="Collapsed">
+                        <TextBlock Text="Motion &amp; Performance"
+                                   FontSize="22"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,4" />
+                        <TextBlock Text="Tune spring dynamics, refresh caps, and inspect read-only engine seams."
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,0,0,16" />
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="MotionSettingsPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="EngineStatusPanel" />
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</Window>

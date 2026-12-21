@@ -4,14 +4,16 @@ namespace Runic.Core.Contracts;
 
 /// <summary>
 /// Opaque drawing context passed to <see cref="IRunicModule"/> implementations
-/// without leaking SkiaSharp types into <c>Runic.Core</c>.
+/// without leaking SkiaSharp types into <c>Runic.Core</c> or <c>Runic.Modules</c>.
 /// </summary>
 public interface IRenderContext
 {
     float DpiScale { get; }
     ThemeTokens Tokens { get; }
     void DrawRoundedRect(RectF bounds, float radius, string colorHex, float opacity);
-    void DrawText(string text, float x, float y, string colorHex, float opacity, float fontSizeDip, int fontWeight, bool tabularNumerals);
+    void DrawCircle(float centerX, float centerY, float radius, string colorHex, float opacity);
+    float MeasureTextWidth(string text, float fontSizeDip, int fontWeight, bool tabularNumerals);
+    void DrawText(string text, float x, float centerY, string colorHex, float opacity, float fontSizeDip, int fontWeight, bool tabularNumerals);
 }
 
 /// <summary>
@@ -21,6 +23,10 @@ public interface IModuleContext
 {
     string MonitorDeviceName { get; }
     IThemeProvider Theme { get; }
+    IReadOnlyDictionary<string, string> Settings { get; }
+    float CurrentFps { get; }
+    long WorkingSetBytes { get; }
+
     void RequestInvalidate();
     IDisposable RequestAnimationLease(string reason);
     IDisposable EnqueueAlert(AlertItem alert);

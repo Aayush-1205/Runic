@@ -6,14 +6,24 @@ using Runic.Core.Contracts;
 namespace Runic.Config;
 
 /// <summary>
-/// Manages %APPDATA%\Runic\config.json loading, default generation, validation, and safe fallback.
-/// Phase 4 attaches the debounced FileSystemWatcher for live hot-reload.
+/// Manages %APPDATA%\Runic\config.json loading, default generation, validation clamping,
+/// hex color verification, and a 200 ms debounced FileSystemWatcher handling atomic editor saves
+/// with 3x sharing-violation retries and graceful fallback on corrupt JSON.
 /// </summary>
-public sealed class RunicConfigService : IConfigService
+public sealed class RunicConfigService : IConfigService, IDisposable
 {
+    private const int WatcherDebounceMs = 200;
+    private const int MaxReadRetries = 3;
+    private const int RetryDelayMs = 40;
+
     private readonly Lock _gate = new();
+    private readonly Timer _debounceTimer;
+    private FileSystemWatcher? _watcher;
+
     private RunicConfig _current = RunicConfigDefaults.CreateDarkDefault();
     private ConfigSnapshotSummary _summary;
+    private int _suppressWatcherCount;
+    private bool _disposed;
 
     public string ConfigDirectoryPath { get; }
     public string ConfigFilePath { get; }
@@ -32,6 +42,7 @@ public sealed class RunicConfigService : IConfigService
         ConfigDirectoryPath = configDirectoryPath;
         ConfigFilePath = Path.Combine(configDirectoryPath, "config.json");
         _summary = BuildSummary(_current, isValid: true);
+        _debounceTimer = new Timer(OnDebounceTimerElapsed, null, Timeout.Infinite, Timeout.Infinite);
     }
 
     public RunicConfig Current
@@ -56,6 +67,33 @@ public sealed class RunicConfigService : IConfigService
         }
     }
 
+    public void StartWatching()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_watcher is not null)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(ConfigDirectoryPath);
+
+        _watcher = new FileSystemWatcher(ConfigDirectoryPath)
+        {
+            Filter = "*.*",
+            IncludeSubdirectories = false,
+            NotifyFilter = NotifyFilters.LastWrite
+                         | NotifyFilters.FileName
+                         | NotifyFilters.CreationTime
+                         | NotifyFilters.Size,
+        };
+
+        _watcher.Changed += OnWatcherEvent;
+        _watcher.Created += OnWatcherEvent;
+        _watcher.Renamed += OnWatcherRenamed;
+        _watcher.EnableRaisingEvents = true;
+    }
+
     public async Task<ConfigSnapshotSummary> ReloadAsync(CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(ConfigDirectoryPath);
@@ -71,24 +109,24 @@ public sealed class RunicConfigService : IConfigService
 
         try
         {
-            string json = await File.ReadAllTextAsync(ConfigFilePath, cancellationToken).ConfigureAwait(false);
+            string json = await ReadFileWithRetryAsync(ConfigFilePath, cancellationToken).ConfigureAwait(false);
             parsed = JsonSerializer.Deserialize(json, RunicConfigJsonContext.Default.RunicConfig);
             if (parsed is null)
             {
-                warning = "config.json deserialized to null; retaining previous configuration.";
+                warning = "config.json deserialized to null; retaining previous valid configuration.";
             }
             else
             {
-                parsed = ClampConfig(parsed);
+                parsed = ClampAndValidate(parsed);
             }
         }
         catch (JsonException ex)
         {
-            warning = $"Invalid JSON in config.json ({ex.Message}); retaining previous configuration.";
+            warning = $"Invalid JSON in config.json ({ex.Message}); retaining previous valid configuration.";
         }
         catch (IOException ex)
         {
-            warning = $"Failed reading config.json ({ex.Message}); retaining previous configuration.";
+            warning = $"Failed reading config.json after {MaxReadRetries} retries ({ex.Message}); retaining previous valid configuration.";
         }
 
         ConfigSnapshotSummary nextSummary;
@@ -113,7 +151,16 @@ public sealed class RunicConfigService : IConfigService
 
         RunicConfig defaults = RunicConfigDefaults.CreateDarkDefault();
         string json = JsonSerializer.Serialize(defaults, RunicConfigJsonContext.Default.RunicConfig);
-        await File.WriteAllTextAsync(ConfigFilePath, json, cancellationToken).ConfigureAwait(false);
+
+        _ = Interlocked.Increment(ref _suppressWatcherCount);
+        try
+        {
+            await File.WriteAllTextAsync(ConfigFilePath, json, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = Interlocked.Decrement(ref _suppressWatcherCount);
+        }
 
         ConfigSnapshotSummary nextSummary;
         lock (_gate)
@@ -126,31 +173,174 @@ public sealed class RunicConfigService : IConfigService
         Changed?.Invoke(this, new ConfigReloadEventArgs(nextSummary));
     }
 
-    private static RunicConfig ClampConfig(RunicConfig cfg) => cfg with
+    private static async Task<string> ReadFileWithRetryAsync(string path, CancellationToken cancellationToken)
     {
-        General = cfg.General with
+        for (int attempt = 1; ; attempt++)
         {
-            BarHeightDip = Math.Clamp(cfg.General.BarHeightDip, 24f, 64f),
-            TopOffsetDip = Math.Clamp(cfg.General.TopOffsetDip, 0f, 64f),
-            HorizontalPaddingDip = Math.Clamp(cfg.General.HorizontalPaddingDip, 0f, 64f),
-            ZoneGapDip = Math.Clamp(cfg.General.ZoneGapDip, 0f, 48f),
-        },
-        Appearance = cfg.Appearance with
+            try
+            {
+                await using FileStream stream = new(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                using StreamReader reader = new(stream);
+                return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException) when (attempt < MaxReadRetries)
+            {
+                await Task.Delay(RetryDelayMs * attempt, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private void OnWatcherEvent(object sender, FileSystemEventArgs e)
+    {
+        if (MatchesConfigFile(e.FullPath))
         {
-            SurfaceOpacity = Math.Clamp(cfg.Appearance.SurfaceOpacity, 0.1f, 1.0f),
-            BorderOpacity = Math.Clamp(cfg.Appearance.BorderOpacity, 0f, 1.0f),
-            BorderWidthDip = Math.Clamp(cfg.Appearance.BorderWidthDip, 0f, 4f),
-            PillCornerRadiusDip = Math.Clamp(cfg.Appearance.PillCornerRadiusDip, 0f, 32f),
-            BlurSigma = Math.Clamp(cfg.Appearance.BlurSigma, 0f, 40f),
-        },
-        Animation = cfg.Animation with
+            ScheduleDebouncedReload();
+        }
+    }
+
+    private void OnWatcherRenamed(object sender, RenamedEventArgs e)
+    {
+        if (MatchesConfigFile(e.FullPath) || MatchesConfigFile(e.OldFullPath))
         {
-            MaxRefreshHz = Math.Clamp(cfg.Animation.MaxRefreshHz, 30, 360),
-            SpringStiffness = Math.Clamp(cfg.Animation.SpringStiffness, 50f, 1500f),
-            SpringDamping = Math.Clamp(cfg.Animation.SpringDamping, 5f, 120f),
-            SpringMass = Math.Clamp(cfg.Animation.SpringMass, 0.1f, 10f),
-        },
-    };
+            ScheduleDebouncedReload();
+        }
+    }
+
+    private bool MatchesConfigFile(string path) =>
+        string.Equals(Path.GetFileName(path), "config.json", StringComparison.OrdinalIgnoreCase);
+
+    private void ScheduleDebouncedReload()
+    {
+        if (_disposed || Volatile.Read(ref _suppressWatcherCount) > 0)
+        {
+            return;
+        }
+
+        _ = _debounceTimer.Change(WatcherDebounceMs, Timeout.Infinite);
+    }
+
+    private void OnDebounceTimerElapsed(object? state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = ReloadFromWatcherSafeAsync();
+    }
+
+    private async Task ReloadFromWatcherSafeAsync()
+    {
+        try
+        {
+            _ = await ReloadAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation during shutdown.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ignore race on shutdown.
+        }
+    }
+
+    private static RunicConfig ClampAndValidate(RunicConfig cfg)
+    {
+        RunicConfig defaults = RunicConfigDefaults.CreateDarkDefault();
+
+        return cfg with
+        {
+            General = cfg.General with
+            {
+                BarHeightDip = Math.Clamp(cfg.General.BarHeightDip, 24f, 64f),
+                TopOffsetDip = Math.Clamp(cfg.General.TopOffsetDip, 0f, 64f),
+                HorizontalPaddingDip = Math.Clamp(cfg.General.HorizontalPaddingDip, 0f, 64f),
+                ZoneGapDip = Math.Clamp(cfg.General.ZoneGapDip, 0f, 48f),
+                OledHoverOnly = cfg.General.OledHoverOnly with
+                {
+                    TriggerHeightPx = Math.Clamp(cfg.General.OledHoverOnly.TriggerHeightPx, 2, 12),
+                    RevealDelayMs = Math.Clamp(cfg.General.OledHoverOnly.RevealDelayMs, 0, 2000),
+                    HideDelayMs = Math.Clamp(cfg.General.OledHoverOnly.HideDelayMs, 200, 10000),
+                },
+            },
+            Appearance = cfg.Appearance with
+            {
+                SurfaceTintHex = SanitizeHex(cfg.Appearance.SurfaceTintHex, defaults.Appearance.SurfaceTintHex),
+                BorderColorHex = SanitizeHex(cfg.Appearance.BorderColorHex, defaults.Appearance.BorderColorHex),
+                TextPrimaryHex = SanitizeHex(cfg.Appearance.TextPrimaryHex, defaults.Appearance.TextPrimaryHex),
+                TextSecondaryHex = SanitizeHex(cfg.Appearance.TextSecondaryHex, defaults.Appearance.TextSecondaryHex),
+                AccentHex = SanitizeHex(cfg.Appearance.AccentHex, defaults.Appearance.AccentHex),
+                AlertWarningHex = SanitizeHex(cfg.Appearance.AlertWarningHex, defaults.Appearance.AlertWarningHex),
+                AlertCriticalHex = SanitizeHex(cfg.Appearance.AlertCriticalHex, defaults.Appearance.AlertCriticalHex),
+                SurfaceOpacity = Math.Clamp(cfg.Appearance.SurfaceOpacity, 0.1f, 1.0f),
+                BorderOpacity = Math.Clamp(cfg.Appearance.BorderOpacity, 0f, 1.0f),
+                BorderWidthDip = Math.Clamp(cfg.Appearance.BorderWidthDip, 0f, 4f),
+                PillCornerRadiusDip = Math.Clamp(cfg.Appearance.PillCornerRadiusDip, 0f, 32f),
+                BlurSigma = Math.Clamp(cfg.Appearance.BlurSigma, 0f, 40f),
+            },
+            Typography = cfg.Typography with
+            {
+                BaseFontSizeDip = Math.Clamp(cfg.Typography.BaseFontSizeDip, 9f, 24f),
+                FontWeight = Math.Clamp(cfg.Typography.FontWeight, 100, 900),
+            },
+            Animation = cfg.Animation with
+            {
+                MaxRefreshHz = Math.Clamp(cfg.Animation.MaxRefreshHz, 30, 360),
+                SpringStiffness = Math.Clamp(cfg.Animation.SpringStiffness, 50f, 1500f),
+                SpringDamping = Math.Clamp(cfg.Animation.SpringDamping, 5f, 120f),
+                SpringMass = Math.Clamp(cfg.Animation.SpringMass, 0.1f, 10f),
+                HoverExpandDurationMs = Math.Clamp(cfg.Animation.HoverExpandDurationMs, 0, 1000),
+            },
+            Modules = cfg.Modules with
+            {
+                Enabled = cfg.Modules.Enabled ?? [],
+                Settings = (cfg.Modules.Settings ?? new ModuleSettingsCollection()) with
+                {
+                    DebugStatus = (cfg.Modules.Settings?.DebugStatus ?? new DebugStatusSettings()) with
+                    {
+                        SampleIntervalMs = Math.Clamp(cfg.Modules.Settings?.DebugStatus.SampleIntervalMs ?? 1000, 250, 10000),
+                    },
+                },
+            },
+        };
+    }
+
+    private static string SanitizeHex(string? candidate, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return fallback;
+        }
+
+        string trimmed = candidate.Trim();
+        if (!trimmed.StartsWith('#'))
+        {
+            return fallback;
+        }
+
+        int digits = trimmed.Length - 1;
+        if (digits is not (3 or 4 or 6 or 8))
+        {
+            return fallback;
+        }
+
+        for (int i = 1; i < trimmed.Length; i++)
+        {
+            char c = trimmed[i];
+            bool isHex = c is (>= '0' and <= '9') or (>= 'a' and <= 'f') or (>= 'A' and <= 'F');
+            if (!isHex)
+            {
+                return fallback;
+            }
+        }
+
+        return trimmed;
+    }
 
     private ConfigSnapshotSummary BuildSummary(RunicConfig config, bool isValid) =>
         new(
@@ -159,4 +349,26 @@ public sealed class RunicConfigService : IConfigService
             config.General.MonitorTarget,
             config.General.HideInFullscreen,
             isValid);
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _ = _debounceTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        _debounceTimer.Dispose();
+
+        if (_watcher is not null)
+        {
+            _watcher.EnableRaisingEvents = false;
+            _watcher.Changed -= OnWatcherEvent;
+            _watcher.Created -= OnWatcherEvent;
+            _watcher.Renamed -= OnWatcherRenamed;
+            _watcher.Dispose();
+            _watcher = null;
+        }
+    }
 }

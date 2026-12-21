@@ -1,0 +1,1098 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Extensions.Logging;
+using Runic.Config;
+using Runic.Config.Schema;
+using Runic.Core.Contracts;
+using Runic.Core.Models;
+using Runic.Core.State;
+using Runic.Modules.DebugStatusModule;
+using Runic.Platform.Win32.AppBar;
+using Runic.Platform.Win32.Windowing;
+using Runic.Rendering.Animation;
+using Runic.Rendering.Layout;
+using Runic.Rendering.Painting;
+using Runic.Rendering.Scheduler;
+using Runic.Rendering.Surface;
+
+namespace Runic.App.Hosting;
+
+/// <summary>
+/// Manages one or more native Win32 LayeredOverlayWindow instances powered by:
+/// - ZeroIdleRenderScheduler (Suspended / Idle 0 FPS / Animating at monitor Hz)
+/// - SkiaOverlaySurfaceRenderer (premultiplied BGRA, dirty-rect union, per-frame hit-region sync)
+/// - Pure IRunicModule hosting via ZoneLayoutEngine + SkiaRenderContext
+/// - PriorityAlertQueue center-zone preemption with TTL expiry auto-restore
+/// - OLED hover-only auto-hide with top-edge wake strip, revealDelayMs, and hideDelayMs
+/// - Phase 2 lifecycle gating (fullscreen, session lock, sleep/wake 500 ms settle, battery saver, 150 ms display debounce)
+/// </summary>
+public sealed class OverlayManager : IDisposable
+{
+    private static readonly TimeSpan EnvironmentDebounceDelay = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan WakeSettleDelay = TimeSpan.FromMilliseconds(500);
+
+    private readonly ILogger<OverlayManager> _logger;
+    private readonly IMonitorProvider _monitorProvider;
+    private readonly AppBarController _appBarController;
+    private readonly RunicConfigService _configService;
+    private readonly IThemeProvider _themeProvider;
+    private readonly PriorityAlertQueue _alertQueue;
+    private readonly ThemePainter _themePainter;
+    private readonly Dispatcher _dispatcher;
+
+    private readonly DispatcherTimer _envDebounceTimer;
+    private readonly DispatcherTimer _wakeSettleTimer;
+    private readonly DispatcherTimer _alertExpiryTimer;
+    private readonly ZeroIdleRenderScheduler _scheduler;
+    private readonly List<OverlayInstance> _instances = [];
+
+    private BarAnchorMode _activeAnchorMode;
+    private bool _isPaused;
+    private bool _isWakeSettling;
+    private FullscreenState _fullscreenState = new(false, 0, 0, "Initial");
+    private SystemPowerState _powerState = new(false, false, false);
+    private bool _disposed;
+
+    public BarAnchorMode ActiveAnchorMode => _activeAnchorMode;
+    public RenderSchedulerState SchedulerState => _scheduler.State;
+    public float CurrentFps => _scheduler.CurrentFps;
+
+    public OverlayManager(
+        ILogger<OverlayManager> logger,
+        IMonitorProvider monitorProvider,
+        AppBarController appBarController,
+        RunicConfigService configService,
+        IThemeProvider themeProvider,
+        PriorityAlertQueue alertQueue,
+        ThemePainter themePainter,
+        Application application)
+    {
+        _logger = logger;
+        _monitorProvider = monitorProvider;
+        _appBarController = appBarController;
+        _configService = configService;
+        _themeProvider = themeProvider;
+        _alertQueue = alertQueue;
+        _themePainter = themePainter;
+        _dispatcher = application.Dispatcher;
+
+        _scheduler = new ZeroIdleRenderScheduler(new WpfFrameClock(), OnRenderFrame);
+        _scheduler.StateChanged += OnSchedulerStateChanged;
+        _scheduler.SetMaxRefreshHz(_configService.Current.Animation.MaxRefreshHz);
+
+        _envDebounceTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = EnvironmentDebounceDelay,
+        };
+        _envDebounceTimer.Tick += OnEnvironmentDebounceTick;
+
+        _wakeSettleTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = WakeSettleDelay,
+        };
+        _wakeSettleTimer.Tick += OnWakeSettleTick;
+
+        _alertExpiryTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
+        _alertExpiryTimer.Tick += OnAlertExpiryTick;
+
+        _themeProvider.ThemeChanged += OnThemeChanged;
+        _alertQueue.ActiveAlertChanged += OnActiveAlertChanged;
+
+        _activeAnchorMode = _configService.Current.General.AnchorMode;
+    }
+
+    public void Start()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _activeAnchorMode = _configService.Current.General.AnchorMode;
+        ReconcileOverlays(forceRebuild: true);
+        ScheduleAlertExpiryTimer(_alertQueue.ActiveAlert);
+    }
+
+    public void ApplyConfig()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(ApplyConfig);
+            return;
+        }
+
+        RunicConfig config = _configService.Current;
+        _activeAnchorMode = config.General.AnchorMode;
+        _scheduler.SetMaxRefreshHz(config.Animation.MaxRefreshHz);
+
+        ReconcileOverlays(forceRebuild: true);
+        _logger.LogInformation(
+            "Applied hot-reloaded config (BarHeight={BarHeight}, Opacity={Opacity:0.00}, OledHoverOnly={Oled}, ShowSeconds={ShowSeconds}, Modules=[{Modules}]).",
+            config.General.BarHeightDip,
+            config.Appearance.SurfaceOpacity,
+            config.General.OledHoverOnly.Enabled,
+            config.Modules.Settings.DebugStatus.ShowSeconds,
+            string.Join(",", config.Modules.Enabled));
+    }
+
+    public BarAnchorMode ToggleAnchorMode()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        _activeAnchorMode = _activeAnchorMode == BarAnchorMode.FloatingPill
+            ? BarAnchorMode.DockedAppBar
+            : BarAnchorMode.FloatingPill;
+
+        ReconcileOverlays(forceRebuild: true);
+        return _activeAnchorMode;
+    }
+
+    public void SetPaused(bool isPaused)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isPaused = isPaused;
+        ApplyVisibilityAndSuspension();
+    }
+
+    public void SetFullscreenState(FullscreenState state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _fullscreenState = state;
+            ApplyVisibilityAndSuspension();
+        });
+    }
+
+    public void SetPowerState(SystemPowerState nextState)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            bool wasSuspended = _powerState.IsSystemSuspended;
+            _powerState = nextState;
+
+            if (!wasSuspended && nextState.IsSystemSuspended)
+            {
+                _wakeSettleTimer.Stop();
+                _isWakeSettling = false;
+                ApplyVisibilityAndSuspension();
+                return;
+            }
+
+            if (wasSuspended && !nextState.IsSystemSuspended)
+            {
+                _isWakeSettling = true;
+                _wakeSettleTimer.Stop();
+                _wakeSettleTimer.Start();
+                ApplyVisibilityAndSuspension();
+                _logger.LogInformation(
+                    "Power resume detected; waiting {DelayMs} ms before validating overlay handles.",
+                    (int)WakeSettleDelay.TotalMilliseconds);
+                return;
+            }
+
+            ApplyVisibilityAndSuspension();
+        });
+    }
+
+    public void ScheduleEnvironmentRefresh(OverlaySystemEventKind kind)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _envDebounceTimer.Stop();
+            _envDebounceTimer.Start();
+            _logger.LogDebug("Scheduled debounced environment refresh for {Kind}.", kind);
+        });
+    }
+
+    private void OnThemeChanged(object? sender, ThemeTokens tokens)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            RequestPaintAll();
+        });
+    }
+
+    private void OnActiveAlertChanged(object? sender, AlertItem? activeAlert)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ScheduleAlertExpiryTimer(activeAlert);
+
+            if (activeAlert is not null)
+            {
+                _logger.LogInformation(
+                    "Center zone preempted by alert '{Title}' (Priority={Priority}, ReplaceKey={ReplaceKey}).",
+                    activeAlert.Title,
+                    activeAlert.Priority,
+                    activeAlert.ReplaceKey ?? "<none>");
+            }
+            else
+            {
+                _logger.LogInformation("Active alert cleared; restoring center-zone modules.");
+                foreach (OverlayInstance instance in _instances)
+                {
+                    if (_configService.Current.General.OledHoverOnly.Enabled && !instance.IsPointerInside)
+                    {
+                        ScheduleOledHide(instance);
+                    }
+                }
+            }
+
+            RequestPaintAll();
+        });
+    }
+
+    private void ScheduleAlertExpiryTimer(AlertItem? activeAlert)
+    {
+        _alertExpiryTimer.Stop();
+
+        if (activeAlert?.ExpiresAt is not DateTimeOffset expiresAt || activeAlert.IsSticky)
+        {
+            return;
+        }
+
+        TimeSpan remaining = expiresAt - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(25);
+        _alertExpiryTimer.Interval = remaining > TimeSpan.FromMilliseconds(20)
+            ? remaining
+            : TimeSpan.FromMilliseconds(20);
+        _alertExpiryTimer.Start();
+    }
+
+    private void OnAlertExpiryTick(object? sender, EventArgs e)
+    {
+        _alertExpiryTimer.Stop();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _alertQueue.ClearExpired(DateTimeOffset.UtcNow);
+        ScheduleAlertExpiryTimer(_alertQueue.ActiveAlert);
+    }
+
+    private void OnSchedulerStateChanged(RenderSchedulerState previous, RenderSchedulerState next)
+    {
+        _logger.LogDebug("Render scheduler transition: {Previous} -> {Next}.", previous, next);
+
+        if (previous == RenderSchedulerState.Animating && next == RenderSchedulerState.Idle && !_disposed)
+        {
+            // Trigger one clean repaint at settled Idle state so live FPS drops visibly back to 0 FPS.
+            RequestPaintAll();
+        }
+    }
+
+    private void OnEnvironmentDebounceTick(object? sender, EventArgs e)
+    {
+        _envDebounceTimer.Stop();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _logger.LogInformation("Applying debounced display/DPI/work-area update.");
+        ReconcileOverlays(forceRebuild: false);
+    }
+
+    private void OnWakeSettleTick(object? sender, EventArgs e)
+    {
+        _wakeSettleTimer.Stop();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isWakeSettling = false;
+        _logger.LogInformation("Wake settle delay elapsed; validating handles and refreshing monitors.");
+        ReconcileOverlays(forceRebuild: true);
+    }
+
+    private void ReconcileOverlays(bool forceRebuild)
+    {
+        if (forceRebuild)
+        {
+            DisposeInstances();
+        }
+
+        RunicConfig config = _configService.Current;
+        bool reducedMotion = ShouldReduceMotion(config);
+        IReadOnlyList<MonitorSnapshot> targets = _monitorProvider.ResolveTargets(config.General.MonitorTarget);
+
+        HashSet<string> targetKeys = new(StringComparer.Ordinal);
+        for (int i = 0; i < targets.Count; i++)
+        {
+            _ = targetKeys.Add(targets[i].DeviceName);
+        }
+
+        for (int i = _instances.Count - 1; i >= 0; i--)
+        {
+            OverlayInstance existing = _instances[i];
+            if (!targetKeys.Contains(existing.Monitor.DeviceName) || existing.Window.Handle == 0)
+            {
+                _logger.LogInformation("Removing overlay for vanished/invalid monitor {DeviceName}.", existing.Monitor.DeviceName);
+                DetachAndDispose(existing);
+                _instances.RemoveAt(i);
+            }
+        }
+
+        foreach (MonitorSnapshot monitor in targets)
+        {
+            OverlayInstance? existing = FindByDeviceName(monitor.DeviceName);
+            if (existing is not null)
+            {
+                bool changed = existing.Monitor.MonitorBounds != monitor.MonitorBounds
+                            || existing.Monitor.WorkAreaBounds != monitor.WorkAreaBounds
+                            || Math.Abs(existing.Monitor.DpiScale - monitor.DpiScale) > 0.001f
+                            || existing.Monitor.Handle != monitor.Handle;
+
+                existing.Monitor = monitor;
+                existing.Window.UpdateMonitor(monitor);
+
+                if (changed)
+                {
+                    ConfigureWindowBounds(existing, config);
+                    existing.Renderer.ResetDirtyTracking();
+                    existing.NeedsPaint = true;
+                    _logger.LogInformation(
+                        "Overlay updated on {DeviceName} (DPI={Dpi:0.00}x, Mode={Mode}, Bounds={X},{Y} {W}x{H}).",
+                        monitor.DeviceName,
+                        monitor.DpiScale,
+                        _activeAnchorMode,
+                        existing.Window.WindowBounds.X,
+                        existing.Window.WindowBounds.Y,
+                        existing.Window.WindowBounds.Width,
+                        existing.Window.WindowBounds.Height);
+                }
+            }
+            else
+            {
+                OverlayInstance instance = CreateOverlayInstance(monitor, config, reducedMotion);
+                _instances.Add(instance);
+
+                _logger.LogInformation(
+                    "Overlay created on {DeviceName} (Primary={IsPrimary}, DPI={Dpi:0.00}x, Mode={Mode}, OledHoverOnly={Oled}, Bounds={X},{Y} {W}x{H}, Modules={ModuleCount}).",
+                    monitor.DeviceName,
+                    monitor.IsPrimary,
+                    monitor.DpiScale,
+                    _activeAnchorMode,
+                    config.General.OledHoverOnly.Enabled,
+                    instance.Window.WindowBounds.X,
+                    instance.Window.WindowBounds.Y,
+                    instance.Window.WindowBounds.Width,
+                    instance.Window.WindowBounds.Height,
+                    instance.Modules.Count);
+            }
+        }
+
+        ApplyVisibilityAndSuspension();
+        _scheduler.InvalidateRect(RectI.Empty);
+    }
+
+    private OverlayInstance CreateOverlayInstance(MonitorSnapshot monitor, RunicConfig config, bool reducedMotion)
+    {
+        LayeredOverlayWindow window = new(monitor, _appBarController);
+        SkiaOverlaySurfaceRenderer renderer = new(_themePainter);
+        SpringTrack hoverSpring = new(
+            0f,
+            config.Animation.SpringStiffness,
+            config.Animation.SpringDamping,
+            config.Animation.SpringMass,
+            reducedMotion);
+        SpringTrack pressSpring = new(
+            0f,
+            config.Animation.SpringStiffness,
+            config.Animation.SpringDamping,
+            config.Animation.SpringMass,
+            reducedMotion);
+
+        DispatcherTimer oledRevealTimer = new(DispatcherPriority.Background, _dispatcher);
+        DispatcherTimer oledHideTimer = new(DispatcherPriority.Background, _dispatcher);
+
+        OverlayInstance instance = new(
+            window,
+            renderer,
+            monitor,
+            hoverSpring,
+            pressSpring,
+            oledRevealTimer,
+            oledHideTimer,
+            isOledRevealed: !config.General.OledHoverOnly.Enabled);
+
+        oledRevealTimer.Tick += (_, _) => OnOledRevealTick(instance);
+        oledHideTimer.Tick += (_, _) => OnOledHideTick(instance);
+
+        _scheduler.TrackSpring(hoverSpring);
+        _scheduler.TrackSpring(pressSpring);
+
+        window.PointerEvent += input => OnOverlayPointerEvent(instance, input);
+        window.SystemEvent += OnOverlaySystemEvent;
+
+        ConfigureWindowBounds(instance, config);
+        LoadModulesForInstance(instance, config);
+        instance.NeedsPaint = true;
+        return instance;
+    }
+
+    private void LoadModulesForInstance(OverlayInstance instance, RunicConfig config)
+    {
+        IReadOnlyList<string> enabledIds = config.Modules.Enabled;
+        for (int i = 0; i < enabledIds.Count; i++)
+        {
+            string id = enabledIds[i];
+            if (string.Equals(id, DebugStatusModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+            {
+                DebugStatusSettings s = config.Modules.Settings.DebugStatus;
+                Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["showSeconds"] = s.ShowSeconds ? "true" : "false",
+                    ["showRamOnHover"] = s.ShowRamOnHover ? "true" : "false",
+                    ["showFpsOnHover"] = s.ShowFpsOnHover ? "true" : "false",
+                    ["sampleIntervalMs"] = s.SampleIntervalMs.ToString(CultureInfo.InvariantCulture),
+                    ["baseFontSizeDip"] = config.Typography.BaseFontSizeDip.ToString(CultureInfo.InvariantCulture),
+                };
+
+                DebugStatusModule module = new();
+                HostModuleContext context = new(this, instance, settings);
+                module.Initialize(context);
+                instance.Modules.Add(module);
+            }
+            else
+            {
+                _logger.LogWarning("Skipping unrecognized module id '{ModuleId}' from config.json.", id);
+            }
+        }
+
+        instance.Modules.Sort(static (a, b) => a.Order.CompareTo(b.Order));
+    }
+
+    private void ApplyVisibilityAndSuspension()
+    {
+        RunicConfig config = _configService.Current;
+        bool globallyHidden =
+            _isPaused
+            || _isWakeSettling
+            || _powerState.IsSessionLocked
+            || _powerState.IsSystemSuspended
+            || (config.General.PauseOnBatterySaver && _powerState.IsBatterySaverActive);
+
+        bool anyVisible = false;
+        foreach (OverlayInstance instance in _instances)
+        {
+            bool hiddenByFullscreen =
+                config.General.HideInFullscreen
+                && _fullscreenState.IsFullscreen
+                && (_fullscreenState.MonitorHandle == 0 || _fullscreenState.MonitorHandle == instance.Monitor.Handle);
+
+            bool shouldShow = !globallyHidden && !hiddenByFullscreen;
+            if (shouldShow)
+            {
+                anyVisible = true;
+            }
+
+            if (instance.IsVisible != shouldShow)
+            {
+                instance.IsVisible = shouldShow;
+                instance.Window.SetVisibility(shouldShow, allowFocus: false);
+
+                if (shouldShow)
+                {
+                    for (int i = 0; i < instance.Modules.Count; i++)
+                    {
+                        instance.Modules[i].OnResumed();
+                    }
+
+                    instance.NeedsPaint = true;
+                }
+                else
+                {
+                    instance.OledRevealTimer.Stop();
+                    instance.OledHideTimer.Stop();
+                    for (int i = 0; i < instance.Modules.Count; i++)
+                    {
+                        instance.Modules[i].OnSuspended();
+                    }
+                }
+            }
+        }
+
+        _scheduler.SetSuspended(globallyHidden || !anyVisible);
+    }
+
+    private void OnRenderFrame(float dtSeconds, RectI requestedDirty)
+    {
+        _ = dtSeconds;
+        _ = requestedDirty;
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        RunicConfig config = _configService.Current;
+        ThemeTokens tokens = _themeProvider.ActiveTokens;
+        AlertItem? activeAlert = _alertQueue.ActiveAlert;
+
+        foreach (OverlayInstance instance in _instances)
+        {
+            if (instance.IsVisible != true)
+            {
+                continue;
+            }
+
+            bool isAnimating = _scheduler.State == RenderSchedulerState.Animating;
+            if (!isAnimating && !instance.NeedsPaint)
+            {
+                continue;
+            }
+
+            instance.NeedsPaint = false;
+            RenderInstance(instance, config, tokens, activeAlert);
+        }
+    }
+
+    private void RenderInstance(OverlayInstance instance, RunicConfig config, ThemeTokens tokens, AlertItem? activeAlert)
+    {
+        RectI bounds = instance.Window.WindowBounds;
+        if (bounds.IsEmpty)
+        {
+            return;
+        }
+
+        float dpi = Math.Max(0.5f, instance.Monitor.DpiScale);
+
+        // OLED hover-only tucked state: render imperceptible alpha=1 wake strip at top edge (0 FPS idle).
+        if (config.General.OledHoverOnly.Enabled && !instance.IsOledRevealed && activeAlert is null)
+        {
+            _ = instance.Renderer.RenderWakeStrip(
+                instance.Window,
+                bounds.Width,
+                bounds.Height,
+                config.General.OledHoverOnly.TriggerHeightPx,
+                dpi);
+            instance.LastPlacements.Clear();
+            return;
+        }
+
+        float hover = Math.Clamp(instance.HoverSpring.Value, 0f, 1.25f);
+        float press = Math.Clamp(instance.PressSpring.Value, 0f, 1.25f);
+        float maxWidthDip = Math.Max(80f, (bounds.Width / dpi) - (config.General.HorizontalPaddingDip * 2f));
+        float maxHeightDip = config.General.BarHeightDip;
+
+        List<ZoneLayoutItem> layoutItems = new(Math.Max(1, instance.Modules.Count));
+        Dictionary<string, IRunicModule> moduleMap = new(StringComparer.Ordinal);
+
+        string? alertTitle = null;
+        string? alertSubtitle = null;
+        float alertDotDip = 7f;
+        float alertDotGapDip = 8f;
+        float alertSubtitleGapDip = 8f;
+        float alertTitleWidthDip = 0f;
+        float alertSubtitleWidthDip = 0f;
+
+        if (activeAlert is not null)
+        {
+            alertTitle = activeAlert.Title;
+            alertSubtitle = string.IsNullOrWhiteSpace(activeAlert.Subtitle) ? null : activeAlert.Subtitle;
+            float fontSizePx = tokens.BaseFontSizeDip * dpi;
+
+            alertTitleWidthDip = _themePainter.MeasureTextWidth(alertTitle, tokens.FontFamily, 600, fontSizePx, false) / dpi;
+            if (alertSubtitle is not null)
+            {
+                alertSubtitleWidthDip = _themePainter.MeasureTextWidth(alertSubtitle, tokens.FontFamily, tokens.FontWeight, fontSizePx, tokens.UseTabularNumerals) / dpi;
+            }
+
+            float alertWidthDip = alertDotDip + alertDotGapDip + alertTitleWidthDip
+                + (alertSubtitle is not null ? alertSubtitleGapDip + alertSubtitleWidthDip : 0f);
+            layoutItems.Add(new ZoneLayoutItem("system.alert", LayoutZone.Center, new ModuleSize(alertWidthDip, maxHeightDip)));
+        }
+
+        for (int i = 0; i < instance.Modules.Count; i++)
+        {
+            IRunicModule module = instance.Modules[i];
+            if (activeAlert is not null && module.Zone == LayoutZone.Center)
+            {
+                // Center-zone modules are preempted while an alert is active.
+                continue;
+            }
+
+            ModuleSize measured = module.Measure(maxWidthDip, maxHeightDip, dpi);
+            layoutItems.Add(new ZoneLayoutItem(module.Id, module.Zone, measured));
+            moduleMap[module.Id] = module;
+        }
+
+        float extraWidthDip = Math.Max(0f, hover * 16f);
+
+        _ = instance.Renderer.RenderAndPresent(
+            instance.Window,
+            bounds.Width,
+            bounds.Height,
+            _activeAnchorMode,
+            tokens,
+            config.General.BarHeightDip,
+            config.General.HorizontalPaddingDip,
+            config.General.ZoneGapDip,
+            extraWidthDip,
+            Math.Clamp(hover, 0f, 1f),
+            Math.Clamp(press, 0f, 1f),
+            [.. layoutItems],
+            (canvas, layout, scale) =>
+            {
+                instance.LastPlacements.Clear();
+                SkiaRenderContext renderContext = new(canvas, _themePainter, scale, tokens);
+
+                for (int i = 0; i < layout.Items.Count; i++)
+                {
+                    PlacedZoneItem item = layout.Items[i];
+                    instance.LastPlacements[item.Id] = item.BoundsPx;
+
+                    if (activeAlert is not null && string.Equals(item.Id, "system.alert", StringComparison.Ordinal))
+                    {
+                        float midY = item.BoundsPx.Y + (item.BoundsPx.Height * 0.5f);
+                        float dotRadiusPx = (alertDotDip * 0.5f) * scale;
+                        string dotHex = activeAlert.Priority switch
+                        {
+                            AlertPriority.Critical => tokens.AlertCriticalHex,
+                            AlertPriority.High => tokens.AlertWarningHex,
+                            _ => tokens.AccentHex,
+                        };
+
+                        renderContext.DrawCircle(
+                            item.BoundsPx.X + dotRadiusPx,
+                            midY,
+                            dotRadiusPx,
+                            dotHex,
+                            1f);
+
+                        float textX = item.BoundsPx.X + ((alertDotDip + alertDotGapDip) * scale);
+                        renderContext.DrawText(
+                            alertTitle!,
+                            textX,
+                            midY,
+                            tokens.TextPrimaryHex,
+                            1f,
+                            tokens.BaseFontSizeDip,
+                            600,
+                            tabularNumerals: false);
+
+                        if (alertSubtitle is not null)
+                        {
+                            float subtitleX = textX + ((alertTitleWidthDip + alertSubtitleGapDip) * scale);
+                            renderContext.DrawText(
+                                alertSubtitle,
+                                subtitleX,
+                                midY,
+                                tokens.TextSecondaryHex,
+                                0.90f,
+                                tokens.BaseFontSizeDip,
+                                tokens.FontWeight,
+                                tokens.UseTabularNumerals);
+                        }
+
+                        continue;
+                    }
+
+                    if (moduleMap.TryGetValue(item.Id, out IRunicModule? module))
+                    {
+                        module.Render(renderContext, item.BoundsPx);
+                    }
+                }
+            });
+    }
+
+    private void OnOverlayPointerEvent(OverlayInstance instance, PointerInput input)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RunicConfig config = _configService.Current;
+        OledHoverOnlyConfig oled = config.General.OledHoverOnly;
+
+        if (input.Kind == PointerEventKind.Enter)
+        {
+            instance.IsPointerInside = true;
+            instance.OledHideTimer.Stop();
+
+            if (oled.Enabled && !instance.IsOledRevealed)
+            {
+                instance.OledRevealTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(0, oled.RevealDelayMs));
+                instance.OledRevealTimer.Stop();
+                if (oled.RevealDelayMs <= 0)
+                {
+                    OnOledRevealTick(instance);
+                }
+                else
+                {
+                    instance.OledRevealTimer.Start();
+                }
+
+                return;
+            }
+
+            _ = instance.HoverSpring.SetTarget(1f);
+            ForwardPointerToModules(instance, input);
+            instance.NeedsPaint = true;
+            _scheduler.NotifyMotionStarted();
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Leave)
+        {
+            instance.IsPointerInside = false;
+            instance.OledRevealTimer.Stop();
+
+            _ = instance.HoverSpring.SetTarget(0f);
+            _ = instance.PressSpring.SetTarget(0f);
+            ForwardPointerToModules(instance, input);
+            instance.NeedsPaint = true;
+            _scheduler.NotifyMotionStarted();
+
+            if (oled.Enabled && instance.IsOledRevealed && _alertQueue.ActiveAlert is null)
+            {
+                ScheduleOledHide(instance);
+            }
+
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Down)
+        {
+            AlertItem? activeAlert = _alertQueue.ActiveAlert;
+            if (activeAlert is not null)
+            {
+                _alertQueue.Dismiss(activeAlert.Id);
+                return;
+            }
+
+            _ = instance.PressSpring.SetTarget(1f);
+            ForwardPointerToModules(instance, input);
+            instance.NeedsPaint = true;
+            _scheduler.NotifyMotionStarted();
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Up)
+        {
+            _ = instance.PressSpring.SetTarget(0f);
+            ForwardPointerToModules(instance, input);
+            instance.NeedsPaint = true;
+            _scheduler.NotifyMotionStarted();
+            return;
+        }
+
+        ForwardPointerToModules(instance, input);
+    }
+
+    private void ForwardPointerToModules(OverlayInstance instance, PointerInput input)
+    {
+        for (int i = 0; i < instance.Modules.Count; i++)
+        {
+            IRunicModule module = instance.Modules[i];
+            if (_alertQueue.ActiveAlert is not null && module.Zone == LayoutZone.Center)
+            {
+                continue;
+            }
+
+            PointerResult result = module.OnPointerEvent(input);
+            if (result.RequestRepaint)
+            {
+                instance.NeedsPaint = true;
+            }
+        }
+    }
+
+    private void OnOledRevealTick(OverlayInstance instance)
+    {
+        instance.OledRevealTimer.Stop();
+        if (_disposed || !instance.IsPointerInside)
+        {
+            return;
+        }
+
+        instance.IsOledRevealed = true;
+        _ = instance.HoverSpring.SetTarget(1f);
+        ForwardPointerToModules(instance, new PointerInput(PointerEventKind.Enter, 0f, 0f, 0, 0f, false, false, false));
+        instance.NeedsPaint = true;
+        _scheduler.NotifyMotionStarted();
+    }
+
+    private void ScheduleOledHide(OverlayInstance instance)
+    {
+        int delayMs = Math.Max(200, _configService.Current.General.OledHoverOnly.HideDelayMs);
+        instance.OledHideTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
+        instance.OledHideTimer.Stop();
+        instance.OledHideTimer.Start();
+    }
+
+    private void OnOledHideTick(OverlayInstance instance)
+    {
+        instance.OledHideTimer.Stop();
+        if (_disposed || instance.IsPointerInside || _alertQueue.ActiveAlert is not null)
+        {
+            return;
+        }
+
+        if (!_configService.Current.General.OledHoverOnly.Enabled)
+        {
+            return;
+        }
+
+        instance.IsOledRevealed = false;
+        instance.NeedsPaint = true;
+        _scheduler.InvalidateRect(RectI.Empty);
+    }
+
+    private void RequestPaintAll()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (OverlayInstance instance in _instances)
+        {
+            if (instance.IsVisible == true)
+            {
+                instance.NeedsPaint = true;
+            }
+        }
+
+        _scheduler.InvalidateRect(RectI.Empty);
+    }
+
+    private void RequestPaintInstance(OverlayInstance instance)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(() => RequestPaintInstance(instance));
+            return;
+        }
+
+        if (instance.IsVisible == true)
+        {
+            instance.NeedsPaint = true;
+            _scheduler.InvalidateRect(RectI.Empty);
+        }
+    }
+
+    private void OnOverlaySystemEvent(OverlaySystemEvent evt)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (evt.Kind is OverlaySystemEventKind.DisplayChanged
+            or OverlaySystemEventKind.DpiChanged
+            or OverlaySystemEventKind.WorkAreaChanged)
+        {
+            ScheduleEnvironmentRefresh(evt.Kind);
+        }
+    }
+
+    private void ConfigureWindowBounds(OverlayInstance instance, RunicConfig config)
+    {
+        MonitorSnapshot monitor = instance.Monitor;
+        float dpi = monitor.DpiScale;
+        int barHeightPx = Math.Max(24, (int)Math.Round(config.General.BarHeightDip * dpi));
+        int topOffsetPx = Math.Max(0, (int)Math.Round(config.General.TopOffsetDip * dpi));
+        int shadowPadPx = _activeAnchorMode == BarAnchorMode.FloatingPill
+            ? Math.Max(4, (int)Math.Round(8f * dpi))
+            : 0;
+
+        if (_activeAnchorMode == BarAnchorMode.DockedAppBar)
+        {
+            instance.Window.ConfigureMode(BarAnchorMode.DockedAppBar, barHeightPx);
+        }
+        else
+        {
+            instance.Window.ConfigureMode(BarAnchorMode.FloatingPill, barHeightPx);
+
+            // When OLED hover-only is enabled, hug monitor top edge so the wake strip sits at Y=0.
+            bool hugTopEdge = config.General.OledHoverOnly.Enabled;
+            int winY = hugTopEdge ? monitor.MonitorBounds.Y : monitor.MonitorBounds.Y + topOffsetPx;
+            int winHeight = hugTopEdge
+                ? barHeightPx + topOffsetPx + (shadowPadPx * 2)
+                : barHeightPx + (shadowPadPx * 2);
+
+            RectI floatingBounds = new(
+                monitor.MonitorBounds.X,
+                winY,
+                monitor.MonitorBounds.Width,
+                winHeight);
+            instance.Window.SetWindowBounds(floatingBounds);
+        }
+    }
+
+    private static bool ShouldReduceMotion(RunicConfig config) =>
+        config.Animation.RespectSystemReducedMotion && !SystemParameters.ClientAreaAnimation;
+
+    private OverlayInstance? FindByDeviceName(string deviceName)
+    {
+        for (int i = 0; i < _instances.Count; i++)
+        {
+            if (string.Equals(_instances[i].Monitor.DeviceName, deviceName, StringComparison.Ordinal))
+            {
+                return _instances[i];
+            }
+        }
+
+        return null;
+    }
+
+    private void DetachAndDispose(OverlayInstance instance)
+    {
+        instance.OledRevealTimer.Stop();
+        instance.OledHideTimer.Stop();
+
+        for (int i = 0; i < instance.Modules.Count; i++)
+        {
+            ValueTask disposeTask = instance.Modules[i].DisposeAsync();
+            if (!disposeTask.IsCompleted)
+            {
+                disposeTask.AsTask().GetAwaiter().GetResult();
+            }
+        }
+
+        instance.Modules.Clear();
+        _scheduler.UntrackSpring(instance.HoverSpring);
+        _scheduler.UntrackSpring(instance.PressSpring);
+        instance.Renderer.Dispose();
+        instance.Window.Dispose();
+    }
+
+    private void DisposeInstances()
+    {
+        foreach (OverlayInstance instance in _instances)
+        {
+            DetachAndDispose(instance);
+        }
+
+        _instances.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _themeProvider.ThemeChanged -= OnThemeChanged;
+        _alertQueue.ActiveAlertChanged -= OnActiveAlertChanged;
+
+        _envDebounceTimer.Stop();
+        _wakeSettleTimer.Stop();
+        _alertExpiryTimer.Stop();
+
+        _scheduler.StateChanged -= OnSchedulerStateChanged;
+        _scheduler.Dispose();
+        DisposeInstances();
+        _appBarController.UnregisterAllSafe();
+    }
+
+    private sealed class HostModuleContext(
+        OverlayManager owner,
+        OverlayInstance instance,
+        IReadOnlyDictionary<string, string> settings) : IModuleContext
+    {
+        public string MonitorDeviceName => instance.Monitor.DeviceName;
+        public IThemeProvider Theme => owner._themeProvider;
+        public IReadOnlyDictionary<string, string> Settings { get; } = settings;
+        public float CurrentFps => owner._scheduler.CurrentFps;
+        public long WorkingSetBytes => Environment.WorkingSet;
+
+        public void RequestInvalidate() => owner.RequestPaintInstance(instance);
+
+        public IDisposable RequestAnimationLease(string reason) => owner._scheduler.AcquireAnimationLease(reason);
+
+        public IDisposable EnqueueAlert(AlertItem alert) => owner._alertQueue.Enqueue(alert);
+    }
+
+    private sealed class OverlayInstance(
+        LayeredOverlayWindow window,
+        SkiaOverlaySurfaceRenderer renderer,
+        MonitorSnapshot monitor,
+        SpringTrack hoverSpring,
+        SpringTrack pressSpring,
+        DispatcherTimer oledRevealTimer,
+        DispatcherTimer oledHideTimer,
+        bool isOledRevealed)
+    {
+        public LayeredOverlayWindow Window { get; } = window;
+        public SkiaOverlaySurfaceRenderer Renderer { get; } = renderer;
+        public MonitorSnapshot Monitor { get; set; } = monitor;
+        public SpringTrack HoverSpring { get; } = hoverSpring;
+        public SpringTrack PressSpring { get; } = pressSpring;
+        public DispatcherTimer OledRevealTimer { get; } = oledRevealTimer;
+        public DispatcherTimer OledHideTimer { get; } = oledHideTimer;
+        public List<IRunicModule> Modules { get; } = [];
+        public Dictionary<string, RectF> LastPlacements { get; } = new(StringComparer.Ordinal);
+        public bool IsOledRevealed { get; set; } = isOledRevealed;
+        public bool IsPointerInside { get; set; }
+        public bool? IsVisible { get; set; }
+        public bool NeedsPaint { get; set; }
+    }
+}

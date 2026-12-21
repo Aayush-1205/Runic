@@ -1,0 +1,635 @@
+using System.ComponentModel;
+using System.Drawing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.WindowsAndMessaging;
+using Runic.Core.Contracts;
+using Runic.Core.Models;
+using Runic.Platform.Win32.AppBar;
+
+namespace Runic.Platform.Win32.Windowing;
+
+/// <summary>
+/// Native Win32 layered overlay HWND (zero WPF Window backing) supporting:
+/// - WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST
+/// - UpdateLayeredWindowIndirect with prcDirty (unions previous + current bounds on shrink/move)
+/// - Premultiplied alpha click-through + synced RectI[] WM_NCHITTEST fallback
+/// - WM_MOUSEACTIVATE returning MA_NOACTIVATE to preserve foreground focus
+/// - Optional SHAppBarMessage top-edge Docked AppBar reservation
+/// </summary>
+public sealed class LayeredOverlayWindow : IOverlaySurface
+{
+    private const string WindowClassName = "Runic.OverlayWindow";
+    private const uint AcSrcOver = 0x00;
+    private const uint AcSrcAlpha = 0x01;
+    private const uint BiRgb = 0;
+    private const nint HtTransparent = -1;
+    private const nint HtClient = 1;
+    private const nint MaNoActivate = 3;
+    private const uint SpiSetWorkArea = 0x002F;
+    private const uint WmMouseLeave = 0x02A3;
+
+    private static readonly Lock s_classGate = new();
+    private static readonly Dictionary<nint, LayeredOverlayWindow> s_windows = [];
+    private static int s_classRefCount;
+    private static HMODULE s_module;
+
+    private readonly AppBarController _appBarController;
+    private readonly Lock _hitGate = new();
+
+    private HWND _hwnd;
+    private HDC _memDc;
+    private HBITMAP _dibBitmap;
+    private HGDIOBJ _previousBitmap;
+    private unsafe void* _dibBits;
+    private int _dibWidth;
+    private int _dibHeight;
+    private int _dibStride;
+
+    private MonitorSnapshot _monitor;
+    private BarAnchorMode _anchorMode = BarAnchorMode.FloatingPill;
+    private int _thicknessPx = 34;
+    private RectI _windowBounds = RectI.Empty;
+    private RectI _previousDirtyRect = RectI.Empty;
+    private RectI[] _interactiveRegions = [];
+    private bool _hasPresented;
+    private bool _allowFocus;
+    private bool _visible;
+    private bool _isMouseInside;
+    private bool _disposed;
+
+    public nint Handle => _hwnd.Value;
+    public MonitorSnapshot Monitor => _monitor;
+    public RectI WindowBounds => _windowBounds;
+    public RectI LastPresentedDirtyRect { get; private set; } = RectI.Empty;
+
+    public event Action<OverlaySystemEvent>? SystemEvent;
+    public event Action<PointerInput>? PointerEvent;
+
+    public LayeredOverlayWindow(MonitorSnapshot monitor, AppBarController appBarController)
+    {
+        ArgumentNullException.ThrowIfNull(monitor);
+        ArgumentNullException.ThrowIfNull(appBarController);
+
+        _monitor = monitor;
+        _appBarController = appBarController;
+
+        EnsureClassRegistered();
+        CreateNativeWindow();
+    }
+
+    public void ConfigureMode(BarAnchorMode mode, int thicknessPx)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        _anchorMode = mode;
+        _thicknessPx = Math.Max(1, thicknessPx);
+
+        if (mode == BarAnchorMode.DockedAppBar)
+        {
+            RectI reserved = _appBarController.RegisterOrUpdateTopEdge(_hwnd.Value, _monitor, _thicknessPx);
+            SetWindowBounds(reserved);
+        }
+        else
+        {
+            _appBarController.Unregister(_hwnd.Value);
+        }
+    }
+
+    public void UpdateMonitor(MonitorSnapshot monitor)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(monitor);
+
+        _monitor = monitor;
+
+        if (_anchorMode == BarAnchorMode.DockedAppBar)
+        {
+            RectI reserved = _appBarController.RegisterOrUpdateTopEdge(_hwnd.Value, _monitor, _thicknessPx);
+            SetWindowBounds(reserved);
+        }
+    }
+
+    public void SetWindowBounds(RectI physicalBounds)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        bool sizeChanged = physicalBounds.Width != _windowBounds.Width || physicalBounds.Height != _windowBounds.Height;
+        _windowBounds = physicalBounds;
+
+        if (sizeChanged)
+        {
+            _previousDirtyRect = RectI.Empty;
+            _hasPresented = false;
+        }
+
+        const SET_WINDOW_POS_FLAGS flags =
+            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
+            | SET_WINDOW_POS_FLAGS.SWP_NOREDRAW;
+
+        _ = PInvoke.SetWindowPos(
+            _hwnd,
+            PInvoke.HWND_TOPMOST,
+            physicalBounds.X,
+            physicalBounds.Y,
+            Math.Max(1, physicalBounds.Width),
+            Math.Max(1, physicalBounds.Height),
+            flags);
+    }
+
+    public void SetInteractiveRegions(ReadOnlySpan<RectI> hitRects)
+    {
+        RectI[] copy = hitRects.Length == 0 ? [] : hitRects.ToArray();
+        lock (_hitGate)
+        {
+            _interactiveRegions = copy;
+        }
+    }
+
+    public void PresentBuffer(nint bgraPixels, int width, int height, int stride, RectI dirtyRect)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (bgraPixels == 0 || width <= 0 || height <= 0 || stride < width * 4)
+        {
+            return;
+        }
+
+        bool fullBufferRequired = EnsureDibSection(width, height) || !_hasPresented;
+        RectI fullBounds = new(0, 0, width, height);
+
+        RectI clampedRequested = dirtyRect.IsEmpty
+            ? fullBounds
+            : dirtyRect.Intersect(fullBounds);
+
+        // Union previous + current dirty bounds so shrinking or moving leaves zero ghost pixels.
+        RectI effectiveDirty = fullBufferRequired
+            ? fullBounds
+            : clampedRequested.Union(_previousDirtyRect).Intersect(fullBounds);
+
+        if (effectiveDirty.IsEmpty)
+        {
+            return;
+        }
+
+        unsafe
+        {
+            byte* srcBase = (byte*)bgraPixels;
+            byte* dstBase = (byte*)_dibBits;
+            int bytesPerRow = effectiveDirty.Width * 4;
+            int srcOffsetX = effectiveDirty.X * 4;
+
+            for (int y = effectiveDirty.Y; y < effectiveDirty.Bottom; y++)
+            {
+                byte* srcRow = srcBase + (y * stride) + srcOffsetX;
+                byte* dstRow = dstBase + (y * _dibStride) + srcOffsetX;
+                Buffer.MemoryCopy(srcRow, dstRow, bytesPerRow, bytesPerRow);
+            }
+
+            Point ptDst = new(_windowBounds.X, _windowBounds.Y);
+            SIZE psize = new() { cx = width, cy = height };
+            Point ptSrc = new(0, 0);
+            BLENDFUNCTION blend = new()
+            {
+                BlendOp = (byte)AcSrcOver,
+                BlendFlags = 0,
+                SourceConstantAlpha = 255,
+                AlphaFormat = (byte)AcSrcAlpha,
+            };
+
+            RECT rcDirty = new()
+            {
+                left = effectiveDirty.X,
+                top = effectiveDirty.Y,
+                right = effectiveDirty.Right,
+                bottom = effectiveDirty.Bottom,
+            };
+
+            UPDATELAYEREDWINDOWINFO info = new()
+            {
+                cbSize = (uint)sizeof(UPDATELAYEREDWINDOWINFO),
+                hdcDst = HDC.Null,
+                pptDst = &ptDst,
+                psize = &psize,
+                hdcSrc = _memDc,
+                pptSrc = &ptSrc,
+                crKey = default,
+                pblend = &blend,
+                dwFlags = UPDATE_LAYERED_WINDOW_FLAGS.ULW_ALPHA,
+                prcDirty = fullBufferRequired ? null : &rcDirty,
+            };
+
+            _ = PInvoke.UpdateLayeredWindowIndirect(_hwnd, &info);
+        }
+
+        _previousDirtyRect = clampedRequested;
+        LastPresentedDirtyRect = effectiveDirty;
+        _hasPresented = true;
+    }
+
+    public void SetVisibility(bool visible, bool allowFocus)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        _visible = visible;
+        UpdateNoActivateStyle(allowFocus);
+
+        _ = PInvoke.ShowWindow(
+            _hwnd,
+            visible ? SHOW_WINDOW_CMD.SW_SHOWNOACTIVATE : SHOW_WINDOW_CMD.SW_HIDE);
+
+        if (visible)
+        {
+            _ = PInvoke.SetWindowPos(
+                _hwnd,
+                PInvoke.HWND_TOPMOST,
+                _windowBounds.X,
+                _windowBounds.Y,
+                Math.Max(1, _windowBounds.Width),
+                Math.Max(1, _windowBounds.Height),
+                SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
+                | SET_WINDOW_POS_FLAGS.SWP_NOMOVE
+                | SET_WINDOW_POS_FLAGS.SWP_NOSIZE);
+        }
+    }
+
+    private void UpdateNoActivateStyle(bool allowFocus)
+    {
+        _allowFocus = allowFocus;
+
+        int exStyle = PInvoke.GetWindowLong(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        int target = allowFocus
+            ? exStyle & ~(int)WINDOW_EX_STYLE.WS_EX_NOACTIVATE
+            : exStyle | (int)WINDOW_EX_STYLE.WS_EX_NOACTIVATE;
+
+        if (target != exStyle)
+        {
+            _ = PInvoke.SetWindowLong(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, target);
+        }
+    }
+
+    private bool EnsureDibSection(int width, int height)
+    {
+        unsafe
+        {
+            if (!_dibBitmap.IsNull && _dibWidth == width && _dibHeight == height)
+            {
+                return false;
+            }
+
+            ReleaseDibResources();
+
+            HDC screenDc = PInvoke.GetDC(HWND.Null);
+            try
+            {
+                _memDc = PInvoke.CreateCompatibleDC(screenDc);
+
+                BITMAPINFO bmi = default;
+                bmi.bmiHeader.biSize = (uint)sizeof(BITMAPINFOHEADER);
+                bmi.bmiHeader.biWidth = width;
+                bmi.bmiHeader.biHeight = -height; // Top-down DIB matches SkiaSharp row order.
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BiRgb;
+
+                void* bits = null;
+                _dibBitmap = PInvoke.CreateDIBSection(
+                    screenDc,
+                    &bmi,
+                    DIB_USAGE.DIB_RGB_COLORS,
+                    &bits,
+                    HANDLE.Null,
+                    0);
+
+                if (_dibBitmap.IsNull || bits is null)
+                {
+                    ReleaseDibResources();
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to allocate layered DIB section.");
+                }
+
+                _previousBitmap = PInvoke.SelectObject(_memDc, new HGDIOBJ(_dibBitmap.Value));
+                _dibBits = bits;
+                _dibWidth = width;
+                _dibHeight = height;
+                _dibStride = width * 4;
+                return true;
+            }
+            finally
+            {
+                _ = PInvoke.ReleaseDC(HWND.Null, screenDc);
+            }
+        }
+    }
+
+    private void ReleaseDibResources()
+    {
+        unsafe
+        {
+            if (!_memDc.IsNull && !_previousBitmap.IsNull)
+            {
+                _ = PInvoke.SelectObject(_memDc, _previousBitmap);
+                _previousBitmap = HGDIOBJ.Null;
+            }
+
+            if (!_dibBitmap.IsNull)
+            {
+                _ = PInvoke.DeleteObject(new HGDIOBJ(_dibBitmap.Value));
+                _dibBitmap = HBITMAP.Null;
+            }
+
+            if (!_memDc.IsNull)
+            {
+                _ = PInvoke.DeleteDC(_memDc);
+                _memDc = HDC.Null;
+            }
+
+            _dibBits = null;
+            _dibWidth = 0;
+            _dibHeight = 0;
+            _dibStride = 0;
+        }
+    }
+
+    private void CreateNativeWindow()
+    {
+        unsafe
+        {
+            const WINDOW_EX_STYLE exStyle =
+                WINDOW_EX_STYLE.WS_EX_LAYERED
+                | WINDOW_EX_STYLE.WS_EX_TOOLWINDOW
+                | WINDOW_EX_STYLE.WS_EX_NOACTIVATE
+                | WINDOW_EX_STYLE.WS_EX_TOPMOST;
+
+            fixed (char* className = WindowClassName)
+            {
+                _hwnd = PInvoke.CreateWindowEx(
+                    exStyle,
+                    new PCWSTR(className),
+                    new PCWSTR(className),
+                    WINDOW_STYLE.WS_POPUP,
+                    _monitor.MonitorBounds.X,
+                    _monitor.MonitorBounds.Y,
+                    Math.Max(1, _monitor.MonitorBounds.Width),
+                    Math.Max(1, _thicknessPx),
+                    HWND.Null,
+                    HMENU.Null,
+                    s_module,
+                    null);
+            }
+
+            if (_hwnd.IsNull)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Runic native overlay window.");
+            }
+        }
+
+        lock (s_classGate)
+        {
+            s_windows[_hwnd.Value] = this;
+        }
+    }
+
+    private static void EnsureClassRegistered()
+    {
+        lock (s_classGate)
+        {
+            if (s_classRefCount > 0)
+            {
+                s_classRefCount++;
+                return;
+            }
+
+            unsafe
+            {
+                s_module = PInvoke.GetModuleHandle((PCWSTR)null);
+
+                fixed (char* className = WindowClassName)
+                {
+                    WNDCLASSEXW wc = new()
+                    {
+                        cbSize = (uint)sizeof(WNDCLASSEXW),
+                        lpfnWndProc = &WndProc,
+                        hInstance = s_module,
+                        lpszClassName = new PCWSTR(className),
+                    };
+
+                    ushort atom = PInvoke.RegisterClassEx(&wc);
+                    if (atom == 0)
+                    {
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to register Runic overlay window class.");
+                    }
+                }
+            }
+
+            s_classRefCount = 1;
+        }
+    }
+
+    private static void ReleaseClassRegistration()
+    {
+        lock (s_classGate)
+        {
+            if (s_classRefCount <= 0)
+            {
+                return;
+            }
+
+            s_classRefCount--;
+            if (s_classRefCount == 0)
+            {
+                unsafe
+                {
+                    fixed (char* className = WindowClassName)
+                    {
+                        _ = PInvoke.UnregisterClass(new PCWSTR(className), s_module);
+                    }
+                }
+            }
+        }
+    }
+
+    private bool IsInsideInteractiveRegion(int localX, int localY)
+    {
+        lock (_hitGate)
+        {
+            RectI[] regions = _interactiveRegions;
+            for (int i = 0; i < regions.Length; i++)
+            {
+                if (regions[i].Contains(localX, localY))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
+    {
+        LayeredOverlayWindow? self;
+        lock (s_classGate)
+        {
+            _ = s_windows.TryGetValue(hWnd.Value, out self);
+        }
+
+        if (self is not null && !self._disposed)
+        {
+            switch (msg)
+            {
+                case PInvoke.WM_NCHITTEST:
+                {
+                    int screenX = GetXLParam(lParam);
+                    int screenY = GetYLParam(lParam);
+                    int localX = screenX - self._windowBounds.X;
+                    int localY = screenY - self._windowBounds.Y;
+                    return new LRESULT(self.IsInsideInteractiveRegion(localX, localY) ? HtClient : HtTransparent);
+                }
+
+                case PInvoke.WM_MOUSEACTIVATE:
+                    return self._allowFocus
+                        ? PInvoke.DefWindowProc(hWnd, msg, wParam, lParam)
+                        : new LRESULT(MaNoActivate);
+
+                case PInvoke.WM_LBUTTONDOWN:
+                    self.RaisePointer(PointerEventKind.Down, lParam, button: 0);
+                    return new LRESULT(0);
+
+                case PInvoke.WM_LBUTTONUP:
+                    self.RaisePointer(PointerEventKind.Up, lParam, button: 0);
+                    return new LRESULT(0);
+
+                case PInvoke.WM_RBUTTONDOWN:
+                    self.RaisePointer(PointerEventKind.Down, lParam, button: 1);
+                    return new LRESULT(0);
+
+                case PInvoke.WM_RBUTTONUP:
+                    self.RaisePointer(PointerEventKind.Up, lParam, button: 1);
+                    return new LRESULT(0);
+
+                case PInvoke.WM_MOUSEMOVE:
+                    if (!self._isMouseInside)
+                    {
+                        self._isMouseInside = true;
+                        self.EnsureMouseLeaveTracking();
+                        self.RaisePointer(PointerEventKind.Enter, lParam, button: -1);
+                    }
+
+                    self.RaisePointer(PointerEventKind.Move, lParam, button: -1);
+                    return new LRESULT(0);
+
+                case WmMouseLeave:
+                    if (self._isMouseInside)
+                    {
+                        self._isMouseInside = false;
+                        self.RaisePointer(PointerEventKind.Leave, default, button: -1);
+                    }
+
+                    return new LRESULT(0);
+
+                case AppBarController.AppBarCallbackMessage:
+                    if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)
+                    {
+                        RectI? updated = self._appBarController.HandlePositionChanged(self._hwnd.Value, self._monitor);
+                        if (updated.HasValue)
+                        {
+                            self.SetWindowBounds(updated.Value);
+                            self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, hWnd.Value));
+                        }
+                    }
+
+                    return new LRESULT(0);
+
+                case PInvoke.WM_DISPLAYCHANGE:
+                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, hWnd.Value));
+                    break;
+
+                case PInvoke.WM_DPICHANGED:
+                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DpiChanged, hWnd.Value));
+                    return new LRESULT(0);
+
+                case PInvoke.WM_SETTINGCHANGE:
+                    if ((uint)wParam.Value == SpiSetWorkArea)
+                    {
+                        self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, hWnd.Value));
+                    }
+
+                    break;
+
+                case PInvoke.WM_ENDSESSION:
+                    self._appBarController.UnregisterAllSafe();
+                    break;
+
+                case PInvoke.WM_CLOSE:
+                    return new LRESULT(0);
+            }
+        }
+
+        return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);
+    }
+
+    private void EnsureMouseLeaveTracking()
+    {
+        unsafe
+        {
+            TRACKMOUSEEVENT tme = new()
+            {
+                cbSize = (uint)sizeof(TRACKMOUSEEVENT),
+                dwFlags = TRACKMOUSEEVENT_FLAGS.TME_LEAVE,
+                hwndTrack = _hwnd,
+                dwHoverTime = 0,
+            };
+
+            _ = PInvoke.TrackMouseEvent(&tme);
+        }
+    }
+
+    private void RaisePointer(PointerEventKind kind, LPARAM lParam, int button)
+    {
+        if (!_visible)
+        {
+            return;
+        }
+
+        int x = GetXLParam(lParam);
+        int y = GetYLParam(lParam);
+        PointerEvent?.Invoke(new PointerInput(kind, x, y, button, 0f, false, false, false));
+    }
+
+    private static int GetXLParam(LPARAM lParam) => unchecked((short)(lParam.Value & 0xFFFF));
+    private static int GetYLParam(LPARAM lParam) => unchecked((short)((lParam.Value >> 16) & 0xFFFF));
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _appBarController.Unregister(_hwnd.Value);
+
+        if (!_hwnd.IsNull)
+        {
+            lock (s_classGate)
+            {
+                _ = s_windows.Remove(_hwnd.Value);
+            }
+
+            if (PInvoke.IsWindow(_hwnd))
+            {
+                _ = PInvoke.DestroyWindow(_hwnd);
+            }
+
+            _hwnd = HWND.Null;
+        }
+
+        ReleaseDibResources();
+        ReleaseClassRegistration();
+    }
+}

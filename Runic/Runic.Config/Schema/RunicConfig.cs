@@ -91,6 +91,21 @@ public sealed record RenderingConfig
 public sealed record ModulesConfig
 {
     public IReadOnlyList<string> Enabled { get; init; } = ["debug.status"];
+    public ModuleSettingsCollection Settings { get; init; } = new();
+}
+
+public sealed record ModuleSettingsCollection
+{
+    [JsonPropertyName("debug.status")]
+    public DebugStatusSettings DebugStatus { get; init; } = new();
+}
+
+public sealed record DebugStatusSettings
+{
+    public bool ShowSeconds { get; init; }
+    public bool ShowRamOnHover { get; init; } = true;
+    public bool ShowFpsOnHover { get; init; } = true;
+    public int SampleIntervalMs { get; init; } = 1000;
 }
 
 [JsonSourceGenerationOptions(

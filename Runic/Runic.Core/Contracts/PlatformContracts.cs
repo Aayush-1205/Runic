@@ -34,13 +34,24 @@ public interface IThemeProvider
     void ApplySystemTheme(bool isDarkMode, bool isHighContrast);
 }
 
+public interface IMonitorProvider
+{
+    IReadOnlyList<MonitorSnapshot> GetMonitors();
+    MonitorSnapshot GetPrimaryMonitor();
+    MonitorSnapshot GetCursorMonitor();
+    IReadOnlyList<MonitorSnapshot> ResolveTargets(MonitorTargetMode mode);
+}
+
 public interface ITrayIconService : IDisposable
 {
     void Initialize(string tooltip);
     void SetPaused(bool isPaused);
+    void SetAnchorMode(BarAnchorMode mode);
     void SetTooltip(string tooltip);
 
     event Action? TogglePauseRequested;
+    event Action? SwitchAnchorModeRequested;
+    event Action? TriggerTestAlertRequested;
     event Action? ReloadConfigRequested;
     event Action? OpenConfigFolderRequested;
     event Action? ExitRequested;

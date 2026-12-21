@@ -7,6 +7,7 @@ using Windows.Win32.Foundation;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 using Runic.Core.Contracts;
+using Runic.Core.Models;
 
 namespace Runic.Platform.Win32.Tray;
 
@@ -23,9 +24,11 @@ public sealed class NativeTrayIconService : ITrayIconService
     private const uint CallbackMessage = PInvoke.WM_APP + 0x101;
 
     private const nuint MenuIdTogglePause = 1001;
-    private const nuint MenuIdReloadConfig = 1002;
-    private const nuint MenuIdOpenConfigFolder = 1003;
-    private const nuint MenuIdExit = 1004;
+    private const nuint MenuIdSwitchAnchorMode = 1002;
+    private const nuint MenuIdTriggerTestAlert = 1003;
+    private const nuint MenuIdReloadConfig = 1004;
+    private const nuint MenuIdOpenConfigFolder = 1005;
+    private const nuint MenuIdExit = 1006;
 
     private static NativeTrayIconService? s_instance;
 
@@ -35,11 +38,14 @@ public sealed class NativeTrayIconService : ITrayIconService
     private uint _wmTaskbarCreated;
     private string _tooltip = "Runic";
     private bool _isPaused;
+    private BarAnchorMode _anchorMode = BarAnchorMode.FloatingPill;
     private bool _iconAdded;
     private bool _classRegistered;
     private bool _disposed;
 
     public event Action? TogglePauseRequested;
+    public event Action? SwitchAnchorModeRequested;
+    public event Action? TriggerTestAlertRequested;
     public event Action? ReloadConfigRequested;
     public event Action? OpenConfigFolderRequested;
     public event Action? ExitRequested;
@@ -121,6 +127,16 @@ public sealed class NativeTrayIconService : ITrayIconService
         SetTooltip(_isPaused ? "Runic (Paused)" : "Runic");
     }
 
+    public void SetAnchorMode(BarAnchorMode mode)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _anchorMode = mode;
+    }
+
     public void SetTooltip(string tooltip)
     {
         if (_disposed || _hwnd.IsNull)
@@ -197,6 +213,12 @@ public sealed class NativeTrayIconService : ITrayIconService
                 _isPaused ? "Resume Runic" : "Pause Runic",
                 MenuIdTogglePause,
                 _isPaused ? MENU_ITEM_FLAGS.MF_CHECKED : MENU_ITEM_FLAGS.MF_UNCHECKED);
+            AppendMenuString(
+                menu,
+                _anchorMode == BarAnchorMode.FloatingPill ? "Switch to Docked AppBar" : "Switch to Floating Pill",
+                MenuIdSwitchAnchorMode);
+            AppendMenuString(menu, "Trigger Test Alert", MenuIdTriggerTestAlert);
+            AppendSeparator(menu);
             AppendMenuString(menu, "Reload Config", MenuIdReloadConfig);
             AppendMenuString(menu, "Open Config Folder", MenuIdOpenConfigFolder);
             AppendSeparator(menu);
@@ -237,6 +259,12 @@ public sealed class NativeTrayIconService : ITrayIconService
         {
             case MenuIdTogglePause:
                 TogglePauseRequested?.Invoke();
+                break;
+            case MenuIdSwitchAnchorMode:
+                SwitchAnchorModeRequested?.Invoke();
+                break;
+            case MenuIdTriggerTestAlert:
+                TriggerTestAlertRequested?.Invoke();
                 break;
             case MenuIdReloadConfig:
                 ReloadConfigRequested?.Invoke();

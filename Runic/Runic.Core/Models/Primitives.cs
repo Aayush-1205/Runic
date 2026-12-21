@@ -10,6 +10,39 @@ public readonly record struct RectI(int X, int Y, int Width, int Height)
 
     public bool Contains(int px, int py) =>
         px >= X && px < Right && py >= Y && py < Bottom;
+
+    public RectI Union(RectI other)
+    {
+        if (IsEmpty)
+        {
+            return other;
+        }
+
+        if (other.IsEmpty)
+        {
+            return this;
+        }
+
+        int left = Math.Min(X, other.X);
+        int top = Math.Min(Y, other.Y);
+        int right = Math.Max(Right, other.Right);
+        int bottom = Math.Max(Bottom, other.Bottom);
+        return new RectI(left, top, right - left, bottom - top);
+    }
+
+    public RectI Intersect(RectI other)
+    {
+        if (IsEmpty || other.IsEmpty)
+        {
+            return Empty;
+        }
+
+        int left = Math.Max(X, other.X);
+        int top = Math.Max(Y, other.Y);
+        int right = Math.Min(Right, other.Right);
+        int bottom = Math.Min(Bottom, other.Bottom);
+        return right <= left || bottom <= top ? Empty : new RectI(left, top, right - left, bottom - top);
+    }
 }
 
 public readonly record struct RectF(float X, float Y, float Width, float Height)

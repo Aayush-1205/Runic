@@ -16,14 +16,77 @@ AppendMenuW
 DestroyMenu
 TrackPopupMenuEx
 
+// Phase 1: Native layered overlay HWND, UpdateLayeredWindowIndirect, DIB, Monitors, DPI, AppBar
+GetDC
+ReleaseDC
+CreateCompatibleDC
+DeleteDC
+CreateDIBSection
+SelectObject
+DeleteObject
+UpdateLayeredWindowIndirect
+SetWindowPos
+ShowWindow
+GetWindowLongW
+SetWindowLongW
+EnumDisplayMonitors
+GetMonitorInfoW
+MonitorFromPoint
+GetDpiForMonitor
+EnumDisplaySettingsW
+SHAppBarMessage
+IsWindow
+
+// Phase 2: SetWinEventHook fullscreen detector, WTS lock/unlock, power & battery saver watcher
+SetWinEventHook
+UnhookWinEvent
+GetMessageW
+TranslateMessage
+DispatchMessageW
+PostThreadMessageW
+GetCurrentThreadId
+SetTimer
+KillTimer
+GetForegroundWindow
+GetWindowRect
+GetClassNameW
+GetWindowThreadProcessId
+IsWindowVisible
+IsIconic
+IsZoomed
+MonitorFromWindow
+DwmGetWindowAttribute
+SHQueryUserNotificationState
+WTSRegisterSessionNotification
+WTSUnRegisterSessionNotification
+RegisterPowerSettingNotification
+UnregisterPowerSettingNotification
+GetSystemPowerStatus
+POWERBROADCAST_SETTING
+
+// Phase 3: Pointer leave tracking for zero-idle hover animations
+TrackMouseEvent
+
 // Window messages & constants
 WM_NULL
 WM_APP
 WM_DESTROY
+WM_CLOSE
+WM_ENDSESSION
+WM_LBUTTONDOWN
 WM_LBUTTONUP
+WM_RBUTTONDOWN
 WM_RBUTTONUP
+WM_MOUSEMOVE
 WM_CONTEXTMENU
 WM_LBUTTONDBLCLK
+WM_NCHITTEST
+WM_MOUSEACTIVATE
+WM_DPICHANGED
+WM_DISPLAYCHANGE
+WM_SETTINGCHANGE
 IDI_APPLICATION
+HWND_TOPMOST
 
+// Explicit enum flags used where Win32 metadata types parameters as uint
 TRACK_POPUP_MENU_FLAGS

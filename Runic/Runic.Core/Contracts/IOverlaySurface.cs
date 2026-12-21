@@ -12,9 +12,12 @@ public interface IOverlaySurface : IDisposable
     MonitorSnapshot Monitor { get; }
 
     void ConfigureMode(BarAnchorMode mode, int thicknessPx);
+    void UpdateMonitor(MonitorSnapshot monitor);
+    void SetWindowBounds(RectI physicalBounds);
     void SetInteractiveRegions(ReadOnlySpan<RectI> hitRects);
     void PresentBuffer(nint bgraPixels, int width, int height, int stride, RectI dirtyRect);
     void SetVisibility(bool visible, bool allowFocus);
 
     event Action<OverlaySystemEvent>? SystemEvent;
+    event Action<PointerInput>? PointerEvent;
 }

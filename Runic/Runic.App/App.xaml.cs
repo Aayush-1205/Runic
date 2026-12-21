@@ -8,8 +8,12 @@ using Runic.Config;
 using Runic.Core.Contracts;
 using Runic.Core.Events;
 using Runic.Core.State;
+using Runic.Platform.Win32.AppBar;
+using Runic.Platform.Win32.Hooks;
+using Runic.Platform.Win32.Monitors;
 using Runic.Platform.Win32.NativeBridge;
 using Runic.Platform.Win32.Tray;
+using Runic.Rendering.Painting;
 
 namespace Runic.App;
 
@@ -78,19 +82,29 @@ public partial class App : Application
         services.AddSingleton<IEventBus, EventBus>();
         services.AddSingleton<PriorityAlertQueue>();
 
-        // Config
+        // Config & theme
         services.AddSingleton<RunicConfigService>();
         services.AddSingleton<IConfigService>(sp => sp.GetRequiredService<RunicConfigService>());
+        services.AddSingleton<RunicThemeProvider>();
+        services.AddSingleton<IThemeProvider>(sp => sp.GetRequiredService<RunicThemeProvider>());
 
         // Win32 platform & Rust-ready INativeEngine stubs
         services.AddSingleton<ITrayIconService, NativeTrayIconService>();
-        services.AddSingleton<IAppBarCleanupGuard, NoOpAppBarCleanupGuard>();
+        services.AddSingleton<IMonitorProvider, Win32MonitorProvider>();
+        services.AddSingleton<AppBarController>();
+        services.AddSingleton<IAppBarCleanupGuard>(sp => sp.GetRequiredService<AppBarController>());
+        services.AddSingleton<IFullscreenDetector, FullscreenDetectorService>();
+        services.AddSingleton<ISystemLifecycleWatcher, SystemLifecycleWatcher>();
         services.AddSingleton<IAudioSpectrumProvider, StubAudioSpectrumProvider>();
         services.AddSingleton<IScreenCaptureProvider, StubScreenCaptureProvider>();
         services.AddSingleton<IHardwareSensorProvider, StubHardwareSensorProvider>();
         services.AddSingleton<IFileConversionProvider, StubFileConversionProvider>();
 
+        // Rendering
+        services.AddSingleton<ThemePainter>();
+
         // App orchestration & diagnostics
+        services.AddSingleton<OverlayManager>();
         services.AddSingleton<CrashGuards>();
         services.AddSingleton<RunicHost>();
     }

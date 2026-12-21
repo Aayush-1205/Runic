@@ -32,6 +32,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private const nint MaNoActivate = 3;
     private const uint SpiSetWorkArea = 0x002F;
     private const uint WmMouseLeave = 0x02A3;
+    private static readonly HWND HwndTopmost = new((nint)(-1));
 
     private static readonly Lock s_classGate = new();
     private static readonly Dictionary<nint, LayeredOverlayWindow> s_windows = [];
@@ -62,7 +63,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private bool _isMouseInside;
     private bool _disposed;
 
-    public nint Handle => _hwnd.Value;
+    public nint Handle => ToNint(_hwnd);
     public MonitorSnapshot Monitor => _monitor;
     public RectI WindowBounds => _windowBounds;
     public RectI LastPresentedDirtyRect { get; private set; } = RectI.Empty;
@@ -91,12 +92,12 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         if (mode == BarAnchorMode.DockedAppBar)
         {
-            RectI reserved = _appBarController.RegisterOrUpdateTopEdge(_hwnd.Value, _monitor, _thicknessPx);
+            RectI reserved = _appBarController.RegisterOrUpdateTopEdge(ToNint(_hwnd), _monitor, _thicknessPx);
             SetWindowBounds(reserved);
         }
         else
         {
-            _appBarController.Unregister(_hwnd.Value);
+            _appBarController.Unregister(ToNint(_hwnd));
         }
     }
 
@@ -109,7 +110,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         if (_anchorMode == BarAnchorMode.DockedAppBar)
         {
-            RectI reserved = _appBarController.RegisterOrUpdateTopEdge(_hwnd.Value, _monitor, _thicknessPx);
+            RectI reserved = _appBarController.RegisterOrUpdateTopEdge(ToNint(_hwnd), _monitor, _thicknessPx);
             SetWindowBounds(reserved);
         }
     }
@@ -133,7 +134,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         _ = PInvoke.SetWindowPos(
             _hwnd,
-            PInvoke.HWND_TOPMOST,
+            HwndTopmost,
             physicalBounds.X,
             physicalBounds.Y,
             Math.Max(1, physicalBounds.Width),
@@ -246,7 +247,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         {
             _ = PInvoke.SetWindowPos(
                 _hwnd,
-                PInvoke.HWND_TOPMOST,
+                HwndTopmost,
                 _windowBounds.X,
                 _windowBounds.Y,
                 Math.Max(1, _windowBounds.Width),
@@ -389,7 +390,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         lock (s_classGate)
         {
-            s_windows[_hwnd.Value] = this;
+            s_windows[ToNint(_hwnd)] = this;
         }
     }
 
@@ -475,7 +476,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         LayeredOverlayWindow? self;
         lock (s_classGate)
         {
-            _ = s_windows.TryGetValue(hWnd.Value, out self);
+            _ = s_windows.TryGetValue(ToNint(hWnd), out self);
         }
 
         if (self is not null && !self._disposed)
@@ -535,28 +536,28 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                 case AppBarController.AppBarCallbackMessage:
                     if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)
                     {
-                        RectI? updated = self._appBarController.HandlePositionChanged(self._hwnd.Value, self._monitor);
+                        RectI? updated = self._appBarController.HandlePositionChanged(ToNint(self._hwnd), self._monitor);
                         if (updated.HasValue)
                         {
                             self.SetWindowBounds(updated.Value);
-                            self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, hWnd.Value));
+                            self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
                         }
                     }
 
                     return new LRESULT(0);
 
                 case PInvoke.WM_DISPLAYCHANGE:
-                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, hWnd.Value));
+                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, ToNint(hWnd)));
                     break;
 
                 case PInvoke.WM_DPICHANGED:
-                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DpiChanged, hWnd.Value));
+                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DpiChanged, ToNint(hWnd)));
                     return new LRESULT(0);
 
                 case PInvoke.WM_SETTINGCHANGE:
                     if ((uint)wParam.Value == SpiSetWorkArea)
                     {
-                        self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, hWnd.Value));
+                        self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
                     }
 
                     break;
@@ -604,6 +605,8 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private static int GetXLParam(LPARAM lParam) => unchecked((short)(lParam.Value & 0xFFFF));
     private static int GetYLParam(LPARAM lParam) => unchecked((short)((lParam.Value >> 16) & 0xFFFF));
 
+    private static unsafe nint ToNint(HWND handle) => (nint)handle.Value;
+
     public void Dispose()
     {
         if (_disposed)
@@ -612,13 +615,13 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         }
 
         _disposed = true;
-        _appBarController.Unregister(_hwnd.Value);
+        _appBarController.Unregister(ToNint(_hwnd));
 
         if (!_hwnd.IsNull)
         {
             lock (s_classGate)
             {
-                _ = s_windows.Remove(_hwnd.Value);
+                _ = s_windows.Remove(ToNint(_hwnd));
             }
 
             if (PInvoke.IsWindow(_hwnd))

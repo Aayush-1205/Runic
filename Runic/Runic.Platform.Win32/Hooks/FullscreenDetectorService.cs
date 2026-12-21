@@ -248,45 +248,45 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         HWND hwnd = PInvoke.GetForegroundWindow();
         if (hwnd.IsNull || !PInvoke.IsWindowVisible(hwnd) || PInvoke.IsIconic(hwnd))
         {
-            return new FullscreenState(false, 0, hwnd.Value, "NoVisibleForeground");
+            return new FullscreenState(false, 0, (nint)hwnd.Value, "NoVisibleForeground");
         }
 
         uint pid = 0;
         _ = PInvoke.GetWindowThreadProcessId(hwnd, &pid);
         if (pid == s_ownProcessId)
         {
-            return new FullscreenState(false, 0, hwnd.Value, "OwnProcess");
+            return new FullscreenState(false, 0, (nint)hwnd.Value, "OwnProcess");
         }
 
         if (IsShellOrDesktopWindow(hwnd))
         {
-            return new FullscreenState(false, 0, hwnd.Value, "ShellOrDesktop");
+            return new FullscreenState(false, 0, (nint)hwnd.Value, "ShellOrDesktop");
         }
 
         int cloaked = 0;
         if (PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(int)).Succeeded
             && cloaked != 0)
         {
-            return new FullscreenState(false, 0, hwnd.Value, "Cloaked");
+            return new FullscreenState(false, 0, (nint)hwnd.Value, "Cloaked");
         }
 
         HMONITOR hMonitor = PInvoke.MonitorFromWindow(hwnd, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
         if (hMonitor.IsNull)
         {
-            return new FullscreenState(false, 0, hwnd.Value, "NoMonitor");
+            return new FullscreenState(false, 0, (nint)hwnd.Value, "NoMonitor");
         }
 
         MONITORINFOEXW monInfo = default;
         monInfo.monitorInfo.cbSize = (uint)sizeof(MONITORINFOEXW);
         if (!PInvoke.GetMonitorInfo(hMonitor, (MONITORINFO*)&monInfo))
         {
-            return new FullscreenState(false, hMonitor.Value, hwnd.Value, "MonitorInfoUnavailable");
+            return new FullscreenState(false, (nint)hMonitor.Value, (nint)hwnd.Value, "MonitorInfoUnavailable");
         }
 
         RECT winRect = default;
         if (!PInvoke.GetWindowRect(hwnd, &winRect))
         {
-            return new FullscreenState(false, hMonitor.Value, hwnd.Value, "WindowRectUnavailable");
+            return new FullscreenState(false, (nint)hMonitor.Value, (nint)hwnd.Value, "WindowRectUnavailable");
         }
 
         RECT rcMon = monInfo.monitorInfo.rcMonitor;
@@ -308,7 +308,7 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
 
         if (qunsValue == QunsRunningD3dFullScreen)
         {
-            return new FullscreenState(true, hMonitor.Value, hwnd.Value, "D3DFullscreen");
+            return new FullscreenState(true, (nint)hMonitor.Value, (nint)hwnd.Value, "D3DFullscreen");
         }
 
         if (coversMonitor && !isFramedMaximized)
@@ -316,10 +316,10 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
             string reason = qunsValue is QunsBusy or QunsPresentationMode
                 ? "BorderlessFullscreenQuns"
                 : "CoversMonitorBounds";
-            return new FullscreenState(true, hMonitor.Value, hwnd.Value, reason);
+            return new FullscreenState(true, (nint)hMonitor.Value, (nint)hwnd.Value, reason);
         }
 
-        return new FullscreenState(false, hMonitor.Value, hwnd.Value, isFramedMaximized ? "MaximizedWindow" : "Normal");
+        return new FullscreenState(false, (nint)hMonitor.Value, (nint)hwnd.Value, isFramedMaximized ? "MaximizedWindow" : "Normal");
     }
 
     private static unsafe bool IsShellOrDesktopWindow(HWND hwnd)

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 using Runic.Core.Models;
 
@@ -94,6 +95,8 @@ public sealed record ModulesConfig
     public ModuleSettingsCollection Settings { get; init; } = new();
 }
 
+[SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
+    Justification = "Represents the typed module settings container matching config.json schema.")]
 public sealed record ModuleSettingsCollection
 {
     [JsonPropertyName("debug.status")]

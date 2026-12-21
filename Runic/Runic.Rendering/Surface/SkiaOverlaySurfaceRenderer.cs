@@ -70,7 +70,7 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
         using SKCanvas canvas = new(_bitmap!);
         canvas.Clear(SKColors.Transparent);
 
-        _painter.DrawPillSurface(
+        ThemePainter.DrawPillSurface(
             canvas,
             layout.PillBoundsPx,
             layout.ShadowApronPx,

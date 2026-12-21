@@ -142,7 +142,7 @@ public sealed class Win32MonitorProvider : IMonitorProvider
         int refreshHz = ReadRefreshRateHz(deviceName);
 
         return new MonitorSnapshot(
-            hMonitor.Value,
+            (nint)hMonitor.Value,
             deviceName,
             isPrimary,
             bounds,

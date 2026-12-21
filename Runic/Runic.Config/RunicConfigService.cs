@@ -210,7 +210,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         }
     }
 
-    private bool MatchesConfigFile(string path) =>
+    private static bool MatchesConfigFile(string path) =>
         string.Equals(Path.GetFileName(path), "config.json", StringComparison.OrdinalIgnoreCase);
 
     private void ScheduleDebouncedReload()

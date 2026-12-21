@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Runic.Core.Models;
 using Runic.Rendering.Animation;
 
@@ -12,6 +13,8 @@ public interface IFrameClock : IDisposable
 {
     bool IsRunning { get; }
     void Start(Action tickCallback);
+    [SuppressMessage("Naming", "CA1716:Identifiers should not match keywords",
+        Justification = "Matches standard Start/Stop frame-clock lifecycle API.")]
     void Stop();
 }
 

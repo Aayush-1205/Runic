@@ -10,8 +10,8 @@ namespace Runic.Rendering.Surface;
 /// </summary>
 public sealed class D3DFallbackOverlaySeam : IOverlaySurface
 {
-    public bool IsSupported => false;
-    public RenderBackendMode Backend => RenderBackendMode.D3DFallback;
+    public static bool IsSupported => false;
+    public static RenderBackendMode Backend => RenderBackendMode.D3DFallback;
 
     public nint Handle => 0;
     public MonitorSnapshot Monitor { get; private set; }

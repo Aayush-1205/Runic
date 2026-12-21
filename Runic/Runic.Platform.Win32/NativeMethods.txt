@@ -31,6 +31,7 @@ GetWindowLongW
 SetWindowLongW
 EnumDisplayMonitors
 GetMonitorInfoW
+MONITORINFOEXW
 MonitorFromPoint
 GetDpiForMonitor
 EnumDisplaySettingsW

@@ -75,7 +75,7 @@ public sealed class ThemePainter : IDisposable
         return total;
     }
 
-    public void DrawPillSurface(
+    public static void DrawPillSurface(
         SKCanvas canvas,
         RectF pillBoundsPx,
         float shadowApronPx,
@@ -155,7 +155,7 @@ public sealed class ThemePainter : IDisposable
         }
     }
 
-    public void DrawAccentDot(SKCanvas canvas, float centerX, float centerY, float radiusPx, ThemeTokens tokens, float pressBlend)
+    public static void DrawAccentDot(SKCanvas canvas, float centerX, float centerY, float radiusPx, ThemeTokens tokens, float pressBlend)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tokens);
@@ -218,16 +218,17 @@ public sealed class ThemePainter : IDisposable
         {
             ReadOnlySpan<char> glyph = text.AsSpan(i, 1);
             float glyphWidth = font.MeasureText(glyph, paint);
+            string glyphText = text.Substring(i, 1);
 
             if (text[i] is >= '0' and <= '9')
             {
                 float offset = (digitAdvance - glyphWidth) * 0.5f;
-                canvas.DrawText(glyph, cursorX + offset, baselineY, SKTextAlign.Left, font, paint);
+                canvas.DrawText(glyphText, cursorX + offset, baselineY, SKTextAlign.Left, font, paint);
                 cursorX += digitAdvance;
             }
             else
             {
-                canvas.DrawText(glyph, cursorX, baselineY, SKTextAlign.Left, font, paint);
+                canvas.DrawText(glyphText, cursorX, baselineY, SKTextAlign.Left, font, paint);
                 cursorX += glyphWidth;
             }
         }

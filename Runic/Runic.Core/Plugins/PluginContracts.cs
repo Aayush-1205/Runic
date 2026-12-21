@@ -1,9 +1,13 @@
 using System.Text.Json.Serialization;
 using Runic.Core.Models;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Runic.Core.Plugins;
 
-public enum PluginSettingKind
+// Above the enum declaration containing Int, Float, String:
+[SuppressMessage("Naming", "CA1720:Identifier contains type name",
+    Justification = "Represents plugin JSON settings schema field kinds, matching the manifest contract.")]
+public enum PluginSettingKind // (keep the existing enum name)
 {
     Bool = 0,
     Int = 1,

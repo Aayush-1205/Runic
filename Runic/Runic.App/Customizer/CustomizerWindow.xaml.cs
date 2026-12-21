@@ -614,7 +614,7 @@ public sealed partial class CustomizerWindow : Window
         }
     }
 
-    private static void OnZoneDragOver(object sender, DragEventArgs e)
+    private void OnZoneDragOver(object sender, DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent(RuneDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;

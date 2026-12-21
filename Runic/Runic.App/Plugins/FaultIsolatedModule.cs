@@ -225,7 +225,9 @@ internal sealed class FaultIsolatedPopoverModule(
     string pluginId,
     Action<string, string> reportFault,
     ILogger logger)
+    #pragma warning disable CS9107
     : FaultIsolatedModule(inner, pluginId, reportFault, logger), IPopoverModule
+    #pragma warning restore CS9107
 {
     public string PopoverOwnerId => $"{pluginId}.popover";
 

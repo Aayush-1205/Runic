@@ -232,6 +232,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private unsafe bool IsOccludedByHigherWindow()
     {
         uint ownPid = (uint)Environment.ProcessId;
+        char* cls = stackalloc char[64];
         HWND current = PInvoke.GetWindow(_hwnd, GET_WINDOW_CMD.GW_HWNDPREV);
         int inspected = 0;
         while (!current.IsNull && inspected < 48)
@@ -253,7 +254,6 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                             && otherRect.bottom > _windowBounds.Y;
                         if (overlaps)
                         {
-                            char* cls = stackalloc char[64];
                             int len = PInvoke.GetClassName(current, new PWSTR(cls), 64);
                             ReadOnlySpan<char> className = len > 0 ? new(cls, len) : ReadOnlySpan<char>.Empty;
                             bool isShellChrome =

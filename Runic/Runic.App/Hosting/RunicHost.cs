@@ -284,7 +284,6 @@ public sealed class RunicHost : IDisposable
         _taskStoreService.Start();
         _notesService.Start();
         _aiAgentStatusService.Start();
-        _searchService.Start();
         _hotkeyManager.Start();
         _notificationInboxService.Start();
         _configService.Changed += OnConfigChanged;
@@ -1447,7 +1446,6 @@ public sealed class RunicHost : IDisposable
         _weatherService.Dispose();
         _taskStoreService.Dispose();
         _notesService.Dispose();
-        _searchService.Dispose();
         _hotkeyManager.Dispose();
         _aiAgentStatusService.Dispose();
         _localServerService.Dispose();

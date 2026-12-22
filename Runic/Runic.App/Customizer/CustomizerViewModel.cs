@@ -445,8 +445,6 @@ internal sealed class CustomizerViewModel
             static (b, src) => b with { Modules = b.Modules with { Enabled = [.. src.Modules.Enabled] } });
 
         // Individual module hotkeys
-        AddIfDiff(!string.Equals(c.Modules.Settings.Search.Hotkey, d.Modules.Settings.Search.Hotkey, StringComparison.OrdinalIgnoreCase), "hk.search", "Hotkeys", "Search Hotkey", d.Modules.Settings.Search.Hotkey,
-            static (b, src) => b with { Modules = b.Modules with { Settings = b.Modules.Settings with { Search = b.Modules.Settings.Search with { Hotkey = src.Modules.Settings.Search.Hotkey } } } });
         AddIfDiff(!string.Equals(c.Modules.Settings.System.MicMuteHotkey, d.Modules.Settings.System.MicMuteHotkey, StringComparison.OrdinalIgnoreCase), "hk.system", "Hotkeys", "Mic Mute Hotkey", d.Modules.Settings.System.MicMuteHotkey,
             static (b, src) => b with { Modules = b.Modules with { Settings = b.Modules.Settings with { System = b.Modules.Settings.System with { MicMuteHotkey = src.Modules.Settings.System.MicMuteHotkey } } } });
         AddIfDiff(!string.Equals(c.Modules.Settings.Clipboard.Hotkey, d.Modules.Settings.Clipboard.Hotkey, StringComparison.OrdinalIgnoreCase), "hk.clipboard", "Hotkeys", "Clipboard Hotkey", d.Modules.Settings.Clipboard.Hotkey,
@@ -474,7 +472,6 @@ internal sealed class CustomizerViewModel
                 {
                     Settings = src.Modules.Settings with
                     {
-                        Search = src.Modules.Settings.Search with { Hotkey = b.Modules.Settings.Search.Hotkey },
                         System = src.Modules.Settings.System with { MicMuteHotkey = b.Modules.Settings.System.MicMuteHotkey },
                         Clipboard = src.Modules.Settings.Clipboard with { Hotkey = b.Modules.Settings.Clipboard.Hotkey },
                         FileShelf = src.Modules.Settings.FileShelf with { Hotkey = b.Modules.Settings.FileShelf.Hotkey },
@@ -1456,7 +1453,6 @@ internal sealed class CustomizerViewModel
 
     private static ModuleSettingsCollection ClearHotkeys(ModuleSettingsCollection s) => s with
     {
-        Search = s.Search with { Hotkey = string.Empty },
         System = s.System with { MicMuteHotkey = string.Empty },
         Clipboard = s.Clipboard with { Hotkey = string.Empty },
         FileShelf = s.FileShelf with { Hotkey = string.Empty },

@@ -662,7 +662,7 @@ public sealed partial class CustomizerWindow
         IsHitTestVisible = false,
     };
 
-    private void AttachZoneDropHighlight(Border surface, Border glowOverlay)
+    private static void AttachZoneDropHighlight(Border surface, Border glowOverlay)
     {
         CubicEase easeOut = new() { EasingMode = EasingMode.EaseOut };
         CubicEase easeIn = new() { EasingMode = EasingMode.EaseIn };

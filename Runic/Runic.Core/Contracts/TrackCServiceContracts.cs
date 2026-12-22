@@ -120,38 +120,6 @@ public interface INotesService : IDisposable
 }
 
 // ---------------------------------------------------------------------------
-// Universal Search (runic.search)
-// ---------------------------------------------------------------------------
-
-public enum SearchResultKind
-{
-    Action = 0,
-    App = 1,
-    RecentFile = 2,
-    Clipboard = 3,
-}
-
-public sealed record SearchResultItem(
-    string Id,
-    string Title,
-    string Subtitle,
-    SearchResultKind Kind,
-    string Target);
-
-public interface ISearchService : IDisposable
-{
-    bool IncludeStartMenu { get; set; }
-    bool IncludeRecentItems { get; set; }
-    event Action? SearchHotkeyPressed;
-
-    void Start();
-    void ConfigureHotkey(string gesture);
-    void RefreshIndex();
-    List<SearchResultItem> Search(string query, int maxResults = 8);
-    bool Execute(SearchResultItem item, out string? errorMessage);
-}
-
-// ---------------------------------------------------------------------------
 // AI Agent Status (runic.aiagent)
 // ---------------------------------------------------------------------------
 

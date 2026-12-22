@@ -5,13 +5,16 @@ using Runic.Core.Models;
 namespace Runic.Modules.DebugStatusModule;
 
 /// <summary>
-/// Proof-of-life foundation module rendering a wall-clock-aligned tabular clock.
-/// Sleeps at 0 FPS between exact minute boundaries (or second boundaries when showSeconds is true).
-/// Hovering reveals process working-set RAM and live FPS at sampleIntervalMs, then collapses straight back to 0 FPS idle.
+/// Compact diagnostic status pill showing a live scheduler indicator dot
+/// (soft green when idle at 0 FPS, accent blue when actively animating) plus
+/// tabular FPS/RAM readout. Preserves the 0-FPS idle scheduler by waking strictly on
+/// minute boundaries (or second boundaries if showSeconds is enabled) and sampling
+/// rapidly only while hovered.
 /// </summary>
 public sealed class DebugStatusModule : IRunicModule
 {
     public const string ModuleId = "debug.status";
+    private const string IdleDotHex = "#34D399";
 
     private readonly Lock _gate = new();
 
@@ -28,9 +31,8 @@ public sealed class DebugStatusModule : IRunicModule
     private bool _isHovered;
     private bool _isSuspended;
     private bool _disposed;
-
-    private string _cachedClockText = string.Empty;
-    private string _cachedHoverText = string.Empty;
+    private bool _lastAnimating;
+    private string _cachedText = string.Empty;
 
     public string Id => ModuleId;
     public LayoutZone Zone => LayoutZone.Center;
@@ -49,8 +51,7 @@ public sealed class DebugStatusModule : IRunicModule
             _sampleIntervalMs = Math.Clamp(ParseInt(context.Settings, "sampleIntervalMs", fallback: 1000), 250, 10000);
             _fontSizeDip = Math.Clamp(ParseFloat(context.Settings, "baseFontSizeDip", fallback: context.Theme.ActiveTokens.BaseFontSizeDip), 9f, 24f);
 
-            _cachedClockText = FormatClock(DateTimeOffset.Now, _showSeconds);
-            _cachedHoverText = string.Empty;
+            UpdateCachedReadoutLocked(context);
 
             _clockTimer = new Timer(OnClockTick, null, Timeout.Infinite, Timeout.Infinite);
             _sampleTimer = new Timer(OnSampleTick, null, Timeout.Infinite, Timeout.Infinite);
@@ -85,19 +86,10 @@ public sealed class DebugStatusModule : IRunicModule
             }
 
             _isSuspended = false;
-            string nextClock = FormatClock(DateTimeOffset.Now, _showSeconds);
-            changed = !string.Equals(_cachedClockText, nextClock, StringComparison.Ordinal);
-            _cachedClockText = nextClock;
+            changed = UpdateCachedReadoutLocked(_context);
 
             if (_isHovered && (_showRamOnHover || _showFpsOnHover))
             {
-                string nextHover = FormatHoverMetricsLocked(_context);
-                if (!string.Equals(_cachedHoverText, nextHover, StringComparison.Ordinal))
-                {
-                    _cachedHoverText = nextHover;
-                    changed = true;
-                }
-
                 _ = _sampleTimer?.Change(_sampleIntervalMs, _sampleIntervalMs);
             }
 
@@ -114,8 +106,16 @@ public sealed class DebugStatusModule : IRunicModule
     public ModuleSize Measure(float maxWidth, float maxHeight, float dpiScale)
     {
         _ = dpiScale;
-        string display = BuildDisplayText();
-        float widthDip = EstimateTabularTextWidthDip(display, _fontSizeDip);
+        string display;
+        float fontDip;
+        lock (_gate)
+        {
+            display = _cachedText;
+            fontDip = _fontSizeDip;
+        }
+
+        float dotReserve = 12f;
+        float widthDip = dotReserve + EstimateTabularTextWidthDip(display, fontDip);
         return new ModuleSize(Math.Min(maxWidth, widthDip), Math.Min(maxHeight, 24f));
     }
 
@@ -123,39 +123,29 @@ public sealed class DebugStatusModule : IRunicModule
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        string clockText;
-        string hoverText;
+        string text;
         float fontSizeDip;
-        bool hovered;
+        bool animating;
 
         lock (_gate)
         {
-            clockText = _cachedClockText;
-            hoverText = _cachedHoverText;
+            text = _cachedText;
             fontSizeDip = _fontSizeDip;
-            hovered = _isHovered;
+            animating = _lastAnimating;
         }
 
+        float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;
         float centerY = bounds.Y + (bounds.Height * 0.5f);
-        int weight = tokens.FontWeight;
-        bool tabular = tokens.UseTabularNumerals;
 
-        context.DrawText(clockText, bounds.X, centerY, tokens.TextPrimaryHex, 1f, fontSizeDip, weight, tabular);
+        float dotR = 3f * dpi;
+        float dotCx = bounds.X + dotR + (1f * dpi);
+        string dotHex = animating ? tokens.AccentHex : IdleDotHex;
+        context.DrawCircle(dotCx, centerY, dotR + (1.6f * dpi), dotHex, 0.22f);
+        context.DrawCircle(dotCx, centerY, dotR, dotHex, 1f);
 
-        if (hovered && !string.IsNullOrEmpty(hoverText))
-        {
-            float clockWidthPx = context.MeasureTextWidth(clockText, fontSizeDip, weight, tabular);
-            context.DrawText(
-                hoverText,
-                bounds.X + clockWidthPx,
-                centerY,
-                tokens.TextSecondaryHex,
-                0.92f,
-                fontSizeDip,
-                weight,
-                tabular);
-        }
+        float textX = bounds.X + (12f * dpi);
+        context.DrawText(text, textX, centerY, tokens.TextPrimaryHex, 0.96f, Math.Max(10.5f, fontSizeDip - 0.5f), tokens.FontWeight, true);
     }
 
     public PointerResult OnPointerEvent(PointerInput input)
@@ -177,7 +167,7 @@ public sealed class DebugStatusModule : IRunicModule
                     if (!_isHovered)
                     {
                         _isHovered = true;
-                        _cachedHoverText = FormatHoverMetricsLocked(ctx);
+                        _ = UpdateCachedReadoutLocked(ctx);
                         if (!_isSuspended && (_showRamOnHover || _showFpsOnHover))
                         {
                             _ = _sampleTimer?.Change(_sampleIntervalMs, _sampleIntervalMs);
@@ -191,9 +181,8 @@ public sealed class DebugStatusModule : IRunicModule
                     if (_isHovered)
                     {
                         _isHovered = false;
-                        _cachedHoverText = string.Empty;
                         StopTimerLocked(_sampleTimer);
-                        requestRepaint = true;
+                        requestRepaint = UpdateCachedReadoutLocked(ctx);
                     }
                     break;
             }
@@ -220,10 +209,7 @@ public sealed class DebugStatusModule : IRunicModule
                 return;
             }
 
-            string nextClock = FormatClock(DateTimeOffset.Now, _showSeconds);
-            changed = !string.Equals(_cachedClockText, nextClock, StringComparison.Ordinal);
-            _cachedClockText = nextClock;
-
+            changed = UpdateCachedReadoutLocked(_context);
             ScheduleNextClockTickLocked();
             ctx = _context;
         }
@@ -246,9 +232,7 @@ public sealed class DebugStatusModule : IRunicModule
                 return;
             }
 
-            string nextHover = FormatHoverMetricsLocked(_context);
-            changed = !string.Equals(_cachedHoverText, nextHover, StringComparison.Ordinal);
-            _cachedHoverText = nextHover;
+            changed = UpdateCachedReadoutLocked(_context);
             ctx = _context;
         }
 
@@ -256,6 +240,31 @@ public sealed class DebugStatusModule : IRunicModule
         {
             ctx?.RequestInvalidate();
         }
+    }
+
+    private bool UpdateCachedReadoutLocked(IModuleContext? ctx)
+    {
+        if (ctx is null)
+        {
+            return false;
+        }
+
+        float fps = ctx.CurrentFps;
+        bool animating = fps >= 0.5f;
+        double ramMb = ctx.WorkingSetBytes / (1024d * 1024d);
+
+        string next = (_showFpsOnHover, _showRamOnHover) switch
+        {
+            (true, true) => string.Create(CultureInfo.InvariantCulture, $"{fps:0} FPS · {ramMb:0} MB"),
+            (true, false) => string.Create(CultureInfo.InvariantCulture, $"{fps:0} FPS"),
+            (false, true) => string.Create(CultureInfo.InvariantCulture, $"{ramMb:0} MB"),
+            (false, false) => animating ? "ACTIVE" : "IDLE",
+        };
+
+        bool changed = !string.Equals(_cachedText, next, StringComparison.Ordinal) || animating != _lastAnimating;
+        _cachedText = next;
+        _lastAnimating = animating;
+        return changed;
     }
 
     private void ScheduleNextClockTickLocked()
@@ -270,68 +279,26 @@ public sealed class DebugStatusModule : IRunicModule
             ? 1000 - now.Millisecond + 25
             : ((60 - now.Second) * 1000) - now.Millisecond + 25;
 
-        // Guard against negative or zero delays on clock skew.
-        int clampedDelayMs = Math.Max(50, delayMs);
-        _ = _clockTimer.Change(clampedDelayMs, Timeout.Infinite);
+        _ = _clockTimer.Change(Math.Max(50, delayMs), Timeout.Infinite);
     }
-
-    private string BuildDisplayText()
-    {
-        lock (_gate)
-        {
-            return _isHovered && !string.IsNullOrEmpty(_cachedHoverText)
-                ? _cachedClockText + _cachedHoverText
-                : _cachedClockText;
-        }
-    }
-
-    private string FormatHoverMetricsLocked(IModuleContext? ctx)
-    {
-        if (ctx is null || (!_showRamOnHover && !_showFpsOnHover))
-        {
-            return string.Empty;
-        }
-
-        if (_showRamOnHover && _showFpsOnHover)
-        {
-            double ramMb = ctx.WorkingSetBytes / (1024d * 1024d);
-            return string.Create(CultureInfo.InvariantCulture, $"  ·  {ramMb:0} MB  ·  {ctx.CurrentFps:0} FPS");
-        }
-
-        if (_showRamOnHover)
-        {
-            double ramMb = ctx.WorkingSetBytes / (1024d * 1024d);
-            return string.Create(CultureInfo.InvariantCulture, $"  ·  {ramMb:0} MB");
-        }
-
-        return string.Create(CultureInfo.InvariantCulture, $"  ·  {ctx.CurrentFps:0} FPS");
-    }
-
-    private static string FormatClock(DateTimeOffset localNow, bool showSeconds) =>
-        localNow.ToString(showSeconds ? "HH:mm:ss" : "HH:mm", CultureInfo.InvariantCulture);
 
     private static float EstimateTabularTextWidthDip(string text, float fontSizeDip)
     {
-        if (string.IsNullOrEmpty(text))
-        {
-            return 0f;
-        }
-
+        float size = Math.Max(10.5f, fontSizeDip - 0.5f);
         float total = 0f;
         for (int i = 0; i < text.Length; i++)
         {
-            char c = text[i];
-            total += c switch
+            total += text[i] switch
             {
-                >= '0' and <= '9' => fontSizeDip * 0.58f,
-                ':' or '.' or '·' => fontSizeDip * 0.29f,
-                ' ' => fontSizeDip * 0.27f,
-                'M' or 'W' => fontSizeDip * 0.80f,
-                _ => fontSizeDip * 0.58f,
+                >= '0' and <= '9' => size * 0.59f,
+                ':' or '.' or '·' => size * 0.30f,
+                ' ' => size * 0.28f,
+                'M' or 'W' => size * 0.80f,
+                _ => size * 0.58f,
             };
         }
 
-        return total + 2f;
+        return total + 3f;
     }
 
     private static void StopTimerLocked(Timer? timer)

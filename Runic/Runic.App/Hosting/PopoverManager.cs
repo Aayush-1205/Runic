@@ -208,6 +208,27 @@ public sealed class PopoverManager : IPopoverHost
         _scheduler.InvalidateRect(RectI.Empty);
     }
 
+    public void RefreshLayout()
+    {
+        if (_disposed || !_isOpen || _isClosing)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(RefreshLayout);
+            return;
+        }
+
+        if (_activeMonitor is not null && _activeContent is not null)
+        {
+            ApplyPopoverBounds(_activeMonitor, _anchorRectPx, _activeContent, _configService.Current.Popover);
+            _needsPaint = true;
+            _scheduler.InvalidateRect(RectI.Empty);
+        }
+    }
+
     public void RequestTemporaryFocus(bool enable)
     {
         if (_disposed)

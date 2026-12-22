@@ -422,9 +422,9 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             },
             Layout = (cfg.Layout ?? new LayoutConfig()) with
             {
-                Left = cfg.Layout?.Left ?? [],
-                Center = cfg.Layout?.Center ?? [],
-                Right = cfg.Layout?.Right ?? [],
+                Left = PruneRemovedModules(cfg.Layout?.Left),
+                Center = PruneRemovedModules(cfg.Layout?.Center),
+                Right = PruneRemovedModules(cfg.Layout?.Right),
                 LayoutGroups = SanitizeLayoutGroups(cfg.Layout?.LayoutGroups),
                 SavedPresets = SanitizeSavedPresets(cfg.Layout?.SavedPresets),
             },
@@ -439,7 +439,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             },
             Modules = cfg.Modules with
             {
-                Enabled = cfg.Modules.Enabled ?? [],
+                Enabled = PruneRemovedModules(cfg.Modules.Enabled),
                 Settings = (cfg.Modules.Settings ?? new ModuleSettingsCollection()) with
                 {
                     DebugStatus = (cfg.Modules.Settings?.DebugStatus ?? new DebugStatusSettings()) with
@@ -512,13 +512,6 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     {
                         Hotkey = SanitizeHotkey(cfg.Modules.Settings?.Notes.Hotkey),
                         MaxLength = Math.Clamp(cfg.Modules.Settings?.Notes.MaxLength ?? 8000, 500, 64_000),
-                    },
-                    Search = (cfg.Modules.Settings?.Search ?? new SearchSettings()) with
-                    {
-                        Hotkey = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Search.Hotkey)
-                            ? "Alt+Space"
-                            : cfg.Modules.Settings!.Search.Hotkey.Trim(),
-                        MaxResults = Math.Clamp(cfg.Modules.Settings?.Search.MaxResults ?? 8, 3, 20),
                     },
                     AiAgent = (cfg.Modules.Settings?.AiAgent ?? new AiAgentSettings()) with
                     {
@@ -762,11 +755,17 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 continue;
             }
 
+            List<string> prunedIds = PruneRemovedModules(g.ModuleIds);
+            if (prunedIds.Count == 0)
+            {
+                continue;
+            }
+
             result.Add(g with
             {
                 Id = string.IsNullOrWhiteSpace(g.Id) ? string.Create(CultureInfo.InvariantCulture, $"group.{i}") : g.Id.Trim(),
                 Label = string.IsNullOrWhiteSpace(g.Label) ? "Group" : g.Label.Trim(),
-                ModuleIds = [.. g.ModuleIds.Where(m => !string.IsNullOrWhiteSpace(m))],
+                ModuleIds = prunedIds,
                 SubPillTintHex = string.IsNullOrWhiteSpace(g.SubPillTintHex) ? null : SanitizeHex(g.SubPillTintHex, "#FFFFFF"),
             });
         }
@@ -794,11 +793,38 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             {
                 Id = string.IsNullOrWhiteSpace(p.Id) ? Guid.NewGuid().ToString("N") : p.Id.Trim(),
                 Name = p.Name.Trim(),
-                Left = p.Left ?? [],
-                Center = p.Center ?? [],
-                Right = p.Right ?? [],
+                Left = PruneRemovedModules(p.Left),
+                Center = PruneRemovedModules(p.Center),
+                Right = PruneRemovedModules(p.Right),
                 LayoutGroups = SanitizeLayoutGroups(p.LayoutGroups),
             });
+        }
+
+        return result;
+    }
+
+    private static List<string> PruneRemovedModules(IReadOnlyList<string>? source)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return [];
+        }
+
+        List<string> result = new(source.Count);
+        for (int i = 0; i < source.Count; i++)
+        {
+            string? id = source[i];
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                continue;
+            }
+
+            if (string.Equals(id.Trim(), "runic.search", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            result.Add(id);
         }
 
         return result;

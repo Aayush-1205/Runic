@@ -15,12 +15,12 @@ using Runic.Core.Plugins;
 using Runic.Core.State;
 using Runic.Modules.AiAgentModule;
 using Runic.Modules.ClipboardModule;
+using Runic.Modules.ClockModule;
 using Runic.Modules.DebugStatusModule;
 using Runic.Modules.FileShelfModule;
 using Runic.Modules.LauncherModule;
 using Runic.Modules.NotesModule;
 using Runic.Modules.NotificationsModule;
-using Runic.Modules.SearchModule;
 using Runic.Modules.ServersModule;
 using Runic.Modules.StatsModule;
 using Runic.Modules.TasksModule;
@@ -78,7 +78,6 @@ public sealed class RunicHost : IDisposable
     private readonly IWeatherService _weatherService;
     private readonly ITaskStoreService _taskStoreService;
     private readonly INotesService _notesService;
-    private readonly ISearchService _searchService;
     private readonly IAiAgentStatusService _aiAgentStatusService;
     private readonly ILocalServerService _localServerService;
     private readonly ICaptureController _captureController;
@@ -132,7 +131,6 @@ public sealed class RunicHost : IDisposable
         IWeatherService weatherService,
         ITaskStoreService taskStoreService,
         INotesService notesService,
-        ISearchService searchService,
         IAiAgentStatusService aiAgentStatusService,
         ILocalServerService localServerService,
         ICaptureController captureController,
@@ -178,7 +176,6 @@ public sealed class RunicHost : IDisposable
         _weatherService = weatherService;
         _taskStoreService = taskStoreService;
         _notesService = notesService;
-        _searchService = searchService;
         _aiAgentStatusService = aiAgentStatusService;
         _localServerService = localServerService;
         _captureController = captureController;
@@ -189,11 +186,10 @@ public sealed class RunicHost : IDisposable
         _application = application;
 
         _snapshotPopover = new SystemSnapshotPopoverContent(
-            () => _mediaService.Current,
-            () => _audioService.Current,
-            () => _batteryService.Current,
-            () => _networkService.Current,
-            () => _privacyService.Current);
+            GetDebugRuntimeMetrics,
+            CopySnapshotToClipboard,
+            OpenLogFile,
+            TrimGc);
     }
 
     public async Task StartAsync()
@@ -240,7 +236,6 @@ public sealed class RunicHost : IDisposable
         _taskStoreService.Changed += OnTasksChanged;
         _taskStoreService.ReminderDue += OnTaskReminderDue;
         _notesService.Changed += OnNotesChanged;
-        _searchService.SearchHotkeyPressed += OnSearchHotkeyPressed;
         _hotkeyManager.HotkeyPressed += OnGlobalHotkeyPressed;
         _aiAgentStatusService.Changed += OnAiAgentStatusChanged;
         _localServerService.Changed += OnLocalServersChanged;
@@ -263,6 +258,10 @@ public sealed class RunicHost : IDisposable
         _overlayManager.PopoverModuleRequested += OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested += OnMediaPopoverInvalidateRequested;
         _overlayManager.FileShelfPopoverInvalidateRequested += OnFileShelfPopoverInvalidateRequested;
+        _overlayManager.ClockPopoverInvalidateRequested += OnClockPopoverInvalidateRequested;
+        _overlayManager.PopoverRelayoutRequested += OnPopoverRelayoutRequested;
+        _overlayManager.ClockPreferencesChanged += OnClockPreferencesChanged;
+        _overlayManager.WorldClocksChanged += OnWorldClocksChanged;
         _overlayManager.RequestCloseActivePopover += OnRequestCloseActivePopover;
         _overlayManager.FileShelfOpenRequested += OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested += OnFileShelfRevealRequested;
@@ -422,38 +421,6 @@ public sealed class RunicHost : IDisposable
             ReplaceKey: $"runic.inbox.{item.Id:N}"));
     }
 
-    private void OnSearchHotkeyPressed()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _ = _application.Dispatcher.BeginInvoke(() =>
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            if (_popoverManager.IsOpen && string.Equals(_popoverManager.ActiveOwnerId, SearchModule.PopoverId, StringComparison.Ordinal))
-            {
-                _popoverManager.Close(SearchModule.PopoverId);
-                return;
-            }
-
-            (MonitorSnapshot monitor, RectI anchorRect) = _overlayManager.GetModuleAnchor(SearchModule.ModuleId);
-            int maxResults = _configService.Current.Modules.Settings.Search.MaxResults;
-            SearchPopoverContent content = new(_searchService, () => _popoverManager.Close(SearchModule.PopoverId), maxResults);
-            _popoverManager.Open(new PopoverOpenRequest(
-                SearchModule.PopoverId,
-                anchorRect,
-                monitor,
-                content,
-                RequestTemporaryFocus: true));
-        });
-    }
-
     private void OnGlobalHotkeyPressed(string moduleId)
     {
         if (_disposed)
@@ -569,6 +536,151 @@ public sealed class RunicHost : IDisposable
 
     private void OnFileShelfPopoverInvalidateRequested() =>
         InvalidatePopoverIfOpen(FileShelfModule.PopoverId);
+
+    private void OnClockPopoverInvalidateRequested() =>
+        InvalidatePopoverIfOpen(ClockModule.PopoverId);
+
+    private void OnPopoverRelayoutRequested() =>
+        _popoverManager.RefreshLayout();
+
+    private void OnClockPreferencesChanged(bool showSeconds, bool use24Hour, bool showDate)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Config.Schema.RunicConfig current = _configService.Current;
+        Config.Schema.RunicConfig next = current with
+        {
+            Modules = current.Modules with
+            {
+                Settings = current.Modules.Settings with
+                {
+                    Clock = current.Modules.Settings.Clock with
+                    {
+                        ShowSeconds = showSeconds,
+                        Use24Hour = use24Hour,
+                        ShowDate = showDate,
+                    },
+                },
+            },
+        };
+        _ = PersistClockConfigAsync(next);
+    }
+
+    private void OnWorldClocksChanged(IReadOnlyList<(string Label, string TimeZoneId)> clocks)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        List<Config.Schema.WorldClockPinConfig> pins = new(clocks.Count);
+        for (int i = 0; i < clocks.Count; i++)
+        {
+            pins.Add(new Config.Schema.WorldClockPinConfig { Label = clocks[i].Label, TimeZoneId = clocks[i].TimeZoneId });
+        }
+
+        Config.Schema.RunicConfig current = _configService.Current;
+        Config.Schema.RunicConfig next = current with
+        {
+            Modules = current.Modules with
+            {
+                Settings = current.Modules.Settings with
+                {
+                    Clock = current.Modules.Settings.Clock with
+                    {
+                        WorldClocks = pins,
+                    },
+                },
+            },
+        };
+        _ = PersistClockConfigAsync(next);
+    }
+
+    private async Task PersistClockConfigAsync(Config.Schema.RunicConfig next)
+    {
+        try
+        {
+            _ = await _configService.SaveAsync(next).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Failed to persist runic.clock update to config.json.");
+        }
+    }
+
+    private DebugRuntimeMetrics GetDebugRuntimeMetrics()
+    {
+        MonitorSnapshot monitor = _overlayManager.GetPrimaryMonitorSnapshot();
+        double wsMb = 0d;
+        int threads = 0;
+        TimeSpan uptime = TimeSpan.Zero;
+
+        try
+        {
+            using Process proc = Process.GetCurrentProcess();
+            wsMb = proc.WorkingSet64 / (1024d * 1024d);
+            threads = proc.Threads.Count;
+            uptime = DateTime.UtcNow - proc.StartTime.ToUniversalTime();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            wsMb = Environment.WorkingSet / (1024d * 1024d);
+        }
+
+        double gcMb = GC.GetTotalMemory(forceFullCollection: false) / (1024d * 1024d);
+        float fps = _overlayManager.CurrentFps;
+        bool animating = _overlayManager.SchedulerState == Runic.Rendering.Scheduler.RenderSchedulerState.Animating || fps >= 0.5f;
+        string backend = _configService.Current.Rendering.Backend.ToString();
+
+        return new DebugRuntimeMetrics(
+            wsMb,
+            gcMb,
+            fps,
+            animating,
+            monitor.DpiScale,
+            monitor.RefreshRateHz,
+            monitor.MonitorBounds.Width,
+            monitor.MonitorBounds.Height,
+            uptime,
+            threads,
+            backend);
+    }
+
+    private void CopySnapshotToClipboard(string summary)
+    {
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                System.Windows.Clipboard.SetText(summary);
+            }
+            catch (COMException)
+            {
+                // Ignore transient clipboard contention.
+            }
+        });
+    }
+
+    private void OpenLogFile()
+    {
+        string logPath = Path.Combine(_configService.ConfigDirectoryPath, "logs", "runic.log");
+        try
+        {
+            string target = File.Exists(logPath)
+                ? logPath
+                : (Directory.Exists(Path.GetDirectoryName(logPath)) ? Path.GetDirectoryName(logPath)! : _configService.ConfigDirectoryPath);
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Failed to open log path: {Path}", logPath);
+        }
+    }
+
+    private static void TrimGc() => GC.Collect(1, GCCollectionMode.Optimized);
 
     private void OnFileShelfPeekRequested(MonitorSnapshot monitor, RectI anchor, IPopoverContent content)
     {
@@ -770,11 +882,6 @@ public sealed class RunicHost : IDisposable
         _weatherService.SetSuspended(globallySuspended || !IsModuleActive(cfg, WeatherModule.ModuleId));
 
         _notesService.MaxLength = cfg.Modules.Settings.Notes.MaxLength;
-
-        Config.Schema.SearchSettings search = cfg.Modules.Settings.Search;
-        _searchService.IncludeStartMenu = search.IncludeStartMenu;
-        _searchService.IncludeRecentItems = search.IncludeRecentItems;
-        _searchService.ConfigureHotkey(search.Hotkey);
 
         _aiAgentStatusService.ConfigurePath(cfg.Modules.Settings.AiAgent.StatusFilePath);
         _localServerService.ConfigurePorts(cfg.Modules.Settings.Servers.PortsCsv);
@@ -1249,6 +1356,10 @@ public sealed class RunicHost : IDisposable
         _overlayManager.PopoverModuleRequested -= OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested -= OnMediaPopoverInvalidateRequested;
         _overlayManager.FileShelfPopoverInvalidateRequested -= OnFileShelfPopoverInvalidateRequested;
+        _overlayManager.ClockPopoverInvalidateRequested -= OnClockPopoverInvalidateRequested;
+        _overlayManager.PopoverRelayoutRequested -= OnPopoverRelayoutRequested;
+        _overlayManager.ClockPreferencesChanged -= OnClockPreferencesChanged;
+        _overlayManager.WorldClocksChanged -= OnWorldClocksChanged;
         _overlayManager.RequestCloseActivePopover -= OnRequestCloseActivePopover;
         _overlayManager.FileShelfOpenRequested -= OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested -= OnFileShelfRevealRequested;
@@ -1285,7 +1396,6 @@ public sealed class RunicHost : IDisposable
         _taskStoreService.Changed -= OnTasksChanged;
         _taskStoreService.ReminderDue -= OnTaskReminderDue;
         _notesService.Changed -= OnNotesChanged;
-        _searchService.SearchHotkeyPressed -= OnSearchHotkeyPressed;
         _hotkeyManager.HotkeyPressed -= OnGlobalHotkeyPressed;
         _aiAgentStatusService.Changed -= OnAiAgentStatusChanged;
         _localServerService.Changed -= OnLocalServersChanged;

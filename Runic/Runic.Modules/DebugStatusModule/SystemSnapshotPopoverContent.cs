@@ -5,48 +5,76 @@ using Runic.Core.Models;
 namespace Runic.Modules.DebugStatusModule;
 
 /// <summary>
-/// Read-only Phase 5 proof-of-life popover content displaying live immutable snapshots
-/// from Media, Audio, Battery, Network, and Privacy services without any Win32 or SkiaSharp references.
+/// Pure net10.0 runtime metrics snapshot displayed inside debug.status's System Snapshot popover.
+/// Sampled on demand when opened or after Trim GC (zero polling when closed).
+/// </summary>
+public sealed record DebugRuntimeMetrics(
+    double WorkingSetMb,
+    double GcHeapMb,
+    float CurrentFps,
+    bool IsAnimating,
+    float DpiScale,
+    int RefreshRateHz,
+    int MonitorWidthPx,
+    int MonitorHeightPx,
+    TimeSpan Uptime,
+    int ThreadCount,
+    string RendererBackend);
+
+/// <summary>
+/// Redesigned pure net10.0 System Snapshot popover:
+/// - Header with live state pill (IDLE · 0 FPS / ACTIVE · N FPS)
+/// - 2x2 rounded elevated metric cards (Working Set, Scheduler, Monitor, Process)
+/// - Compact Renderer &amp; Engine readout row
+/// - Bottom quick action bar (Copy Snapshot, Open Log, Trim GC)
+/// Zero polling when closed.
 /// </summary>
 public sealed class SystemSnapshotPopoverContent : IPopoverContent
 {
-    private const float RowHeightDip = 26f;
-    private const float HeaderHeightDip = 26f;
-    private const float RowGapDip = 4f;
-    private const float PreferredWidthDip = 310f;
+    private const float PreferredWidthDip = 314f;
+    private const float HeaderHeightDip = 28f;
+    private const float CardHeightDip = 56f;
+    private const float CardGapDip = 8f;
+    private const float RendererRowDip = 26f;
+    private const float ActionBarDip = 28f;
+    private const string IdleBadgeHex = "#34D399";
 
-    private readonly Func<MediaSnapshot> _getMedia;
-    private readonly Func<AudioSnapshot> _getAudio;
-    private readonly Func<BatterySnapshot> _getBattery;
-    private readonly Func<NetworkSnapshot> _getNetwork;
-    private readonly Func<PrivacySnapshot> _getPrivacy;
+    private readonly Func<DebugRuntimeMetrics> _getMetrics;
+    private readonly Action<string>? _copyToClipboard;
+    private readonly Action? _openLogFile;
+    private readonly Action? _trimGc;
+
+    private RectF _copyBtnBounds = RectF.Empty;
+    private RectF _logBtnBounds = RectF.Empty;
+    private RectF _trimBtnBounds = RectF.Empty;
+    private int _hoveredBtn = -1;
+    private DateTimeOffset _copiedUntilUtc;
 
     public string Id => "debug.status.popover";
 
     public SystemSnapshotPopoverContent(
-        Func<MediaSnapshot> getMedia,
-        Func<AudioSnapshot> getAudio,
-        Func<BatterySnapshot> getBattery,
-        Func<NetworkSnapshot> getNetwork,
-        Func<PrivacySnapshot> getPrivacy)
+        Func<DebugRuntimeMetrics> getMetrics,
+        Action<string>? copyToClipboard = null,
+        Action? openLogFile = null,
+        Action? trimGc = null)
     {
-        ArgumentNullException.ThrowIfNull(getMedia);
-        ArgumentNullException.ThrowIfNull(getAudio);
-        ArgumentNullException.ThrowIfNull(getBattery);
-        ArgumentNullException.ThrowIfNull(getNetwork);
-        ArgumentNullException.ThrowIfNull(getPrivacy);
+        ArgumentNullException.ThrowIfNull(getMetrics);
+        _getMetrics = getMetrics;
+        _copyToClipboard = copyToClipboard;
+        _openLogFile = openLogFile;
+        _trimGc = trimGc;
+    }
 
-        _getMedia = getMedia;
-        _getAudio = getAudio;
-        _getBattery = getBattery;
-        _getNetwork = getNetwork;
-        _getPrivacy = getPrivacy;
+    public void OnOpened()
+    {
+        _hoveredBtn = -1;
+        _copiedUntilUtc = DateTimeOffset.MinValue;
     }
 
     public ModuleSize Measure(float maxWidthDip, float maxHeightDip, float dpiScale)
     {
         _ = dpiScale;
-        float height = HeaderHeightDip + (5 * RowHeightDip) + (4 * RowGapDip) + 4f;
+        float height = HeaderHeightDip + 8f + (CardHeightDip * 2f) + CardGapDip + 8f + RendererRowDip + 10f + ActionBarDip + 2f;
         return new ModuleSize(Math.Min(maxWidthDip, PreferredWidthDip), Math.Min(maxHeightDip, height));
     }
 
@@ -56,167 +84,214 @@ public sealed class SystemSnapshotPopoverContent : IPopoverContent
 
         float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;
-        float titleFontDip = Math.Max(12f, tokens.BaseFontSizeDip + 0.5f);
-        float rowFontDip = tokens.BaseFontSizeDip;
+        float baseFont = tokens.BaseFontSizeDip;
+        DebugRuntimeMetrics m = _getMetrics();
 
-        float y = contentBoundsPx.Y;
-        float headerHeightPx = HeaderHeightDip * dpi;
-        context.DrawText("System Snapshot", contentBoundsPx.X, y + (headerHeightPx * 0.42f), tokens.TextPrimaryHex, 1f, titleFontDip, 600, false);
+        // Header
+        float headerH = HeaderHeightDip * dpi;
+        float headerMidY = contentBoundsPx.Y + (headerH * 0.44f);
+        context.DrawText("System Snapshot", contentBoundsPx.X + (2f * dpi), headerMidY, tokens.TextPrimaryHex, 1f, Math.Max(12.5f, baseFont + 1f), 600, false);
 
-        y += headerHeightPx;
-        float rowHeightPx = RowHeightDip * dpi;
-        float gapPx = RowGapDip * dpi;
+        bool active = m.IsAnimating || m.CurrentFps >= 0.5f;
+        string stateHex = active ? tokens.AccentHex : IdleBadgeHex;
+        string badgeText = active
+            ? string.Create(CultureInfo.InvariantCulture, $"ACTIVE · {m.CurrentFps:0} FPS")
+            : "IDLE · 0 FPS";
+        float badgeFont = Math.Max(9f, baseFont - 3f);
+        float badgeW = context.MeasureTextWidth(badgeText, badgeFont, 600, true) + (18f * dpi);
+        float badgeH = 19f * dpi;
+        RectF badgeRect = new(contentBoundsPx.Right - badgeW, headerMidY - (badgeH * 0.5f), badgeW, badgeH);
+        context.DrawRoundedRect(badgeRect, 9.5f * dpi, stateHex, 0.16f);
+        context.DrawRoundedRectStroke(badgeRect, 9.5f * dpi, Math.Max(1f, dpi * 0.9f), stateHex, 0.42f);
+        context.DrawCircle(badgeRect.X + (8f * dpi), headerMidY, 2.5f * dpi, stateHex, 1f);
+        context.DrawText(badgeText, badgeRect.X + (14f * dpi), headerMidY, stateHex, 1f, badgeFont, 600, true);
 
-        MediaSnapshot media = _getMedia();
-        AudioSnapshot audio = _getAudio();
-        BatterySnapshot battery = _getBattery();
-        NetworkSnapshot network = _getNetwork();
-        PrivacySnapshot privacy = _getPrivacy();
+        // 2x2 Metric Cards
+        float y = contentBoundsPx.Y + headerH + (8f * dpi);
+        float gap = CardGapDip * dpi;
+        float cardW = (contentBoundsPx.Width - gap) * 0.5f;
+        float cardH = CardHeightDip * dpi;
 
-        DrawRow(context, contentBoundsPx, y, rowHeightPx, "Media", FormatMedia(media), media.PlaybackState == MediaPlaybackState.Playing ? tokens.AccentHex : tokens.TextSecondaryHex, rowFontDip);
-        y += rowHeightPx + gapPx;
+        string wsVal = string.Create(CultureInfo.InvariantCulture, $"{m.WorkingSetMb:0.0} MB");
+        string wsSub = string.Create(CultureInfo.InvariantCulture, $"GC heap: {m.GcHeapMb:0.0} MB");
+        DrawMetricCard(context, new RectF(contentBoundsPx.X, y, cardW, cardH), "Working Set", wsVal, wsSub, tokens, baseFont, null);
 
-        DrawRow(context, contentBoundsPx, y, rowHeightPx, "Audio", FormatAudio(audio), audio.IsAvailable && !audio.IsMuted ? tokens.AccentHex : tokens.AlertWarningHex, rowFontDip);
-        y += rowHeightPx + gapPx;
+        string fpsVal = string.Create(CultureInfo.InvariantCulture, $"{m.CurrentFps:0} FPS");
+        string fpsSub = active ? "Active animations" : "Idle (0-FPS wake)";
+        DrawMetricCard(context, new RectF(contentBoundsPx.X + cardW + gap, y, cardW, cardH), "Scheduler", fpsVal, fpsSub, tokens, baseFont, stateHex);
 
-        DrawRow(context, contentBoundsPx, y, rowHeightPx, "Battery", FormatBattery(battery), battery.HasBattery && battery.Percentage <= 20 && !battery.IsCharging ? tokens.AlertCriticalHex : tokens.AccentHex, rowFontDip);
-        y += rowHeightPx + gapPx;
+        y += cardH + gap;
 
-        DrawRow(context, contentBoundsPx, y, rowHeightPx, "Network", FormatNetwork(network), network.HasInternetAccess ? tokens.AccentHex : tokens.AlertWarningHex, rowFontDip);
-        y += rowHeightPx + gapPx;
+        int dpiPct = (int)Math.Round(m.DpiScale * 100f);
+        string monVal = string.Create(CultureInfo.InvariantCulture, $"{dpiPct}% · {m.RefreshRateHz} Hz");
+        string monSub = string.Create(CultureInfo.InvariantCulture, $"{m.MonitorWidthPx}×{m.MonitorHeightPx}");
+        DrawMetricCard(context, new RectF(contentBoundsPx.X, y, cardW, cardH), "Monitor", monVal, monSub, tokens, baseFont, null);
 
-        bool anyPrivacy = privacy.IsMicrophoneInUse || privacy.IsCameraInUse;
-        DrawRow(context, contentBoundsPx, y, rowHeightPx, "Privacy", FormatPrivacy(privacy), anyPrivacy ? tokens.AlertCriticalHex : tokens.TextSecondaryHex, rowFontDip);
+        string procVal = FormatUptime(m.Uptime);
+        string procSub = string.Create(CultureInfo.InvariantCulture, $"Threads: {m.ThreadCount}");
+        DrawMetricCard(context, new RectF(contentBoundsPx.X + cardW + gap, y, cardW, cardH), "Process", procVal, procSub, tokens, baseFont, null);
+
+        // Renderer & Engine row
+        y += cardH + (8f * dpi);
+        float rendH = RendererRowDip * dpi;
+        RectF rendRect = new(contentBoundsPx.X, y, contentBoundsPx.Width, rendH);
+        context.DrawRoundedRect(rendRect, 8f * dpi, tokens.BorderColorHex, 0.06f);
+        context.DrawRoundedRectStroke(rendRect, 8f * dpi, Math.Max(1f, dpi * 0.85f), tokens.BorderColorHex, 0.12f);
+
+        float rendMidY = rendRect.Y + (rendH * 0.5f);
+        float rendFont = Math.Max(10f, baseFont - 1.5f);
+        context.DrawText("Renderer", rendRect.X + (10f * dpi), rendMidY, tokens.TextSecondaryHex, 0.86f, rendFont, 500, false);
+        string backendText = string.IsNullOrWhiteSpace(m.RendererBackend) ? "SoftwareLayered" : m.RendererBackend;
+        float bw = context.MeasureTextWidth(backendText, rendFont, 600, true);
+        context.DrawText(backendText, rendRect.Right - bw - (10f * dpi), rendMidY, tokens.TextPrimaryHex, 0.96f, rendFont, 600, true);
+
+        // Bottom Quick Action Bar
+        y += rendH + (10f * dpi);
+        float barH = ActionBarDip * dpi;
+        float btnGap = 6f * dpi;
+        float btnW = (contentBoundsPx.Width - (btnGap * 2f)) / 3f;
+
+        _copyBtnBounds = new RectF(contentBoundsPx.X, y, btnW, barH);
+        _logBtnBounds = new RectF(contentBoundsPx.X + btnW + btnGap, y, btnW, barH);
+        _trimBtnBounds = new RectF(contentBoundsPx.X + ((btnW + btnGap) * 2f), y, btnW, barH);
+
+        bool copied = DateTimeOffset.UtcNow <= _copiedUntilUtc;
+        DrawActionChip(context, _copyBtnBounds, copied ? "Copied" : "Copy Snapshot", hovered: _hoveredBtn == 0, accent: copied, tokens, baseFont);
+        DrawActionChip(context, _logBtnBounds, "Open Log", hovered: _hoveredBtn == 1, accent: false, tokens, baseFont);
+        DrawActionChip(context, _trimBtnBounds, "Trim GC", hovered: _hoveredBtn == 2, accent: false, tokens, baseFont);
     }
 
-    private static void DrawRow(
-        IRenderContext context,
-        RectF bounds,
-        float rowY,
-        float rowHeightPx,
-        string label,
-        string value,
-        string dotHex,
-        float fontSizeDip)
+    public PointerResult OnPointerEvent(PointerInput input)
     {
-        float dpi = context.DpiScale;
-        ThemeTokens tokens = context.Tokens;
-        float midY = rowY + (rowHeightPx * 0.5f);
-
-        float dotRadiusPx = 3f * dpi;
-        context.DrawCircle(bounds.X + dotRadiusPx, midY, dotRadiusPx, dotHex, 1f);
-
-        float labelX = bounds.X + (12f * dpi);
-        context.DrawText(label, labelX, midY, tokens.TextSecondaryHex, 0.90f, fontSizeDip, 500, false);
-
-        float maxValWidthPx = Math.Max(40f * dpi, bounds.Width - (80f * dpi));
-        string clipped = ClipText(context, value, maxValWidthPx, fontSizeDip, tokens.FontWeight, tokens.UseTabularNumerals);
-        float valueWidthPx = context.MeasureTextWidth(clipped, fontSizeDip, tokens.FontWeight, tokens.UseTabularNumerals);
-        float valueX = Math.Max(labelX + (62f * dpi), bounds.Right - valueWidthPx);
-
-        context.DrawText(clipped, valueX, midY, tokens.TextPrimaryHex, 1f, fontSizeDip, tokens.FontWeight, tokens.UseTabularNumerals);
-    }
-
-    private static string ClipText(IRenderContext context, string text, float maxWidthPx, float fontSizeDip, int weight, bool tabular)
-    {
-        if (context.MeasureTextWidth(text, fontSizeDip, weight, tabular) <= maxWidthPx || text.Length <= 4)
+        if (input.Kind == PointerEventKind.Leave)
         {
-            return text;
-        }
-
-        const string ellipsis = "...";
-        int len = text.Length - 1;
-        while (len > 2)
-        {
-            string candidate = string.Concat(text.AsSpan(0, len), ellipsis);
-            if (context.MeasureTextWidth(candidate, fontSizeDip, weight, tabular) <= maxWidthPx)
+            if (_hoveredBtn != -1)
             {
-                return candidate;
+                _hoveredBtn = -1;
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
             }
 
-            len--;
+            return default;
         }
 
-        return ellipsis;
+        if (input.Kind == PointerEventKind.Move)
+        {
+            int next = Contains(_copyBtnBounds, input.X, input.Y) ? 0
+                : Contains(_logBtnBounds, input.X, input.Y) ? 1
+                : Contains(_trimBtnBounds, input.X, input.Y) ? 2
+                : -1;
+            if (next != _hoveredBtn)
+            {
+                _hoveredBtn = next;
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
+
+            return default;
+        }
+
+        if (input.Kind != PointerEventKind.Down || input.Button != 0)
+        {
+            return default;
+        }
+
+        if (Contains(_copyBtnBounds, input.X, input.Y))
+        {
+            DebugRuntimeMetrics m = _getMetrics();
+            int dpiPct = (int)Math.Round(m.DpiScale * 100f);
+            string summary = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Runic System Snapshot | State: {(m.IsAnimating ? "ACTIVE" : "IDLE")} ({m.CurrentFps:0} FPS) | Working Set: {m.WorkingSetMb:0.0} MB | GC Heap: {m.GcHeapMb:0.0} MB | Monitor: {dpiPct}% @ {m.RefreshRateHz} Hz ({m.MonitorWidthPx}x{m.MonitorHeightPx}) | Process: {FormatUptime(m.Uptime)}, {m.ThreadCount} threads | Renderer: {m.RendererBackend}");
+            _copyToClipboard?.Invoke(summary);
+            _copiedUntilUtc = DateTimeOffset.UtcNow.AddSeconds(2);
+            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+        }
+
+        if (Contains(_logBtnBounds, input.X, input.Y))
+        {
+            _openLogFile?.Invoke();
+            return new PointerResult(Handled: true, RequestRepaint: false, RequestFocus: false);
+        }
+
+        if (Contains(_trimBtnBounds, input.X, input.Y))
+        {
+            if (_trimGc is not null)
+            {
+                _trimGc();
+            }
+            else
+            {
+                GC.Collect(1, GCCollectionMode.Optimized);
+            }
+
+            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+        }
+
+        return default;
     }
 
-    private static string FormatMedia(MediaSnapshot m)
+    private static void DrawMetricCard(
+        IRenderContext ctx,
+        RectF rect,
+        string label,
+        string value,
+        string subtitle,
+        ThemeTokens tokens,
+        float baseFont,
+        string? valueAccentHex)
     {
-        if (!m.IsAvailable)
-        {
-            return "Unavailable";
-        }
+        float dpi = ctx.DpiScale;
+        ctx.DrawRoundedRect(rect, 10f * dpi, tokens.BorderColorHex, 0.08f);
+        ctx.DrawRoundedRectStroke(rect, 10f * dpi, Math.Max(1f, dpi * 0.9f), tokens.BorderColorHex, 0.13f);
 
-        if (!m.HasSession || (string.IsNullOrWhiteSpace(m.Title) && string.IsNullOrWhiteSpace(m.Artist)))
-        {
-            return "No active session";
-        }
+        float padX = 10f * dpi;
+        float labelFont = Math.Max(9.5f, baseFont - 2.6f);
+        float valueFont = Math.Max(13f, baseFont + 1.5f);
+        float subFont = Math.Max(9f, baseFont - 2.8f);
 
-        string label = string.IsNullOrWhiteSpace(m.Artist) ? m.Title : $"{m.Title} - {m.Artist}";
-        return m.PlaybackState == MediaPlaybackState.Playing ? label : $"[{m.PlaybackState}] {label}";
+        ctx.DrawText(label, rect.X + padX, rect.Y + (13f * dpi), tokens.TextSecondaryHex, 0.80f, labelFont, 500, false);
+        ctx.DrawText(value, rect.X + padX, rect.Y + (30f * dpi), valueAccentHex ?? tokens.TextPrimaryHex, 1f, valueFont, 600, true);
+        ctx.DrawText(subtitle, rect.X + padX, rect.Y + (45.5f * dpi), tokens.TextSecondaryHex, 0.72f, subFont, 400, true);
     }
 
-    private static string FormatAudio(AudioSnapshot a)
+    private static void DrawActionChip(
+        IRenderContext ctx,
+        RectF rect,
+        string label,
+        bool hovered,
+        bool accent,
+        ThemeTokens tokens,
+        float baseFont)
     {
-        if (!a.IsAvailable)
-        {
-            return "Unavailable";
-        }
+        float dpi = ctx.DpiScale;
+        string bgHex = accent ? tokens.AccentHex : tokens.BorderColorHex;
+        float bgAlpha = accent ? 0.22f : (hovered ? 0.16f : 0.09f);
+        string borderHex = accent ? tokens.AccentHex : tokens.BorderColorHex;
+        float borderAlpha = accent ? 0.55f : (hovered ? 0.28f : 0.14f);
+        string fgHex = accent ? tokens.AccentHex : tokens.TextPrimaryHex;
 
-        int pct = (int)Math.Round(a.VolumeScalar * 100f);
-        string status = a.IsMuted ? "Muted" : string.Create(CultureInfo.InvariantCulture, $"{pct}%");
-        return string.IsNullOrWhiteSpace(a.ActiveDeviceName) ? status : $"{status} · {a.ActiveDeviceName}";
+        ctx.DrawRoundedRect(rect, 8f * dpi, bgHex, bgAlpha);
+        ctx.DrawRoundedRectStroke(rect, 8f * dpi, Math.Max(1f, dpi * 0.85f), borderHex, borderAlpha);
+
+        float font = Math.Max(9.5f, baseFont - 2.2f);
+        float lw = ctx.MeasureTextWidth(label, font, 600, false);
+        ctx.DrawText(label, rect.X + ((rect.Width - lw) * 0.5f), rect.Y + (rect.Height * 0.5f), fgHex, 0.96f, font, 600, false);
     }
 
-    private static string FormatBattery(BatterySnapshot b)
+    private static string FormatUptime(TimeSpan uptime)
     {
-        if (!b.HasBattery)
+        if (uptime.TotalHours >= 1)
         {
-            return b.IsOnAcPower ? "AC / Desktop" : "No battery";
+            return string.Create(CultureInfo.InvariantCulture, $"Up {(int)uptime.TotalHours}h {uptime.Minutes:00}m");
         }
 
-        string state = b.IsCharging ? "Charging" : (b.IsOnAcPower ? "Plugged in" : "On battery");
-        return string.Create(CultureInfo.InvariantCulture, $"{b.Percentage}% · {state}");
+        if (uptime.TotalMinutes >= 1)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"Up {(int)uptime.TotalMinutes}m");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"Up {Math.Max(0, (int)uptime.TotalSeconds)}s");
     }
 
-    private static string FormatNetwork(NetworkSnapshot n)
-    {
-        if (n.State == NetworkConnectionState.Disconnected)
-        {
-            return "Disconnected";
-        }
-
-        string label = n.State switch
-        {
-            NetworkConnectionState.Wifi => string.IsNullOrWhiteSpace(n.Ssid) ? "Wi-Fi" : $"Wi-Fi · {n.Ssid}",
-            NetworkConnectionState.Ethernet => "Ethernet",
-            _ => string.IsNullOrWhiteSpace(n.InterfaceName) ? "Connected" : n.InterfaceName,
-        };
-
-        if (n.SignalStrength.HasValue)
-        {
-            label = string.Create(CultureInfo.InvariantCulture, $"{label} ({n.SignalStrength.Value}%)");
-        }
-
-        return n.HasInternetAccess ? label : $"{label} (No net)";
-    }
-
-    private static string FormatPrivacy(PrivacySnapshot p)
-    {
-        if (!p.IsMicrophoneInUse && !p.IsCameraInUse)
-        {
-            return "Idle";
-        }
-
-        string sensors = (p.IsMicrophoneInUse, p.IsCameraInUse) switch
-        {
-            (true, true) => "Mic + Cam",
-            (true, false) => "Mic active",
-            _ => "Cam active",
-        };
-
-        return p.ActiveApps.Count == 0
-            ? sensors
-            : $"{sensors} ({string.Join(", ", p.ActiveApps)})";
-    }
+    private static bool Contains(RectF rect, float x, float y) =>
+        !rect.IsEmpty && x >= rect.X && x < rect.Right && y >= rect.Y && y < rect.Bottom;
 }

@@ -11,9 +11,14 @@ namespace Runic.Modules.ClockModule;
 public sealed class ClockModule : IRunicModule, IPopoverModule
 {
     public const string ModuleId = "runic.clock";
+    public const string PopoverId = "runic.clock.calendar";
 
     private readonly Lock _gate = new();
-    private readonly IReadOnlyList<(string Label, string TimeZoneId)> _worldClocks;
+    private readonly Action<bool, bool, bool>? _onPreferencesChanged;
+    private readonly Action<IReadOnlyList<(string Label, string TimeZoneId)>>? _onWorldClocksChanged;
+    private readonly Action? _onPopoverTick;
+    private readonly Action? _onPopoverRelayout;
+    private List<(string Label, string TimeZoneId)> _worldClocks;
 
     private IModuleContext? _context;
     private Timer? _clockTimer;
@@ -29,11 +34,20 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
     public string Id => ModuleId;
     public LayoutZone Zone => LayoutZone.Right;
     public int Order => 10;
-    public string PopoverOwnerId => "runic.clock.calendar";
+    public string PopoverOwnerId => PopoverId;
 
-    public ClockModule(IReadOnlyList<(string Label, string TimeZoneId)>? worldClocks = null)
+    public ClockModule(
+        IReadOnlyList<(string Label, string TimeZoneId)>? worldClocks = null,
+        Action<bool, bool, bool>? onPreferencesChanged = null,
+        Action<IReadOnlyList<(string Label, string TimeZoneId)>>? onWorldClocksChanged = null,
+        Action? onPopoverTick = null,
+        Action? onPopoverRelayout = null)
     {
-        _worldClocks = worldClocks ?? [];
+        _worldClocks = worldClocks is not null ? [.. worldClocks] : [];
+        _onPreferencesChanged = onPreferencesChanged;
+        _onWorldClocksChanged = onWorldClocksChanged;
+        _onPopoverTick = onPopoverTick;
+        _onPopoverRelayout = onPopoverRelayout;
     }
 
     public void Initialize(IModuleContext context)
@@ -58,7 +72,92 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
         }
     }
 
-    public IPopoverContent CreatePopoverContent() => new CalendarPopoverContent(_worldClocks, _use24Hour);
+    public IPopoverContent CreatePopoverContent()
+    {
+        List<(string Label, string TimeZoneId)> snapshot;
+        bool use24h;
+        bool showSec;
+        lock (_gate)
+        {
+            snapshot = [.. _worldClocks];
+            use24h = _use24Hour;
+            showSec = _showSeconds;
+        }
+
+        return new CalendarPopoverContent(
+            snapshot,
+            use24h,
+            showSec,
+            onToggle24Hour: SetUse24Hour,
+            onToggleSeconds: SetShowSeconds,
+            onWorldClocksChanged: SetWorldClocks,
+            onRequestRelayout: _onPopoverRelayout);
+    }
+
+    private void SetUse24Hour(bool use24Hour)
+    {
+        IModuleContext? ctx;
+        bool showSec;
+        bool showDate;
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _use24Hour = use24Hour;
+            showSec = _showSeconds;
+            showDate = _showDate;
+            _cachedText = FormatDisplay(DateTimeOffset.Now, _showSeconds, _use24Hour, _showDate);
+            ctx = _context;
+        }
+
+        ctx?.RequestInvalidate();
+        _onPreferencesChanged?.Invoke(showSec, use24Hour, showDate);
+    }
+
+    private void SetShowSeconds(bool showSeconds)
+    {
+        IModuleContext? ctx;
+        bool use24h;
+        bool showDate;
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _showSeconds = showSeconds;
+            use24h = _use24Hour;
+            showDate = _showDate;
+            _cachedText = FormatDisplay(DateTimeOffset.Now, _showSeconds, _use24Hour, _showDate);
+            ScheduleNextTickLocked();
+            ctx = _context;
+        }
+
+        ctx?.RequestInvalidate();
+        _onPreferencesChanged?.Invoke(showSeconds, use24h, showDate);
+    }
+
+    private void SetWorldClocks(IReadOnlyList<(string Label, string TimeZoneId)> clocks)
+    {
+        List<(string Label, string TimeZoneId)> copy = [.. clocks];
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _worldClocks = copy;
+        }
+
+        _onWorldClocksChanged?.Invoke(copy);
+    }
 
     public void OnSuspended()
     {
@@ -92,6 +191,7 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
         if (changed)
         {
             ctx?.RequestInvalidate();
+            _onPopoverTick?.Invoke();
         }
     }
 
@@ -124,7 +224,7 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
 
         ThemeTokens tokens = context.Tokens;
         float centerY = bounds.Y + (bounds.Height * 0.5f);
-        context.DrawText(text, bounds.X, centerY, tokens.TextPrimaryHex, 1f, fontDip, tokens.FontWeight, tokens.UseTabularNumerals);
+        context.DrawText(text, bounds.X, centerY, tokens.TextPrimaryHex, 1f, fontDip, tokens.FontWeight, true);
     }
 
     public PointerResult OnPointerEvent(PointerInput input) =>
@@ -154,6 +254,7 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
         if (changed)
         {
             ctx?.RequestInvalidate();
+            _onPopoverTick?.Invoke();
         }
     }
 
@@ -189,7 +290,7 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
         }
 
         string datePart = now.ToString("ddd d MMM", CultureInfo.InvariantCulture);
-        return $"{datePart}  {timePart}";
+        return $"{datePart} · {timePart}";
     }
 
     private static float EstimateWidthDip(string text, float fontSizeDip)
@@ -199,15 +300,15 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
         {
             total += text[i] switch
             {
-                >= '0' and <= '9' => fontSizeDip * 0.58f,
-                ':' or '.' => fontSizeDip * 0.28f,
+                >= '0' and <= '9' => fontSizeDip * 0.59f,
+                ':' or '.' or '·' => fontSizeDip * 0.30f,
                 ' ' => fontSizeDip * 0.28f,
                 'M' or 'W' => fontSizeDip * 0.78f,
                 _ => fontSizeDip * 0.56f,
             };
         }
 
-        return total + 2f;
+        return total + 4f;
     }
 
     private static bool ParseBool(IReadOnlyDictionary<string, string> settings, string key, bool fallback) =>

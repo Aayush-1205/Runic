@@ -88,7 +88,6 @@ internal static class CustomizerIcons
         "runic.timer" => Clock,
         "runic.tasks" => Check,
         "runic.notes" => FileText,
-        "runic.search" => Search,
         "runic.aiagent" => Spark,
         "runic.servers" => Terminal,
         "runic.capture" => Camera,

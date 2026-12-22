@@ -158,12 +158,6 @@ public partial class App : Application
         services.AddSingleton<INotificationInboxService, NotificationInboxService>();
         services.AddSingleton<IWebDrawerService, Win32WebDrawerService>();
         services.AddSingleton<IAppLauncherService, Win32AppLauncherService>();
-        services.AddSingleton<ISearchService>(sp => new Win32SearchService(
-            sp.GetRequiredService<IFileShelfService>(),
-            sp.GetRequiredService<IClipboardService>(),
-            sp.GetRequiredService<IPowerActionService>(),
-            sp.GetRequiredService<ICaptureController>(),
-            () => sp.GetRequiredService<RunicHost>().OpenCustomizer()));
 
         // Rendering & fonts
         services.AddSingleton<CustomFontCache>();

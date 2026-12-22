@@ -21,7 +21,6 @@ using Runic.Modules.MediaModule;
 using Runic.Modules.NotesModule;
 using Runic.Modules.NotificationsModule;
 using Runic.Modules.PowerModule;
-using Runic.Modules.SearchModule;
 using Runic.Modules.ServersModule;
 using Runic.Modules.StatsModule;
 using Runic.Modules.SystemModule;
@@ -80,7 +79,6 @@ public sealed class OverlayManager : IDisposable
     private readonly IWeatherService _weatherService;
     private readonly ITaskStoreService _taskStoreService;
     private readonly INotesService _notesService;
-    private readonly ISearchService _searchService;
     private readonly IAiAgentStatusService _aiAgentStatusService;
     private readonly ILocalServerService _localServerService;
     private readonly ICaptureController _captureController;
@@ -104,6 +102,10 @@ public sealed class OverlayManager : IDisposable
     public event Action<IPopoverModule, MonitorSnapshot, RectI>? PopoverModuleRequested;
     public event Action? MediaPopoverInvalidateRequested;
     public event Action? FileShelfPopoverInvalidateRequested;
+    public event Action? ClockPopoverInvalidateRequested;
+    public event Action? PopoverRelayoutRequested;
+    public event Action<bool, bool, bool>? ClockPreferencesChanged;
+    public event Action<IReadOnlyList<(string Label, string TimeZoneId)>>? WorldClocksChanged;
     public event Action? RequestCloseActivePopover;
     public event Action<string>? FileShelfOpenRequested;
     public event Action<string>? FileShelfRevealRequested;
@@ -153,7 +155,6 @@ public sealed class OverlayManager : IDisposable
         IWeatherService weatherService,
         ITaskStoreService taskStoreService,
         INotesService notesService,
-        ISearchService searchService,
         IAiAgentStatusService aiAgentStatusService,
         ILocalServerService localServerService,
         ICaptureController captureController,
@@ -190,7 +191,6 @@ public sealed class OverlayManager : IDisposable
         _weatherService = weatherService;
         _taskStoreService = taskStoreService;
         _notesService = notesService;
-        _searchService = searchService;
         _aiAgentStatusService = aiAgentStatusService;
         _localServerService = localServerService;
         _captureController = captureController;
@@ -764,7 +764,12 @@ public sealed class OverlayManager : IDisposable
                 }
             }
 
-            ClockModule module = new(worldClocks);
+            ClockModule module = new(
+                worldClocks,
+                onPreferencesChanged: OnClockPreferencesChanged,
+                onWorldClocksChanged: OnWorldClocksChanged,
+                onPopoverTick: OnClockPopoverTickRequested,
+                onPopoverRelayout: OnPopoverRelayoutRequested);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -959,19 +964,6 @@ public sealed class OverlayManager : IDisposable
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
-        else if (string.Equals(id, SearchModule.ModuleId, StringComparison.OrdinalIgnoreCase))
-        {
-            SearchSettings s = config.Modules.Settings.Search;
-            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
-            {
-                ["maxResults"] = s.MaxResults.ToString(CultureInfo.InvariantCulture),
-                ["baseFontSizeDip"] = baseFont,
-            };
-
-            SearchModule module = new(_searchService, OnRequestCloseActivePopover);
-            module.Initialize(new HostModuleContext(this, instance, settings));
-            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
-        }
         else if (string.Equals(id, AiAgentModule.ModuleId, StringComparison.OrdinalIgnoreCase))
         {
             AiAgentSettings s = config.Modules.Settings.AiAgent;
@@ -1052,7 +1044,7 @@ public sealed class OverlayManager : IDisposable
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            PowerModule module = new(_powerActionService);
+            PowerModule module = new(_powerActionService, OnRequestCloseActivePopover);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -1166,6 +1158,51 @@ public sealed class OverlayManager : IDisposable
             RectI anchor = BuildPopoverAnchor(pending.Instance, rect);
             FileShelfPeekRequested?.Invoke(pending.Instance.Monitor, anchor, pending.Module.CreatePeekPopoverContent());
         }
+    }
+
+    private void OnClockPopoverTickRequested()
+    {
+        if (!_disposed)
+        {
+            ClockPopoverInvalidateRequested?.Invoke();
+        }
+    }
+
+    private void OnPopoverRelayoutRequested()
+    {
+        if (!_disposed)
+        {
+            PopoverRelayoutRequested?.Invoke();
+        }
+    }
+
+    private void OnClockPreferencesChanged(bool showSeconds, bool use24Hour, bool showDate)
+    {
+        if (!_disposed)
+        {
+            ClockPreferencesChanged?.Invoke(showSeconds, use24Hour, showDate);
+        }
+    }
+
+    private void OnWorldClocksChanged(IReadOnlyList<(string Label, string TimeZoneId)> clocks)
+    {
+        if (!_disposed)
+        {
+            WorldClocksChanged?.Invoke(clocks);
+        }
+    }
+
+    public MonitorSnapshot GetPrimaryMonitorSnapshot()
+    {
+        for (int i = 0; i < _instances.Count; i++)
+        {
+            if (_instances[i].Monitor.IsPrimary)
+            {
+                return _instances[i].Monitor;
+            }
+        }
+
+        return _instances.Count > 0 ? _instances[0].Monitor : _monitorProvider.GetPrimaryMonitor();
     }
 
     private void OnRequestCloseActivePopover()

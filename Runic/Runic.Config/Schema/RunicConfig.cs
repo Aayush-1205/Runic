@@ -225,9 +225,6 @@ public sealed record ModuleSettingsCollection
     [JsonPropertyName("runic.notes")]
     public NotesSettings Notes { get; init; } = new();
 
-    [JsonPropertyName("runic.search")]
-    public SearchSettings Search { get; init; } = new();
-
     [JsonPropertyName("runic.aiagent")]
     public AiAgentSettings AiAgent { get; init; } = new();
 
@@ -362,14 +359,6 @@ public sealed record NotesSettings
 {
     public string Hotkey { get; init; } = "Ctrl+Alt+N";
     public int MaxLength { get; init; } = 8000;
-}
-
-public sealed record SearchSettings
-{
-    public string Hotkey { get; init; } = "Alt+Space";
-    public int MaxResults { get; init; } = 8;
-    public bool IncludeStartMenu { get; init; } = true;
-    public bool IncludeRecentItems { get; init; } = true;
 }
 
 public sealed record AiAgentSettings

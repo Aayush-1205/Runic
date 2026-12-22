@@ -35,6 +35,7 @@ public sealed partial class CustomizerWindow
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clock = c.Modules.Settings.Clock with { Use24Hour = on } } } })));
                 target.Children.Add(BuildToggleRow("Show date beside time", null, s.Clock.ShowDate,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clock = c.Modules.Settings.Clock with { ShowDate = on } } } })));
+                target.Children.Add(BuildClockWorldClocksEditor(target, s.Clock.WorldClocks));
                 break;
 
             case "runic.system":
@@ -139,15 +140,6 @@ public sealed partial class CustomizerWindow
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Notes = c.Modules.Settings.Notes with { MaxLength = (int)Math.Round(v) } } } })));
                 break;
 
-            case "runic.search":
-                target.Children.Add(BuildSliderRow("Max results", s.Search.MaxResults, 3, 20, 1, "", true,
-                    v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Search = c.Modules.Settings.Search with { MaxResults = (int)Math.Round(v) } } } })));
-                target.Children.Add(BuildToggleRow("Include Start Menu apps", null, s.Search.IncludeStartMenu,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Search = c.Modules.Settings.Search with { IncludeStartMenu = on } } } })));
-                target.Children.Add(BuildToggleRow("Include recent items", null, s.Search.IncludeRecentItems,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Search = c.Modules.Settings.Search with { IncludeRecentItems = on } } } })));
-                break;
-
             case "runic.servers":
                 target.Children.Add(BuildTextFieldRow("Ports CSV", s.Servers.PortsCsv,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Servers = c.Modules.Settings.Servers with { PortsCsv = val } } } })));
@@ -247,5 +239,160 @@ public sealed partial class CustomizerWindow
         tb.TextChanged += (_, _) => onChanged(tb.Text);
         sp.Children.Add(tb);
         return sp;
+    }
+
+    private StackPanel BuildClockWorldClocksEditor(StackPanel hostTarget, IReadOnlyList<WorldClockPinConfig> currentPins)
+    {
+        StackPanel root = new() { Margin = new Thickness(0, 8, 0, 4) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "Pinned World Clocks",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            Margin = new Thickness(0, 0, 0, 6),
+        });
+
+        if (currentPins.Count == 0)
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = "No world clocks pinned yet. Add one below or from the Clock popover.",
+                FontSize = 11.5,
+                Foreground = (Brush)FindResource("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8),
+            });
+        }
+        else
+        {
+            for (int i = 0; i < currentPins.Count; i++)
+            {
+                int idx = i;
+                WorldClockPinConfig pin = currentPins[i];
+                Border row = new()
+                {
+                    Background = (Brush)FindResource("InputBgBrush"),
+                    BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(10, 6, 6, 6),
+                    Margin = new Thickness(0, 0, 0, 5),
+                };
+
+                Grid grid = new();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                StackPanel meta = new();
+                meta.Children.Add(new TextBlock
+                {
+                    Text = pin.Label,
+                    FontSize = 12,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                });
+                meta.Children.Add(new TextBlock
+                {
+                    Text = pin.TimeZoneId,
+                    FontSize = 10.5,
+                    Foreground = (Brush)FindResource("TextMutedBrush"),
+                });
+                grid.Children.Add(meta);
+
+                Button removeBtn = new()
+                {
+                    Content = "×",
+                    Style = (Style)FindResource("GhostButtonStyle"),
+                    Padding = new Thickness(8, 2, 8, 2),
+                    FontSize = 13,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(removeBtn, 1);
+                removeBtn.Click += (_, _) =>
+                {
+                    List<WorldClockPinConfig> updated = [.. _vm.Draft.Modules.Settings.Clock.WorldClocks];
+                    if (idx >= 0 && idx < updated.Count)
+                    {
+                        updated.RemoveAt(idx);
+                        _vm.UpdateDraft(c => c with
+                        {
+                            Modules = c.Modules with
+                            {
+                                Settings = c.Modules.Settings with
+                                {
+                                    Clock = c.Modules.Settings.Clock with { WorldClocks = updated },
+                                },
+                            },
+                        });
+                        hostTarget.Children.Clear();
+                        PopulateRuneSettingsPanel(hostTarget, "runic.clock");
+                    }
+                };
+                grid.Children.Add(removeBtn);
+
+                row.Child = grid;
+                root.Children.Add(row);
+            }
+        }
+
+        WrapPanel quickAdd = new() { Margin = new Thickness(0, 4, 0, 0) };
+        (string Label, string TzId)[] presets =
+        [
+            ("UTC", "UTC"),
+            ("IST · India", "India Standard Time"),
+            ("EST · NYC", "Eastern Standard Time"),
+            ("PST · LAX", "Pacific Standard Time"),
+            ("GMT · London", "GMT Standard Time"),
+            ("CET · Berlin", "W. Europe Standard Time"),
+            ("JST · Tokyo", "Tokyo Standard Time"),
+            ("SGT · Singapore", "Singapore Standard Time"),
+        ];
+
+        for (int i = 0; i < presets.Length; i++)
+        {
+            (string label, string tzId) = presets[i];
+            if (currentPins.Any(p => string.Equals(p.TimeZoneId, tzId, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            Button chip = new()
+            {
+                Content = $"+ {label}",
+                Style = (Style)FindResource("GhostButtonStyle"),
+                FontSize = 11,
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 5, 5),
+            };
+            chip.Click += (_, _) =>
+            {
+                List<WorldClockPinConfig> updated = [.. _vm.Draft.Modules.Settings.Clock.WorldClocks];
+                if (updated.Count < 8 && !updated.Any(p => string.Equals(p.TimeZoneId, tzId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    updated.Add(new WorldClockPinConfig { Label = label, TimeZoneId = tzId });
+                    _vm.UpdateDraft(c => c with
+                    {
+                        Modules = c.Modules with
+                        {
+                            Settings = c.Modules.Settings with
+                            {
+                                Clock = c.Modules.Settings.Clock with { WorldClocks = updated },
+                            },
+                        },
+                    });
+                    hostTarget.Children.Clear();
+                    PopulateRuneSettingsPanel(hostTarget, "runic.clock");
+                }
+            };
+            quickAdd.Children.Add(chip);
+        }
+
+        if (quickAdd.Children.Count > 0 && currentPins.Count < 8)
+        {
+            root.Children.Add(quickAdd);
+        }
+
+        return root;
     }
 }

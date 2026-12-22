@@ -66,7 +66,6 @@ internal sealed class CustomizerViewModel
         new("runic.timer", "Timer & Pomodoro", "Zero-drift countdown timer with Pomodoro presets and completion alert.", LayoutZone.Center, "Productivity", "#FB923C"),
         new("runic.tasks", "Tasks & Reminders", "Quick task list with +15m/+1h due chips, reminders, and snooze.", LayoutZone.Right, "Productivity", "#A78BFA"),
         new("runic.notes", "Quick Notes", "Debounced scratchpad saved automatically to %APPDATA%\\Runic\\notes.md.", LayoutZone.Right, "Productivity", "#FDE047"),
-        new("runic.search", "Universal Search", "Quick launcher with Start Menu apps, actions, and global hotkey.", LayoutZone.Center, "Shell", "#93C5FD"),
         new("runic.aiagent", "AI Agent Status", "Zero-polling file-watch indicator for %APPDATA%\\Runic\\agent-status.json.", LayoutZone.Left, "Developer", "#C084FC"),
         new("runic.servers", "Dev Servers", "Listening localhost port scanner with Open in Browser and guarded Stop.", LayoutZone.Left, "Developer", "#4ADE80"),
         new("runic.capture", "Screen Capture", "Screenshot snipping and recording toggle with active recording dot.", LayoutZone.Right, "Media", "#FB7185"),
@@ -498,7 +497,6 @@ internal sealed class CustomizerViewModel
         ModuleSettingsCollection s = _draft.Modules.Settings;
         (string Id, string Name, string Action, string Gesture)[] items =
         [
-            ("runic.search", "Universal Search", "Toggle Search", s.Search.Hotkey),
             ("runic.system", "System Status", "Toggle Mic Mute", s.System.MicMuteHotkey),
             ("runic.clipboard", "Clipboard History", "Open Clipboard", s.Clipboard.Hotkey),
             ("runic.fileshelf", "File Shelf", "Open File Shelf", s.FileShelf.Hotkey),
@@ -557,7 +555,6 @@ internal sealed class CustomizerViewModel
             ModuleSettingsCollection s = cfg.Modules.Settings;
             ModuleSettingsCollection next = moduleId.ToLowerInvariant() switch
             {
-                "runic.search" => s with { Search = s.Search with { Hotkey = clean } },
                 "runic.system" => s with { System = s.System with { MicMuteHotkey = clean } },
                 "runic.clipboard" => s with { Clipboard = s.Clipboard with { Hotkey = clean } },
                 "runic.fileshelf" => s with { FileShelf = s.FileShelf with { Hotkey = clean } },

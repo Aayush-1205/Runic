@@ -36,6 +36,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private const uint WmMouseWheel = 0x020A;
     private const uint WmDropFiles = 0x0233;
     private static readonly HWND HwndTopmost = new((nint)(-1));
+    private static readonly HWND HwndNoTopmost = new((nint)(-2));
 
     private static readonly Lock s_classGate = new();
     private static readonly Dictionary<nint, LayeredOverlayWindow> s_windows = [];
@@ -62,9 +63,12 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private RectI[] _interactiveRegions = [];
     private bool _hasPresented;
     private bool _allowFocus;
+    private bool _alwaysOnTop = true;
     private bool _visible;
     private bool _isMouseInside;
     private bool _disposed;
+
+    private HWND TargetZOrder => _alwaysOnTop ? HwndTopmost : HwndNoTopmost;
 
     public nint Handle => ToNint(_hwnd);
     public MonitorSnapshot Monitor => _monitor;
@@ -138,12 +142,39 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         _ = PInvoke.SetWindowPos(
             _hwnd,
-            HwndTopmost,
+            TargetZOrder,
             physicalBounds.X,
             physicalBounds.Y,
             Math.Max(1, physicalBounds.Width),
             Math.Max(1, physicalBounds.Height),
             flags);
+    }
+
+    public void SetAlwaysOnTop(bool alwaysOnTop)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _alwaysOnTop = alwaysOnTop;
+
+        int exStyle = PInvoke.GetWindowLong(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        int target = alwaysOnTop
+            ? exStyle | (int)WINDOW_EX_STYLE.WS_EX_TOPMOST
+            : exStyle & ~(int)WINDOW_EX_STYLE.WS_EX_TOPMOST;
+
+        if (target != exStyle)
+        {
+            _ = PInvoke.SetWindowLong(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, target);
+        }
+
+        _ = PInvoke.SetWindowPos(
+            _hwnd,
+            TargetZOrder,
+            0,
+            0,
+            0,
+            0,
+            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
+            | SET_WINDOW_POS_FLAGS.SWP_NOMOVE
+            | SET_WINDOW_POS_FLAGS.SWP_NOSIZE);
     }
 
     public void SetInteractiveRegions(ReadOnlySpan<RectI> hitRects)
@@ -251,7 +282,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         {
             _ = PInvoke.SetWindowPos(
                 _hwnd,
-                HwndTopmost,
+                TargetZOrder,
                 _windowBounds.X,
                 _windowBounds.Y,
                 Math.Max(1, _windowBounds.Width),

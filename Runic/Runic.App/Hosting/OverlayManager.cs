@@ -530,6 +530,7 @@ public sealed class OverlayManager : IDisposable
 
                 existing.Monitor = monitor;
                 existing.Window.UpdateMonitor(monitor);
+                existing.Window.SetAlwaysOnTop(config.General.AlwaysOnTop);
                 ConfigureInteractionSprings(existing.HoverSpring, existing.PressSpring, config, reducedMotion);
 
                 if (changed)
@@ -613,6 +614,7 @@ public sealed class OverlayManager : IDisposable
         window.SystemEvent += OnOverlaySystemEvent;
         window.FilesDropped += paths => FilesDropped?.Invoke(paths);
 
+        window.SetAlwaysOnTop(config.General.AlwaysOnTop);
         ConfigureWindowBounds(instance, config);
         LoadModulesForInstance(instance, config);
         instance.NeedsPaint = true;
@@ -1153,6 +1155,34 @@ public sealed class OverlayManager : IDisposable
         }
 
         return GetPrimaryAnchor();
+    }
+
+    public bool TryGetModuleForHotkey(
+        string moduleId,
+        out IPopoverModule? popoverModule,
+        out MonitorSnapshot monitor,
+        out RectI anchorScreenRect)
+    {
+        for (int i = 0; i < _instances.Count; i++)
+        {
+            OverlayInstance inst = _instances[i];
+            HostedModule? hosted = FindModuleById(inst, moduleId);
+            if (hosted?.Module is IPopoverModule found)
+            {
+                popoverModule = found;
+                monitor = inst.Monitor;
+                anchorScreenRect = inst.IsVisible == true
+                    && inst.LastPlacements.TryGetValue(moduleId, out RectF modRect)
+                    && !modRect.IsEmpty
+                        ? BuildPopoverAnchor(inst, modRect)
+                        : GetPrimaryAnchor().AnchorScreenRect;
+                return true;
+            }
+        }
+
+        popoverModule = null;
+        (monitor, anchorScreenRect) = GetPrimaryAnchor();
+        return false;
     }
 
     /// <summary>

@@ -1,408 +1,418 @@
 <Window x:Class="Runic.App.Customizer.CustomizerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Runic Customizer"
-        Width="940"
-        Height="680"
-        MinWidth="800"
-        MinHeight="560"
+        Width="1180"
+        Height="760"
+        MinWidth="960"
+        MinHeight="640"
         WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI Variable Text, Segoe UI"
-        FontSize="13"
-        Background="{DynamicResource BgWindowBrush}"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="{DynamicResource AppBgBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
         UseLayoutRounding="True"
-        SnapsToDevicePixels="True">
+        SnapsToDevicePixels="True"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
+
     <Window.Resources>
-        <SolidColorBrush x:Key="BgWindowBrush" Color="#111318" />
-        <SolidColorBrush x:Key="BgRailBrush" Color="#171A21" />
-        <SolidColorBrush x:Key="BgCardBrush" Color="#1D212A" />
-        <SolidColorBrush x:Key="BgControlBrush" Color="#262B36" />
-        <SolidColorBrush x:Key="BgControlHoverBrush" Color="#313746" />
-        <SolidColorBrush x:Key="BorderSubtleBrush" Color="#2F3542" />
-        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F4F6FA" />
-        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9AA5B8" />
-        <SolidColorBrush x:Key="AccentBrush" Color="#6CA6FF" />
-        <SolidColorBrush x:Key="AccentSoftBrush" Color="#283A56" />
-        <SolidColorBrush x:Key="DangerBrush" Color="#F31260" />
-
-        <Style x:Key="CardStyle" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource BgCardBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="16" />
-            <Setter Property="Margin" Value="0,0,0,14" />
-        </Style>
-
-        <Style x:Key="NavButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="12,9" />
-            <Setter Property="Margin" Value="0,0,0,4" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="8"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgControlBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="ActionButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource BgControlBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="12,7" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="7"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgControlHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Root" Property="Opacity" Value="0.82" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="CustomizerStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
     </Window.Resources>
 
-    <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="42"
+                            CornerRadius="10"
+                            GlassFrameThickness="0"
+                            ResizeBorderThickness="6"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
 
-        <!-- Left Navigation Rail -->
-        <Border Grid.Column="0"
-                Background="{DynamicResource BgRailBrush}"
-                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                BorderThickness="0,0,1,0"
-                Padding="16,20,16,16">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Top" Margin="4,0,0,22">
-                    <TextBlock Text="Runic"
-                               FontSize="20"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <TextBlock Text="Overlay Customizer"
-                               FontSize="12"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               Margin="0,2,0,0" />
-                </StackPanel>
+    <Border x:Name="RootWindowBorder"
+            Background="{DynamicResource AppBgBrush}"
+            BorderBrush="{DynamicResource BorderBrushSubtle}"
+            BorderThickness="1"
+            CornerRadius="0">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="42" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-                <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-                    <Separator Background="{DynamicResource BorderSubtleBrush}" Margin="0,0,0,12" />
-                    <Button Content="Import Preset..."
-                            Style="{StaticResource ActionButtonStyle}"
-                            Margin="0,0,0,6"
-                            Click="OnImportPresetClick" />
-                    <Button Content="Export Preset..."
-                            Style="{StaticResource ActionButtonStyle}"
-                            Margin="0,0,0,6"
-                            Click="OnExportPresetClick" />
-                    <Button Content="Reset to Defaults"
-                            Style="{StaticResource ActionButtonStyle}"
-                            Click="OnResetDefaultsClick" />
-                </StackPanel>
-
-                <StackPanel>
-                    <Button x:Name="NavLayoutBtn"
-                            Content="Layout &amp; Runes"
-                            Style="{StaticResource NavButtonStyle}"
-                            Tag="Layout"
-                            Click="OnNavButtonClick" />
-                    <Button x:Name="NavThemeBtn"
-                            Content="Theme &amp; Style"
-                            Style="{StaticResource NavButtonStyle}"
-                            Tag="Theme"
-                            Click="OnNavButtonClick" />
-                    <Button x:Name="NavBehaviorBtn"
-                            Content="Behavior &amp; Monitors"
-                            Style="{StaticResource NavButtonStyle}"
-                            Tag="Behavior"
-                            Click="OnNavButtonClick" />
-                    <Button x:Name="NavMotionBtn"
-                            Content="Motion &amp; Performance"
-                            Style="{StaticResource NavButtonStyle}"
-                            Tag="Motion"
-                            Click="OnNavButtonClick" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
-
-        <!-- Main Content Area -->
-        <DockPanel Grid.Column="1" LastChildFill="True">
-            <!-- Status Footer -->
-            <Border DockPanel.Dock="Bottom"
-                    Background="{DynamicResource BgRailBrush}"
-                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                    BorderThickness="0,1,0,0"
-                    Padding="20,9">
+            <!-- Row 0: Seamless Dark Caption Bar -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource ChromeBgBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="0,0,0,1">
                 <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="StatusTextBlock"
-                               Grid.Column="0"
-                               Text="Changes save atomically and apply live."
-                               FontSize="12"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" />
-                    <TextBlock x:Name="ConfigPathTextBlock"
-                               Grid.Column="1"
-                               FontSize="11"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               Margin="16,0,0,0"
-                               VerticalAlignment="Center" />
+
+                    <!-- Left: App Mark + Title + Live preview toggle -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                        <Border x:Name="BrandBadge"
+                                Width="24" Height="24"
+                                CornerRadius="7"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSubtle}"
+                                BorderThickness="1"
+                                Margin="0,0,10,0">
+                            <ContentControl x:Name="BrandIconHost" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="Runic Customizer"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,12,0" />
+
+                        <!-- Live preview toggle pill beside title -->
+                        <ToggleButton x:Name="LivePreviewToggle"
+                                      shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                      Click="OnLivePreviewToggleClick"
+                                      Cursor="Hand"
+                                      VerticalAlignment="Center">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="PillBd"
+                                            Background="#14FFFFFF"
+                                            BorderBrush="{DynamicResource BorderBrushSubtle}"
+                                            BorderThickness="1"
+                                            CornerRadius="12"
+                                            Padding="10,4">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse x:Name="Dot"
+                                                     Width="6" Height="6"
+                                                     Fill="{DynamicResource TextMutedBrush}"
+                                                     Margin="0,0,6,0" />
+                                            <TextBlock x:Name="Lbl"
+                                                       Text="Live preview"
+                                                       FontSize="11.5"
+                                                       FontWeight="Medium"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="PillBd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                            <Setter TargetName="PillBd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                            <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource AccentBrush}" />
+                                            <Setter TargetName="Lbl" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="PillBd" Property="BorderBrush" Value="{DynamicResource BorderBrushStrong}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                    </StackPanel>
+
+                    <!-- Right: Final Commit Button + Window Controls -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="TopApplyButton"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Content="Up to date"
+                                IsEnabled="False"
+                                Height="28"
+                                Padding="12,0"
+                                Margin="0,0,10,0"
+                                Click="OnApplySelectedClick" />
+
+                        <Button x:Name="WinMinButton"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Style="{StaticResource CaptionButtonStyle}"
+                                Click="OnMinimizeClick"
+                                ToolTip="Minimize" />
+                        <Button x:Name="WinMaxButton"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Style="{StaticResource CaptionButtonStyle}"
+                                Click="OnMaximizeRestoreClick"
+                                ToolTip="Maximize" />
+                        <Button x:Name="WinCloseButton"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Style="{StaticResource CaptionCloseButtonStyle}"
+                                Click="OnCloseWindowClick"
+                                ToolTip="Close" />
+                    </StackPanel>
                 </Grid>
             </Border>
 
-            <!-- Scrollable Page Container -->
-            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled"
-                          Padding="24,20,24,12">
-                <Grid MaxWidth="760" HorizontalAlignment="Stretch">
-                    <!-- Section 1: Layout & Runes -->
-                    <StackPanel x:Name="LayoutSection">
-                        <TextBlock Text="Layout &amp; Runes"
-                                   FontSize="22"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,4" />
-                        <TextBlock Text="Pick a bar shape, apply a preset, drag Runes between zones, or configure nested sub-pills."
-                                   FontSize="12.5"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,0,16" />
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="LayoutShapeAndPresetsPanel" />
-                        </Border>
-
-                        <Grid Margin="0,0,0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-
-                            <Border x:Name="LeftZoneHost"
-                                    Grid.Column="0"
-                                    Style="{StaticResource CardStyle}"
-                                    Padding="12"
-                                    Margin="0"
-                                    AllowDrop="True"
-                                    Tag="Left"
-                                    DragOver="OnZoneDragOver"
-                                    Drop="OnZoneDrop">
-                                <StackPanel>
-                                    <TextBlock Text="LEFT ZONE"
-                                               FontSize="11"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               Margin="2,0,0,8" />
-                                    <StackPanel x:Name="LeftZonePanel" MinHeight="120" />
-                                </StackPanel>
-                            </Border>
-
-                            <Border x:Name="CenterZoneHost"
-                                    Grid.Column="2"
-                                    Style="{StaticResource CardStyle}"
-                                    Padding="12"
-                                    Margin="0"
-                                    AllowDrop="True"
-                                    Tag="Center"
-                                    DragOver="OnZoneDragOver"
-                                    Drop="OnZoneDrop">
-                                <StackPanel>
-                                    <TextBlock Text="CENTER ZONE"
-                                               FontSize="11"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               Margin="2,0,0,8" />
-                                    <StackPanel x:Name="CenterZonePanel" MinHeight="120" />
-                                </StackPanel>
-                            </Border>
-
-                            <Border x:Name="RightZoneHost"
-                                    Grid.Column="4"
-                                    Style="{StaticResource CardStyle}"
-                                    Padding="12"
-                                    Margin="0"
-                                    AllowDrop="True"
-                                    Tag="Right"
-                                    DragOver="OnZoneDragOver"
-                                    Drop="OnZoneDrop">
-                                <StackPanel>
-                                    <TextBlock Text="RIGHT ZONE"
-                                               FontSize="11"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               Margin="2,0,0,8" />
-                                    <StackPanel x:Name="RightZonePanel" MinHeight="120" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0"
-                                               Text="Installed Runes"
-                                               FontSize="14"
-                                               FontWeight="SemiBold"
-                                               VerticalAlignment="Center" />
-                                    <Button Grid.Column="1"
-                                            Content="Open Plugins Folder"
-                                            Style="{StaticResource ActionButtonStyle}"
-                                            Padding="10,4"
-                                            Margin="8,0,6,0"
-                                            Click="OnOpenPluginsFolderClick" />
-                                    <Button Grid.Column="2"
-                                            Content="Rescan Plugins"
-                                            Style="{StaticResource ActionButtonStyle}"
-                                            Padding="10,4"
-                                            Click="OnRescanPluginsClick" />
-                                </Grid>
-                                <StackPanel x:Name="InstalledRunesPanel" />
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <TextBlock x:Name="SelectedRuneSettingsTitle"
-                                           Text="Rune Settings"
-                                           FontSize="14"
-                                           FontWeight="SemiBold"
-                                           Margin="0,0,0,10" />
-                                <StackPanel x:Name="SelectedRuneSettingsPanel" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-
-                    <!-- Section 2: Theme & Style -->
-                    <StackPanel x:Name="ThemeSection" Visibility="Collapsed">
-                        <TextBlock Text="Theme &amp; Style"
-                                   FontSize="22"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,4" />
-                        <TextBlock Text="Adjust surface geometry, colors, typography, and popover appearance live."
-                                   FontSize="12.5"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,0,16" />
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="ThemePresetPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="ThemeGalleryPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="ThemeGradientPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="ThemeBackdropPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="ThemeFontsPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="ThemeDimensionsPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="ThemeColorsPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="PopoverStylePanel" />
-                        </Border>
-                    </StackPanel>
-
-                    <!-- Section 3: Behavior & Monitors -->
-                    <StackPanel x:Name="BehaviorSection" Visibility="Collapsed">
-                        <TextBlock Text="Behavior &amp; Monitors"
-                                   FontSize="22"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,4" />
-                        <TextBlock Text="Control anchoring, monitor targeting, fullscreen hiding, and OLED protection."
-                                   FontSize="12.5"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,0,16" />
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="BehaviorGeneralPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="BehaviorOledPanel" />
-                        </Border>
-                    </StackPanel>
-
-                    <!-- Section 4: Motion & Performance -->
-                    <StackPanel x:Name="MotionSection" Visibility="Collapsed">
-                        <TextBlock Text="Motion &amp; Performance"
-                                   FontSize="22"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,4" />
-                        <TextBlock Text="Tune spring dynamics, refresh caps, and inspect read-only engine seams."
-                                   FontSize="12.5"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="0,0,0,16" />
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="MotionSettingsPanel" />
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel x:Name="EngineStatusPanel" />
-                        </Border>
-                    </StackPanel>
+            <!-- Row 1: Conditional Live Bar Preview Strip (Height 0 when Live preview OFF) -->
+            <Border x:Name="LivePreviewContainer"
+                    Grid.Row="1"
+                    Height="0"
+                    Opacity="0"
+                    ClipToBounds="True"
+                    Visibility="Collapsed"
+                    Background="#0B0E14"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="0,0,0,1">
+                <Grid x:Name="LivePreviewInner" Margin="18,10,18,10">
+                    <!-- Subtle wallpaper-like ambient backdrop canvas -->
+                    <Border x:Name="PreviewDesktopCanvas"
+                            CornerRadius="10"
+                            BorderBrush="{DynamicResource BorderBrushSubtle}"
+                            BorderThickness="1"
+                            ClipToBounds="True">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#141B2D" Offset="0" />
+                                <GradientStop Color="#0E172A" Offset="0.45" />
+                                <GradientStop Color="#1B1633" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Grid x:Name="PreviewBarHost" VerticalAlignment="Top" HorizontalAlignment="Stretch" />
+                    </Border>
+                    <TextBlock x:Name="PreviewMetaLabel"
+                               Text=""
+                               FontSize="10.5"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Bottom"
+                               Margin="0,0,10,6" />
                 </Grid>
-            </ScrollViewer>
-        </DockPanel>
-    </Grid>
+            </Border>
+
+            <!-- Row 2: Main Split Area (Sidebar + Tab Content + Drawer + Floating Bar + Toast) -->
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="214" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Sidebar -->
+                <Border Grid.Column="0"
+                        Background="{DynamicResource SidebarBgBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSubtle}"
+                        BorderThickness="0,0,1,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel x:Name="SidebarNavPanel" Grid.Row="0" Margin="10,14,10,10">
+                            <RadioButton x:Name="NavOverview" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Overview" IsChecked="True" Checked="OnNavTabChecked" />
+                            <RadioButton x:Name="NavLayout" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Layout" Checked="OnNavTabChecked" />
+                            <RadioButton x:Name="NavModules" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Modules" Checked="OnNavTabChecked" />
+                            <RadioButton x:Name="NavThemes" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Themes" Checked="OnNavTabChecked" />
+                            <RadioButton x:Name="NavBehavior" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Behavior" Checked="OnNavTabChecked" />
+                            <RadioButton x:Name="NavMotion" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Motion" Checked="OnNavTabChecked" />
+                            <RadioButton x:Name="NavAdvanced" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Advanced" Checked="OnNavTabChecked" />
+                        </StackPanel>
+
+                        <!-- Clean Sidebar Footer: Version & Architecture Only -->
+                        <Border Grid.Row="1"
+                                BorderBrush="{DynamicResource BorderBrushSubtle}"
+                                BorderThickness="0,1,0,0"
+                                Padding="16,12">
+                            <DockPanel LastChildFill="False">
+                                <TextBlock DockPanel.Dock="Left"
+                                           Text="Runic v0.1.0"
+                                           FontSize="11.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center" />
+                                <Border DockPanel.Dock="Right"
+                                        Background="#14FFFFFF"
+                                        BorderBrush="{DynamicResource BorderBrushSubtle}"
+                                        BorderThickness="1"
+                                        CornerRadius="5"
+                                        Padding="6,1">
+                                    <TextBlock Text="x64"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Border>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Right Content Area -->
+                <Grid Grid.Column="1" ClipToBounds="True">
+                    <ScrollViewer x:Name="MainContentScroll"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="26,22,26,96">
+                        <Grid MaxWidth="980" HorizontalAlignment="Stretch">
+                            <StackPanel x:Name="TabOverview" Visibility="Visible" />
+                            <StackPanel x:Name="TabLayout" Visibility="Collapsed" />
+                            <StackPanel x:Name="TabModules" Visibility="Collapsed" />
+                            <StackPanel x:Name="TabThemes" Visibility="Collapsed" />
+                            <StackPanel x:Name="TabBehavior" Visibility="Collapsed" />
+                            <StackPanel x:Name="TabMotion" Visibility="Collapsed" />
+                            <StackPanel x:Name="TabAdvanced" Visibility="Collapsed" />
+                        </Grid>
+                    </ScrollViewer>
+
+                    <!-- Slide-Over Inspector Drawer (for Drawer Settings View) -->
+                    <Border x:Name="DrawerBackdrop"
+                            Background="#55000000"
+                            Visibility="Collapsed"
+                            MouseDown="OnDrawerBackdropMouseDown" />
+                    <Border x:Name="InspectorDrawer"
+                            Width="356"
+                            HorizontalAlignment="Right"
+                            Background="{DynamicResource ChromeBgBrush}"
+                            BorderBrush="{DynamicResource BorderBrushStrong}"
+                            BorderThickness="1,0,0,0"
+                            Visibility="Collapsed">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="DrawerSlideTransform" X="360" />
+                        </Border.RenderTransform>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Border Grid.Row="0"
+                                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="18,14">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            x:Name="DrawerCloseButton"
+                                            Style="{StaticResource GhostButtonStyle}"
+                                            Padding="8,4"
+                                            Content="Close"
+                                            Click="OnCloseDrawerClick" />
+                                    <StackPanel>
+                                        <TextBlock x:Name="DrawerTitleText"
+                                                   Text="Rune Settings"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock x:Name="DrawerSubtitleText"
+                                                   Text=""
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="18,16">
+                                <StackPanel x:Name="DrawerContentPanel" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- Floating Bottom Review Bar (slides up when 1+ changes are staged) -->
+                    <Border x:Name="ReviewBar"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,18"
+                            Padding="16,10"
+                            CornerRadius="14"
+                            Background="#EE141821"
+                            BorderBrush="{DynamicResource BorderBrushStrong}"
+                            BorderThickness="1"
+                            Visibility="Collapsed">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.45" Color="#000000" />
+                        </Border.Effect>
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="ReviewBarTransform" Y="80" />
+                        </Border.RenderTransform>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="8" Height="8" Fill="{DynamicResource AccentBrush}" Margin="0,0,10,0" />
+                            <TextBlock x:Name="ReviewBarCountText"
+                                       Text="1 change staged"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,14,0" />
+                            <Button x:Name="ReviewToggleButton"
+                                    Style="{StaticResource GhostButtonStyle}"
+                                    Content="Review / Deselect"
+                                    Margin="0,0,8,0"
+                                    Click="OnReviewToggleClick" />
+                            <Button x:Name="DiscardChangesButton"
+                                    Style="{StaticResource GhostButtonStyle}"
+                                    Content="Discard"
+                                    Margin="0,0,8,0"
+                                    Click="OnDiscardAllClick" />
+                            <Button x:Name="ApplySelectedButton"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Content="Apply Selected"
+                                    Click="OnApplySelectedClick" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Review / Deselect Popup -->
+                    <Popup x:Name="ReviewPopup"
+                           PlacementTarget="{Binding ElementName=ReviewBar}"
+                           Placement="Top"
+                           VerticalOffset="-10"
+                           StaysOpen="False"
+                           AllowsTransparency="True">
+                        <Border Width="420"
+                                MaxHeight="340"
+                                CornerRadius="12"
+                                Background="{DynamicResource ChromeBgBrush}"
+                                BorderBrush="{DynamicResource BorderBrushStrong}"
+                                BorderThickness="1"
+                                Padding="14">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.50" Color="#000000" />
+                            </Border.Effect>
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <TextBlock Text="Staged Changes"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="Uncheck to skip"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               HorizontalAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                                <ScrollViewer Grid.Row="1" MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="ReviewChecklistPanel" />
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </Popup>
+
+                    <!-- Subtle Confirmation Toast -->
+                    <Border x:Name="ToastBanner"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,14,18,0"
+                            Padding="14,8"
+                            CornerRadius="10"
+                            Background="#EE16202E"
+                            BorderBrush="{DynamicResource AccentBrush}"
+                            BorderThickness="1"
+                            Opacity="0"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed">
+                        <TextBlock x:Name="ToastText"
+                                   Text=""
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
 </Window>

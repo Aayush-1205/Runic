@@ -25,6 +25,7 @@ using Runic.Modules.ServersModule;
 using Runic.Modules.StatsModule;
 using Runic.Modules.TasksModule;
 using Runic.Modules.WeatherModule;
+using Runic.Platform.Win32.Hooks;
 using Runic.Platform.Win32.Services;
 
 namespace Runic.App.Hosting;
@@ -51,6 +52,7 @@ public sealed class RunicHost : IDisposable
     private readonly PopoverManager _popoverManager;
     private readonly IFullscreenDetector _fullscreenDetector;
     private readonly ISystemLifecycleWatcher _lifecycleWatcher;
+    private readonly GlobalHotkeyManager _hotkeyManager;
     private readonly IMediaService _mediaService;
     private readonly IAudioService _audioService;
     private readonly IBatteryService _batteryService;
@@ -104,6 +106,7 @@ public sealed class RunicHost : IDisposable
         PopoverManager popoverManager,
         IFullscreenDetector fullscreenDetector,
         ISystemLifecycleWatcher lifecycleWatcher,
+        GlobalHotkeyManager hotkeyManager,
         IMediaService mediaService,
         IAudioService audioService,
         IBatteryService batteryService,
@@ -149,6 +152,7 @@ public sealed class RunicHost : IDisposable
         _popoverManager = popoverManager;
         _fullscreenDetector = fullscreenDetector;
         _lifecycleWatcher = lifecycleWatcher;
+        _hotkeyManager = hotkeyManager;
         _mediaService = mediaService;
         _audioService = audioService;
         _batteryService = batteryService;
@@ -237,6 +241,7 @@ public sealed class RunicHost : IDisposable
         _taskStoreService.ReminderDue += OnTaskReminderDue;
         _notesService.Changed += OnNotesChanged;
         _searchService.SearchHotkeyPressed += OnSearchHotkeyPressed;
+        _hotkeyManager.HotkeyPressed += OnGlobalHotkeyPressed;
         _aiAgentStatusService.Changed += OnAiAgentStatusChanged;
         _localServerService.Changed += OnLocalServersChanged;
         _notificationInboxService.Changed += OnInboxChanged;
@@ -280,6 +285,7 @@ public sealed class RunicHost : IDisposable
         _notesService.Start();
         _aiAgentStatusService.Start();
         _searchService.Start();
+        _hotkeyManager.Start();
         _notificationInboxService.Start();
         _configService.Changed += OnConfigChanged;
         _configService.StartWatching();
@@ -444,6 +450,43 @@ public sealed class RunicHost : IDisposable
                 monitor,
                 content,
                 RequestTemporaryFocus: true));
+        });
+    }
+
+    private void OnGlobalHotkeyPressed(string moduleId)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (string.Equals(moduleId, "runic.capture", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_overlayManager.TryGetModuleForHotkey(moduleId, out IPopoverModule? captureMod, out MonitorSnapshot capMon, out RectI capAnchor)
+                    && captureMod is not null)
+                {
+                    OnPopoverModuleRequested(captureMod, capMon, capAnchor);
+                }
+                else
+                {
+                    _ = _captureController.TriggerScreenshot(out _);
+                }
+
+                return;
+            }
+
+            if (_overlayManager.TryGetModuleForHotkey(moduleId, out IPopoverModule? mod, out MonitorSnapshot monitor, out RectI anchorRect)
+                && mod is not null)
+            {
+                OnPopoverModuleRequested(mod, monitor, anchorRect);
+            }
         });
     }
 
@@ -735,6 +778,15 @@ public sealed class RunicHost : IDisposable
         _aiAgentStatusService.ConfigurePath(cfg.Modules.Settings.AiAgent.StatusFilePath);
         _localServerService.ConfigurePorts(cfg.Modules.Settings.Servers.PortsCsv);
         _captureController.ConfigureHotkey(cfg.Modules.Settings.Capture.RecordHotkey);
+        Dictionary<string, string> globalHotkeys = new(StringComparer.OrdinalIgnoreCase);
+        AddIfSet(globalHotkeys, "runic.clipboard", cfg.Modules.Settings.Clipboard.Hotkey);
+        AddIfSet(globalHotkeys, "runic.fileshelf", cfg.Modules.Settings.FileShelf.Hotkey);
+        AddIfSet(globalHotkeys, "runic.timer", cfg.Modules.Settings.Timer.Hotkey);
+        AddIfSet(globalHotkeys, "runic.notes", cfg.Modules.Settings.Notes.Hotkey);
+        AddIfSet(globalHotkeys, "runic.launcher", cfg.Modules.Settings.Launcher.Hotkey);
+        AddIfSet(globalHotkeys, "runic.capture", cfg.Modules.Settings.Capture.RecordHotkey);
+        _hotkeyManager.ConfigureBindings(globalHotkeys);
+
         _notificationInboxService.MaxItems = cfg.Modules.Settings.Notifications.MaxItems;
         _notificationInboxService.SetSuspended(globallySuspended);
 
@@ -790,6 +842,14 @@ public sealed class RunicHost : IDisposable
         }
 
         return false;
+    }
+
+    private static void AddIfSet(Dictionary<string, string> map, string id, string? gesture)
+    {
+        if (!string.IsNullOrWhiteSpace(gesture))
+        {
+            map[id] = gesture.Trim();
+        }
     }
 
     private void InvalidatePopoverIfOpen(string primaryOwnerId, string? secondaryOwnerId = null)
@@ -959,7 +1019,8 @@ public sealed class RunicHost : IDisposable
                 _audioSpectrumProvider,
                 _screenCaptureProvider,
                 _hardwareSensorProvider,
-                _fileConversionProvider);
+                _fileConversionProvider,
+                _hotkeyManager);
 
             CustomizerWindow window = new(viewModel);
             window.Closed += OnCustomizerClosed;
@@ -1144,6 +1205,7 @@ public sealed class RunicHost : IDisposable
         _taskStoreService.ReminderDue -= OnTaskReminderDue;
         _notesService.Changed -= OnNotesChanged;
         _searchService.SearchHotkeyPressed -= OnSearchHotkeyPressed;
+        _hotkeyManager.HotkeyPressed -= OnGlobalHotkeyPressed;
         _aiAgentStatusService.Changed -= OnAiAgentStatusChanged;
         _localServerService.Changed -= OnLocalServersChanged;
         _notificationInboxService.Changed -= OnInboxChanged;
@@ -1195,6 +1257,7 @@ public sealed class RunicHost : IDisposable
         _taskStoreService.Dispose();
         _notesService.Dispose();
         _searchService.Dispose();
+        _hotkeyManager.Dispose();
         _aiAgentStatusService.Dispose();
         _localServerService.Dispose();
         _notificationInboxService.Dispose();

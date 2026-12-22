@@ -177,6 +177,13 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         return nextSummary;
     }
 
+    public static string SerializeConfig(RunicConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        RunicConfig validated = ClampAndValidate(config);
+        return JsonSerializer.Serialize(validated, RunicConfigJsonContext.Default.RunicConfig);
+    }
+
     public async Task<ConfigSnapshotSummary> SaveJsonAsync(string configJson, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configJson);
@@ -356,6 +363,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 HorizontalPaddingDip = Math.Clamp(cfg.General.HorizontalPaddingDip, 0f, 64f),
                 ZoneGapDip = Math.Clamp(cfg.General.ZoneGapDip, 0f, 48f),
                 IslandGapDip = Math.Clamp(cfg.General.IslandGapDip, 4f, 32f),
+                LogLevel = string.Equals(cfg.General.LogLevel, "Debug", StringComparison.OrdinalIgnoreCase) ? "Debug" : "Info",
                 OledHoverOnly = cfg.General.OledHoverOnly with
                 {
                     TriggerHeightPx = Math.Clamp(cfg.General.OledHoverOnly.TriggerHeightPx, 2, 12),
@@ -455,12 +463,14 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     },
                     Clipboard = (cfg.Modules.Settings?.Clipboard ?? new ClipboardSettings()) with
                     {
+                        Hotkey = SanitizeHotkey(cfg.Modules.Settings?.Clipboard.Hotkey),
                         MaxItems = Math.Clamp(cfg.Modules.Settings?.Clipboard.MaxItems ?? 20, 5, 100),
                         MaxImageEntries = Math.Clamp(cfg.Modules.Settings?.Clipboard.MaxImageEntries ?? 5, 0, 20),
                         MaxImageBytes = Math.Clamp(cfg.Modules.Settings?.Clipboard.MaxImageBytes ?? 2_097_152, 65_536, 8_388_608),
                     },
                     FileShelf = (cfg.Modules.Settings?.FileShelf ?? new FileShelfSettings()) with
                     {
+                        Hotkey = SanitizeHotkey(cfg.Modules.Settings?.FileShelf.Hotkey),
                         MaxItems = Math.Clamp(cfg.Modules.Settings?.FileShelf.MaxItems ?? 25, 5, 100),
                         DefaultSort = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.FileShelf.DefaultSort)
                             ? "DateAdded"
@@ -481,6 +491,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     },
                     Timer = (cfg.Modules.Settings?.Timer ?? new TimerSettings()) with
                     {
+                        Hotkey = SanitizeHotkey(cfg.Modules.Settings?.Timer.Hotkey),
                         FocusMinutes = Math.Clamp(cfg.Modules.Settings?.Timer.FocusMinutes ?? 25, 1, 180),
                         ShortBreakMinutes = Math.Clamp(cfg.Modules.Settings?.Timer.ShortBreakMinutes ?? 5, 1, 60),
                         LongBreakMinutes = Math.Clamp(cfg.Modules.Settings?.Timer.LongBreakMinutes ?? 15, 1, 90),
@@ -491,6 +502,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     },
                     Notes = (cfg.Modules.Settings?.Notes ?? new NotesSettings()) with
                     {
+                        Hotkey = SanitizeHotkey(cfg.Modules.Settings?.Notes.Hotkey),
                         MaxLength = Math.Clamp(cfg.Modules.Settings?.Notes.MaxLength ?? 8000, 500, 64_000),
                     },
                     Search = (cfg.Modules.Settings?.Search ?? new SearchSettings()) with
@@ -527,6 +539,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     },
                     Launcher = (cfg.Modules.Settings?.Launcher ?? new LauncherSettings()) with
                     {
+                        Hotkey = SanitizeHotkey(cfg.Modules.Settings?.Launcher.Hotkey),
                         ActivePresetId = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Launcher.ActivePresetId)
                             ? "coding"
                             : cfg.Modules.Settings!.Launcher.ActivePresetId.Trim(),
@@ -782,6 +795,9 @@ public sealed class RunicConfigService : IConfigService, IDisposable
 
         return result;
     }
+
+    private static string SanitizeHotkey(string? candidate) =>
+        string.IsNullOrWhiteSpace(candidate) ? string.Empty : candidate.Trim();
 
     private static string SanitizeHex(string? candidate, string fallback)
     {

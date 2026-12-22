@@ -34,6 +34,9 @@ public sealed record GeneralConfig
     public float ZoneGapDip { get; init; } = 12f;
     public float IslandGapDip { get; init; } = 10f;
     public bool StartWithWindows { get; init; }
+    public bool ShowTrayIcon { get; init; } = true;
+    public bool AlwaysOnTop { get; init; } = true;
+    public string LogLevel { get; init; } = "Info";
     public bool PauseOnBatterySaver { get; init; } = true;
     public bool HideInFullscreen { get; init; } = true;
     public OledHoverOnlyConfig OledHoverOnly { get; init; } = new();
@@ -303,6 +306,7 @@ public sealed record ActiveWindowSettings
 
 public sealed record ClipboardSettings
 {
+    public string Hotkey { get; init; } = "Ctrl+Shift+V";
     public int MaxItems { get; init; } = 20;
     public bool PersistToDisk { get; init; }
     public bool CaptureImages { get; init; } = true;
@@ -313,6 +317,7 @@ public sealed record ClipboardSettings
 
 public sealed record FileShelfSettings
 {
+    public string Hotkey { get; init; } = "Ctrl+Alt+F";
     public int MaxItems { get; init; } = 25;
     public bool EnableHoverPreview { get; init; } = true;
     public bool ShowThumbnails { get; init; } = true;
@@ -340,6 +345,7 @@ public sealed record WeatherSettings
 
 public sealed record TimerSettings
 {
+    public string Hotkey { get; init; } = "Ctrl+Alt+T";
     public int FocusMinutes { get; init; } = 25;
     public int ShortBreakMinutes { get; init; } = 5;
     public int LongBreakMinutes { get; init; } = 15;
@@ -354,6 +360,7 @@ public sealed record TasksSettings
 
 public sealed record NotesSettings
 {
+    public string Hotkey { get; init; } = "Ctrl+Alt+N";
     public int MaxLength { get; init; } = 8000;
 }
 
@@ -424,6 +431,7 @@ public sealed record LauncherPresetConfig
 
 public sealed record LauncherSettings
 {
+    public string Hotkey { get; init; } = "Ctrl+Alt+L";
     public string ActivePresetId { get; init; } = "coding";
     public IReadOnlyList<LauncherPresetConfig> Presets { get; init; } =
     [

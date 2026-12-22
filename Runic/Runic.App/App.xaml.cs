@@ -98,6 +98,7 @@ public partial class App : Application
         services.AddSingleton<IAppBarCleanupGuard>(sp => sp.GetRequiredService<AppBarController>());
         services.AddSingleton<IFullscreenDetector, FullscreenDetectorService>();
         services.AddSingleton<ISystemLifecycleWatcher, SystemLifecycleWatcher>();
+        services.AddSingleton<GlobalHotkeyManager>();
         services.AddSingleton<IAudioSpectrumProvider, StubAudioSpectrumProvider>();
         services.AddSingleton<IScreenCaptureProvider, StubScreenCaptureProvider>();
         services.AddSingleton<IHardwareSensorProvider, StubHardwareSensorProvider>();

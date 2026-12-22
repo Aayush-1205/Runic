@@ -219,10 +219,12 @@ public sealed class TimerModule : IRunicModule, IPopoverModule
             _activeAlertLease?.Dispose();
             _activeAlertLease = ctx.EnqueueAlert(new AlertItem(
                 Guid.NewGuid(),
-                "Timer Complete",
-                "Focus session finished",
-                AlertPriority.High,
-                DateTimeOffset.UtcNow.AddSeconds(8),
+                SourceId: ModuleId,
+                Title: "Timer Complete",
+                Subtitle: "Focus session finished",
+                Priority: AlertPriority.High,
+                EnqueuedAt: DateTimeOffset.UtcNow,
+                Duration: TimeSpan.FromSeconds(8),
                 ReplaceKey: "runic.timer.done"));
         }
 

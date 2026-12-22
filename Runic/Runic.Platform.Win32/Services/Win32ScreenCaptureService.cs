@@ -58,7 +58,7 @@ public sealed partial class Win32ScreenCaptureService : ICaptureController
         {
             if (_captureProvider.IsAvailable)
             {
-                _ = _captureProvider.CaptureActiveWindowAsync();
+                _ = _captureProvider.CaptureActiveWindowAsync().AsTask();
                 return true;
             }
 

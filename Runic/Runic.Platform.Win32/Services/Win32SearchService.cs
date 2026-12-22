@@ -201,7 +201,7 @@ public sealed partial class Win32SearchService : ISearchService
             {
                 candidates.Add(new SearchResultItem(
                     $"shelf:{shelf[i].FullPath}",
-                    shelf[i].DisplayName,
+                    shelf[i].FileName,
                     "File Shelf",
                     SearchResultKind.RecentFile,
                     shelf[i].FullPath));
@@ -479,7 +479,7 @@ public sealed partial class Win32SearchService : ISearchService
         }
     }
 
-    private void RegisterCurrentHotkey()
+    private unsafe void RegisterCurrentHotkey()
     {
         UnregisterCurrentHotkey();
         if (_hwnd.IsNull)
@@ -498,7 +498,7 @@ public sealed partial class Win32SearchService : ISearchService
         _hotkeyRegistered = NativeMethods.RegisterHotKey((nint)_hwnd.Value, HotkeyId, mods, vk);
     }
 
-    private void UnregisterCurrentHotkey()
+    private unsafe void UnregisterCurrentHotkey()
     {
         if (_hotkeyRegistered && !_hwnd.IsNull)
         {

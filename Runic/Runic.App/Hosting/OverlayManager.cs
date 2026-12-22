@@ -251,18 +251,68 @@ public sealed class OverlayManager : IDisposable
             return;
         }
 
-        RunicConfig config = _configService.Current;
-        _activeAnchorMode = config.General.AnchorMode;
-        _scheduler.SetMaxRefreshHz(config.Animation.MaxRefreshHz);
+        try
+        {
+            RunicConfig config = _configService.Current;
+            _activeAnchorMode = config.General.AnchorMode;
+            _scheduler.SetMaxRefreshHz(config.Animation.MaxRefreshHz);
 
-        ReconcileOverlays(forceRebuild: true);
-        _logger.LogInformation(
-            "Applied hot-reloaded config (BarHeight={BarHeight}, Opacity={Opacity:0.00}, OledHoverOnly={Oled}, ShowSeconds={ShowSeconds}, Modules=[{Modules}]).",
-            config.General.BarHeightDip,
-            config.Appearance.SurfaceOpacity,
-            config.General.OledHoverOnly.Enabled,
-            config.Modules.Settings.DebugStatus.ShowSeconds,
-            string.Join(",", config.Modules.Enabled));
+            // Reuse existing native HWNDs in-place instead of destroying/re-registering the window class
+            // on every Apply, eliminating Win32 class churn and mid-reload HWND races.
+            ReconcileOverlays(forceRebuild: false, reloadExistingModules: true);
+            _logger.LogInformation(
+                "Applied hot-reloaded config (BarHeight={BarHeight}, Opacity={Opacity:0.00}, AlwaysOnTop={AlwaysOnTop}, ShapeMode={ShapeMode}, OledHoverOnly={Oled}, ShowSeconds={ShowSeconds}, Modules=[{Modules}]).",
+                config.General.BarHeightDip,
+                config.Appearance.SurfaceOpacity,
+                config.General.AlwaysOnTop,
+                config.General.ShapeMode,
+                config.General.OledHoverOnly.Enabled,
+                config.Modules.Settings.DebugStatus.ShowSeconds,
+                string.Join(",", config.Modules.Enabled));
+        }
+        catch (Exception ex) when (!IsFatalException(ex))
+        {
+            _logger.LogError(ex, "Stage=OverlayManager.ApplyConfig failed; keeping existing overlays alive.");
+        }
+    }
+
+    public void AssertTopmostIfVisible()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(AssertTopmostIfVisible);
+            return;
+        }
+
+        RunicConfig config = _configService.Current;
+        if (!config.General.AlwaysOnTop
+            || _isPaused
+            || _isWakeSettling
+            || _powerState.IsSessionLocked
+            || _powerState.IsSystemSuspended
+            || (config.General.PauseOnBatterySaver && _powerState.IsBatterySaverActive))
+        {
+            return;
+        }
+
+        for (int i = 0; i < _instances.Count; i++)
+        {
+            OverlayInstance instance = _instances[i];
+            bool hiddenByFullscreen =
+                config.General.HideInFullscreen
+                && _fullscreenState.IsFullscreen
+                && (_fullscreenState.MonitorHandle == 0 || _fullscreenState.MonitorHandle == instance.Monitor.Handle);
+
+            if (instance.IsVisible == true && !hiddenByFullscreen)
+            {
+                instance.Window.AssertAlwaysOnTop();
+            }
+        }
     }
 
     public BarAnchorMode ToggleAnchorMode()
@@ -490,7 +540,7 @@ public sealed class OverlayManager : IDisposable
         ReconcileOverlays(forceRebuild: true);
     }
 
-    private void ReconcileOverlays(bool forceRebuild)
+    private void ReconcileOverlays(bool forceRebuild, bool reloadExistingModules = false)
     {
         if (forceRebuild)
         {
@@ -523,7 +573,8 @@ public sealed class OverlayManager : IDisposable
             OverlayInstance? existing = FindByDeviceName(monitor.DeviceName);
             if (existing is not null)
             {
-                bool changed = existing.Monitor.MonitorBounds != monitor.MonitorBounds
+                bool changed = reloadExistingModules
+                            || existing.Monitor.MonitorBounds != monitor.MonitorBounds
                             || existing.Monitor.WorkAreaBounds != monitor.WorkAreaBounds
                             || Math.Abs(existing.Monitor.DpiScale - monitor.DpiScale) > 0.001f
                             || existing.Monitor.Handle != monitor.Handle;
@@ -536,17 +587,28 @@ public sealed class OverlayManager : IDisposable
                 if (changed)
                 {
                     ConfigureWindowBounds(existing, config);
+                    if (reloadExistingModules)
+                    {
+                        DisposeInstanceModulesSafe(existing);
+                        existing.IsOledRevealed = !config.General.OledHoverOnly.Enabled;
+                        existing.OledRevealTimer.Stop();
+                        existing.OledHideTimer.Stop();
+                        LoadModulesForInstance(existing, config);
+                    }
+
                     existing.Renderer.ResetDirtyTracking();
                     existing.NeedsPaint = true;
                     _logger.LogInformation(
-                        "Overlay updated on {DeviceName} (DPI={Dpi:0.00}x, Mode={Mode}, Bounds={X},{Y} {W}x{H}).",
+                        "Overlay updated on {DeviceName} (DPI={Dpi:0.00}x, Mode={Mode}, AlwaysOnTop={AlwaysOnTop}, Bounds={X},{Y} {W}x{H}, Modules={ModuleCount}).",
                         monitor.DeviceName,
                         monitor.DpiScale,
                         _activeAnchorMode,
+                        config.General.AlwaysOnTop,
                         existing.Window.WindowBounds.X,
                         existing.Window.WindowBounds.Y,
                         existing.Window.WindowBounds.Width,
-                        existing.Window.WindowBounds.Height);
+                        existing.Window.WindowBounds.Height,
+                        existing.Modules.Count);
                 }
             }
             else
@@ -555,11 +617,12 @@ public sealed class OverlayManager : IDisposable
                 _instances.Add(instance);
 
                 _logger.LogInformation(
-                    "Overlay created on {DeviceName} (Primary={IsPrimary}, DPI={Dpi:0.00}x, Mode={Mode}, OledHoverOnly={Oled}, Bounds={X},{Y} {W}x{H}, Modules={ModuleCount}).",
+                    "Overlay created on {DeviceName} (Primary={IsPrimary}, DPI={Dpi:0.00}x, Mode={Mode}, AlwaysOnTop={AlwaysOnTop}, OledHoverOnly={Oled}, Bounds={X},{Y} {W}x{H}, Modules={ModuleCount}).",
                     monitor.DeviceName,
                     monitor.IsPrimary,
                     monitor.DpiScale,
                     _activeAnchorMode,
+                    config.General.AlwaysOnTop,
                     config.General.OledHoverOnly.Enabled,
                     instance.Window.WindowBounds.X,
                     instance.Window.WindowBounds.Y,
@@ -570,6 +633,7 @@ public sealed class OverlayManager : IDisposable
         }
 
         ApplyVisibilityAndSuspension();
+        AssertTopmostIfVisible();
         _scheduler.InvalidateRect(RectI.Empty);
     }
 
@@ -653,6 +717,18 @@ public sealed class OverlayManager : IDisposable
     }
 
     private void TryAddModule(OverlayInstance instance, RunicConfig config, string id, LayoutZone? overrideZone, int order)
+    {
+        try
+        {
+            TryAddModuleCore(instance, config, id, overrideZone, order);
+        }
+        catch (Exception ex) when (!IsFatalException(ex))
+        {
+            _logger.LogError(ex, "Stage=OverlayManager.TryAddModule({ModuleId}) failed; skipping module so bar stays alive.", id);
+        }
+    }
+
+    private void TryAddModuleCore(OverlayInstance instance, RunicConfig config, string id, LayoutZone? overrideZone, int order)
     {
         string baseFont = config.Typography.BaseFontSizeDip.ToString(CultureInfo.InvariantCulture);
 
@@ -1911,26 +1987,70 @@ public sealed class OverlayManager : IDisposable
         return null;
     }
 
+    private void DisposeInstanceModulesSafe(OverlayInstance instance)
+    {
+        for (int i = 0; i < instance.Modules.Count; i++)
+        {
+            IRunicModule module = instance.Modules[i].Module;
+            string modId = module.Id;
+            try
+            {
+                ValueTask disposeTask = module.DisposeAsync();
+                if (!disposeTask.IsCompletedSuccessfully)
+                {
+                    _ = ObserveDisposeFaultAsync(disposeTask, modId);
+                }
+            }
+            catch (Exception ex) when (!IsFatalException(ex))
+            {
+                _logger.LogError(ex, "Stage=OverlayManager.DisposeModule({ModuleId}) threw synchronously.", modId);
+            }
+        }
+
+        instance.Modules.Clear();
+    }
+
+    private async Task ObserveDisposeFaultAsync(ValueTask disposeTask, string moduleId)
+    {
+        try
+        {
+            await disposeTask.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!IsFatalException(ex))
+        {
+            _logger.LogError(ex, "Stage=OverlayManager.DisposeModule({ModuleId}) faulted asynchronously.", moduleId);
+        }
+    }
+
     private void DetachAndDispose(OverlayInstance instance)
     {
         instance.OledRevealTimer.Stop();
         instance.OledHideTimer.Stop();
 
-        for (int i = 0; i < instance.Modules.Count; i++)
-        {
-            ValueTask disposeTask = instance.Modules[i].Module.DisposeAsync();
-            if (!disposeTask.IsCompleted)
-            {
-                disposeTask.AsTask().GetAwaiter().GetResult();
-            }
-        }
-
-        instance.Modules.Clear();
+        DisposeInstanceModulesSafe(instance);
         _scheduler.UntrackSpring(instance.HoverSpring);
         _scheduler.UntrackSpring(instance.PressSpring);
-        instance.Renderer.Dispose();
-        instance.Window.Dispose();
+        try
+        {
+            instance.Renderer.Dispose();
+        }
+        catch (Exception ex) when (!IsFatalException(ex))
+        {
+            _logger.LogError(ex, "Stage=OverlayManager.DetachAndDispose.Renderer failed.");
+        }
+
+        try
+        {
+            instance.Window.Dispose();
+        }
+        catch (Exception ex) when (!IsFatalException(ex))
+        {
+            _logger.LogError(ex, "Stage=OverlayManager.DetachAndDispose.Window failed.");
+        }
     }
+
+    private static bool IsFatalException(Exception ex) =>
+        ex is OutOfMemoryException or StackOverflowException or AccessViolationException;
 
     private void DisposeInstances()
     {

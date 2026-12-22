@@ -297,7 +297,7 @@ public sealed partial class CustomizerWindow : Window
 
         PreviewBarHost.Children.Clear();
         RunicConfig d = _vm.Draft;
-        BarShapeMode shape = d.General.ShapeMode;
+        BarShapeMode shape = CustomizerViewModel.GetEffectiveShapeMode(d);
         double barH = Math.Clamp(d.General.BarHeightDip, 24, 56);
         double topOff = shape == BarShapeMode.TopNotch || shape == BarShapeMode.DockedBar ? 0 : Math.Clamp(d.General.TopOffsetDip, 0, 26);
         double hPad = Math.Clamp(d.General.HorizontalPaddingDip, 4, 32);
@@ -434,7 +434,7 @@ public sealed partial class CustomizerWindow : Window
 
         PreviewMetaLabel.Text = string.Create(
             CultureInfo.InvariantCulture,
-            $"{shape} · {d.General.BarHeightDip:0}dp · {d.Appearance.ThemePresetId}");
+            $"{CustomizerViewModel.GetShapeDisplayName(shape)} · {d.General.BarHeightDip:0}dp · {d.Appearance.ThemePresetId}");
     }
 
     private Border BuildPreviewIsland(
@@ -682,6 +682,8 @@ public sealed partial class CustomizerWindow : Window
 
     private void ShowReviewBar()
     {
+        TabContentHost.Margin = new Thickness(26, 22, 26, 92);
+        ReviewBar.IsHitTestVisible = true;
         if (ReviewBar.Visibility == Visibility.Visible)
         {
             return;
@@ -697,6 +699,8 @@ public sealed partial class CustomizerWindow : Window
 
     private void HideReviewBar()
     {
+        TabContentHost.Margin = new Thickness(26, 22, 26, 28);
+        ReviewBar.IsHitTestVisible = false;
         if (ReviewBar.Visibility != Visibility.Visible)
         {
             return;
@@ -786,11 +790,19 @@ public sealed partial class CustomizerWindow : Window
     private async void OnApplySelectedClick(object sender, RoutedEventArgs e)
     {
         ReviewPopup.IsOpen = false;
-        int applied = await _vm.ApplySelectedAsync().ConfigureAwait(true);
-        if (applied > 0)
+        TopApplyButton.IsEnabled = false;
+        ApplySelectedButton.IsEnabled = false;
+        try
         {
-            ApplyCustomizerTheme(_vm.Preferences.CustomizerTheme, _vm.Draft);
-            RefreshAll();
+            _ = await _vm.ApplySelectedAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            if (!_isClosing)
+            {
+                ApplyCustomizerTheme(_vm.Preferences.CustomizerTheme, _vm.Draft);
+                RefreshAll();
+            }
         }
     }
 

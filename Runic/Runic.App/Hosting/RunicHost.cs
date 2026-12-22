@@ -274,6 +274,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.FilesDropped += OnFilesDropped;
         _popoverManager.FilesDropped += OnFilesDropped;
         _fullscreenDetector.FullscreenChanged += OnFullscreenChanged;
+        _fullscreenDetector.ForegroundActivityDetected += OnForegroundActivityDetected;
 
         ConfigSnapshotSummary summary = await _configService.ReloadAsync().ConfigureAwait(true);
         SyncPhase9ServiceSettings();
@@ -920,6 +921,16 @@ public sealed class RunicHost : IDisposable
         _overlayManager.SetFullscreenState(state);
     }
 
+    private void OnForegroundActivityDetected()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _overlayManager.AssertTopmostIfVisible();
+    }
+
     private void OnPowerStateChanged(object? sender, SystemPowerState state)
     {
         _logger.LogInformation(
@@ -960,6 +971,10 @@ public sealed class RunicHost : IDisposable
         }
     }
 
+    private bool _isApplyingConfig;
+    private bool _pendingConfigReload;
+    private ConfigSnapshotSummary? _pendingConfigSummary;
+
     private void OnConfigChanged(object? sender, ConfigReloadEventArgs e)
     {
         _ = _application.Dispatcher.BeginInvoke(() =>
@@ -975,16 +990,80 @@ public sealed class RunicHost : IDisposable
                 return;
             }
 
-            _logger.LogInformation(
-                "Configuration reloaded (AnchorMode={AnchorMode}, MonitorTarget={MonitorTarget}, HideInFullscreen={HideInFullscreen}).",
-                e.Summary.AnchorMode,
-                e.Summary.MonitorTarget,
-                e.Summary.HideInFullscreen);
-            SyncPhase9ServiceSettings();
-            _trayIconService.SetAnchorMode(e.Summary.AnchorMode);
-            _overlayManager.ApplyConfig();
-            _popoverManager.ApplyConfig();
+            if (_isApplyingConfig)
+            {
+                _pendingConfigSummary = e.Summary;
+                _pendingConfigReload = true;
+                return;
+            }
+
+            _isApplyingConfig = true;
+            try
+            {
+                ConfigSnapshotSummary summary = e.Summary;
+                do
+                {
+                    _pendingConfigReload = false;
+                    ApplyConfigReloadCore(summary);
+                    if (_pendingConfigReload && _pendingConfigSummary is not null)
+                    {
+                        summary = _pendingConfigSummary;
+                        _pendingConfigSummary = null;
+                    }
+                }
+                while (_pendingConfigReload && !_disposed);
+            }
+            finally
+            {
+                _pendingConfigSummary = null;
+                _isApplyingConfig = false;
+            }
         });
+    }
+
+    private void ApplyConfigReloadCore(ConfigSnapshotSummary summary)
+    {
+        _logger.LogInformation(
+            "Configuration reloaded (AnchorMode={AnchorMode}, MonitorTarget={MonitorTarget}, HideInFullscreen={HideInFullscreen}).",
+            summary.AnchorMode,
+            summary.MonitorTarget,
+            summary.HideInFullscreen);
+
+        try
+        {
+            SyncPhase9ServiceSettings();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            _logger.LogError(ex, "Stage=RunicHost.SyncPhase9ServiceSettings failed during config reload.");
+        }
+
+        try
+        {
+            _trayIconService.SetAnchorMode(summary.AnchorMode);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            _logger.LogError(ex, "Stage=RunicHost.TrayIcon.SetAnchorMode failed during config reload.");
+        }
+
+        try
+        {
+            _overlayManager.ApplyConfig();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            _logger.LogError(ex, "Stage=RunicHost.OverlayManager.ApplyConfig failed during config reload.");
+        }
+
+        try
+        {
+            _popoverManager.ApplyConfig();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            _logger.LogError(ex, "Stage=RunicHost.PopoverManager.ApplyConfig failed during config reload.");
+        }
     }
 
     public void OpenCustomizer() => OnCustomizeRequested();
@@ -1020,7 +1099,8 @@ public sealed class RunicHost : IDisposable
                 _screenCaptureProvider,
                 _hardwareSensorProvider,
                 _fileConversionProvider,
-                _hotkeyManager);
+                _hotkeyManager,
+                _logger);
 
             CustomizerWindow window = new(viewModel);
             window.Closed += OnCustomizerClosed;
@@ -1180,6 +1260,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.FilesDropped -= OnFilesDropped;
         _popoverManager.FilesDropped -= OnFilesDropped;
         _fullscreenDetector.FullscreenChanged -= OnFullscreenChanged;
+        _fullscreenDetector.ForegroundActivityDetected -= OnForegroundActivityDetected;
         _lifecycleWatcher.PowerStateChanged -= OnPowerStateChanged;
         _lifecycleWatcher.EnvironmentChanged -= OnEnvironmentChanged;
         _lifecycleWatcher.WallpaperChanged -= OnWallpaperChanged;

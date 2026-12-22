@@ -13,6 +13,7 @@ public interface IFullscreenDetector : IDisposable
     FullscreenState CurrentState { get; }
     void Start();
     event EventHandler<FullscreenState>? FullscreenChanged;
+    event Action? ForegroundActivityDetected;
 }
 
 public sealed record SystemPowerState(

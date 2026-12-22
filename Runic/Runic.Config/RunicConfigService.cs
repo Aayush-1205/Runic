@@ -23,7 +23,9 @@ public sealed class RunicConfigService : IConfigService, IDisposable
 
     private RunicConfig _current = RunicConfigDefaults.CreateDarkDefault();
     private ConfigSnapshotSummary _summary;
+    private const int WatcherCooldownMs = 600;
     private int _suppressWatcherCount;
+    private long _suppressWatcherUntilUtcTicks;
     private bool _disposed;
 
     public string ConfigDirectoryPath { get; }
@@ -162,6 +164,10 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         }
         finally
         {
+            // Keep watcher suppressed briefly after File.Move so async OS rename/change events
+            // from our own save never bounce back as a second concurrent reload.
+            long untilTicks = DateTime.UtcNow.AddMilliseconds(WatcherCooldownMs).Ticks;
+            _ = Interlocked.Exchange(ref _suppressWatcherUntilUtcTicks, untilTicks);
             _ = Interlocked.Decrement(ref _suppressWatcherCount);
         }
 
@@ -316,7 +322,9 @@ public sealed class RunicConfigService : IConfigService, IDisposable
 
     private void ScheduleDebouncedReload()
     {
-        if (_disposed || Volatile.Read(ref _suppressWatcherCount) > 0)
+        if (_disposed
+            || Volatile.Read(ref _suppressWatcherCount) > 0
+            || DateTime.UtcNow.Ticks < Interlocked.Read(ref _suppressWatcherUntilUtcTicks))
         {
             return;
         }

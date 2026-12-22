@@ -48,10 +48,12 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
     private uint _hookThreadId;
     private nuint _debounceTimerId;
     private HWND _currentForeground;
+    private bool _pendingForegroundActivity;
     private bool _started;
     private bool _disposed;
 
     public event EventHandler<FullscreenState>? FullscreenChanged;
+    public event Action? ForegroundActivityDetected;
 
     public FullscreenState CurrentState
     {
@@ -188,6 +190,7 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         if (eventType == EventSystemForeground)
         {
             self._currentForeground = hwnd;
+            self._pendingForegroundActivity = true;
             self.ScheduleDebounceEvaluation();
             return;
         }
@@ -195,6 +198,7 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         if (eventType == EventSystemMinimizeEnd)
         {
             self._currentForeground = PInvoke.GetForegroundWindow();
+            self._pendingForegroundActivity = true;
             self.ScheduleDebounceEvaluation();
             return;
         }
@@ -229,6 +233,8 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
     private void EvaluateAndPublish()
     {
         FullscreenState next = EvaluateForegroundState();
+        bool notifyForeground = _pendingForegroundActivity;
+        _pendingForegroundActivity = false;
 
         bool changed;
         lock (_stateGate)
@@ -240,6 +246,11 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         if (changed)
         {
             FullscreenChanged?.Invoke(this, next);
+        }
+
+        if (notifyForeground && !next.IsFullscreen)
+        {
+            ForegroundActivityDetected?.Invoke();
         }
     }
 

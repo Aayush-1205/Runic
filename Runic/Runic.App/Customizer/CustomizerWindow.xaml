@@ -245,8 +245,12 @@
                     <ScrollViewer x:Name="MainContentScroll"
                                   VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled"
-                                  Padding="26,22,26,96">
-                        <Grid MaxWidth="980" HorizontalAlignment="Stretch">
+                                  Padding="0">
+                        <Grid x:Name="TabContentHost"
+                              MaxWidth="980"
+                              Margin="26,22,26,28"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Top">
                             <StackPanel x:Name="TabOverview" Visibility="Visible" />
                             <StackPanel x:Name="TabLayout" Visibility="Collapsed" />
                             <StackPanel x:Name="TabModules" Visibility="Collapsed" />
@@ -302,8 +306,8 @@
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
-                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="18,16">
-                                <StackPanel x:Name="DrawerContentPanel" />
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0">
+                                <StackPanel x:Name="DrawerContentPanel" Margin="18,16,18,24" />
                             </ScrollViewer>
                         </Grid>
                     </Border>
@@ -318,6 +322,7 @@
                             Background="#EE141821"
                             BorderBrush="{DynamicResource BorderBrushStrong}"
                             BorderThickness="1"
+                            IsHitTestVisible="False"
                             Visibility="Collapsed">
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.45" Color="#000000" />

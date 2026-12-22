@@ -35,6 +35,10 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private const uint WmMouseLeave = 0x02A3;
     private const uint WmMouseWheel = 0x020A;
     private const uint WmDropFiles = 0x0233;
+    private const uint WmWindowPosChanging = 0x0046;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpHideWindow = 0x0080;
+    private const int ErrorClassAlreadyExists = 1410;
     private static readonly HWND HwndTopmost = new((nint)(-1));
     private static readonly HWND HwndNoTopmost = new((nint)(-2));
 
@@ -138,7 +142,8 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         const SET_WINDOW_POS_FLAGS flags =
             SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
-            | SET_WINDOW_POS_FLAGS.SWP_NOREDRAW;
+            | SET_WINDOW_POS_FLAGS.SWP_NOREDRAW
+            | SET_WINDOW_POS_FLAGS.SWP_NOOWNERZORDER;
 
         _ = PInvoke.SetWindowPos(
             _hwnd,
@@ -165,16 +170,50 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
             _ = PInvoke.SetWindowLong(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, target);
         }
 
-        _ = PInvoke.SetWindowPos(
-            _hwnd,
-            TargetZOrder,
-            0,
-            0,
-            0,
-            0,
+        SET_WINDOW_POS_FLAGS flags =
             SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
             | SET_WINDOW_POS_FLAGS.SWP_NOMOVE
-            | SET_WINDOW_POS_FLAGS.SWP_NOSIZE);
+            | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
+            | SET_WINDOW_POS_FLAGS.SWP_NOOWNERZORDER;
+        if (_visible)
+        {
+            flags |= SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW;
+        }
+
+        _ = PInvoke.SetWindowPos(_hwnd, TargetZOrder, 0, 0, 0, 0, flags);
+    }
+
+    /// <summary>
+    /// Re-asserts HWND_TOPMOST without stealing keyboard focus when visible (YASB-style z-order guard).
+    /// </summary>
+    public void AssertAlwaysOnTop()
+    {
+        if (_disposed || !_alwaysOnTop || !_visible || _hwnd.IsNull)
+        {
+            return;
+        }
+
+        int exStyle = PInvoke.GetWindowLong(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        if ((exStyle & (int)WINDOW_EX_STYLE.WS_EX_TOPMOST) == 0)
+        {
+            _ = PInvoke.SetWindowLong(
+                _hwnd,
+                WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE,
+                exStyle | (int)WINDOW_EX_STYLE.WS_EX_TOPMOST);
+        }
+
+        _ = PInvoke.SetWindowPos(
+            _hwnd,
+            HwndTopmost,
+            0,
+            0,
+            0,
+            0,
+            SET_WINDOW_POS_FLAGS.SWP_NOMOVE
+            | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
+            | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
+            | SET_WINDOW_POS_FLAGS.SWP_NOOWNERZORDER
+            | SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW);
     }
 
     public void SetInteractiveRegions(ReadOnlySpan<RectI> hitRects)
@@ -289,7 +328,9 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                 Math.Max(1, _windowBounds.Height),
                 SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
                 | SET_WINDOW_POS_FLAGS.SWP_NOMOVE
-                | SET_WINDOW_POS_FLAGS.SWP_NOSIZE);
+                | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
+                | SET_WINDOW_POS_FLAGS.SWP_NOOWNERZORDER
+                | SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW);
         }
     }
 
@@ -458,7 +499,11 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                     ushort atom = PInvoke.RegisterClassEx(&wc);
                     if (atom == 0)
                     {
-                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to register Runic overlay window class.");
+                        int error = Marshal.GetLastWin32Error();
+                        if (error != ErrorClassAlreadyExists)
+                        {
+                            throw new Win32Exception(error, "Failed to register Runic overlay window class.");
+                        }
                     }
                 }
             }
@@ -620,6 +665,24 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                     self._appBarController.UnregisterAllSafe();
                     break;
 
+                case WmWindowPosChanging:
+                {
+                    if (self._alwaysOnTop && self._visible)
+                    {
+                        unsafe
+                        {
+                            NativeWindowPos* wp = (NativeWindowPos*)lParam.Value;
+                            if (wp is not null && (wp->Flags & SwpHideWindow) == 0)
+                            {
+                                wp->HwndInsertAfter = HwndTopmost.Value;
+                                wp->Flags &= ~SwpNoZOrder;
+                            }
+                        }
+                    }
+
+                    break;
+                }
+
                 case PInvoke.WM_CLOSE:
                     return new LRESULT(0);
             }
@@ -730,5 +793,17 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         ReleaseDibResources();
         ReleaseClassRegistration();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct NativeWindowPos
+    {
+        public void* Hwnd;
+        public void* HwndInsertAfter;
+        public int X;
+        public int Y;
+        public int Cx;
+        public int Cy;
+        public uint Flags;
     }
 }

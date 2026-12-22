@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Threading;
+using Microsoft.Extensions.Logging;
 using Runic.Config;
 using Runic.Config.Defaults;
 using Runic.Config.Schema;
@@ -84,12 +85,14 @@ internal sealed class CustomizerViewModel
     private readonly GlobalHotkeyManager _hotkeyManager;
     private readonly IReadOnlyList<INativeEngine> _nativeEngines;
     private readonly Dispatcher _dispatcher;
+    private readonly ILogger? _logger;
     private readonly HashSet<string> _skippedKeys = new(StringComparer.Ordinal);
 
     private RunicConfig _committed;
     private RunicConfig _draft;
     private CustomizerPreferences _prefs;
     private bool _suppressExternalReload;
+    private bool _isApplying;
     private bool _closed;
 
     public event Action<string, bool>? StatusChanged;
@@ -121,7 +124,8 @@ internal sealed class CustomizerViewModel
         IScreenCaptureProvider screenCaptureProvider,
         IHardwareSensorProvider hardwareSensorProvider,
         IFileConversionProvider fileConversionProvider,
-        GlobalHotkeyManager hotkeyManager)
+        GlobalHotkeyManager hotkeyManager,
+        ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(configService);
         ArgumentNullException.ThrowIfNull(themeProvider);
@@ -138,6 +142,7 @@ internal sealed class CustomizerViewModel
         _wallpaperAccentService = wallpaperAccentService;
         _dispatcher = dispatcher;
         _hotkeyManager = hotkeyManager;
+        _logger = logger;
         _committed = configService.Current;
         _draft = configService.Current;
         _prefs = CustomizerPreferencesStore.Load();
@@ -235,7 +240,7 @@ internal sealed class CustomizerViewModel
 
     public async Task<int> ApplySelectedAsync()
     {
-        if (_closed)
+        if (_closed || _isApplying)
         {
             return 0;
         }
@@ -247,15 +252,16 @@ internal sealed class CustomizerViewModel
             return 0;
         }
 
-        RunicConfig merged = _committed;
-        for (int i = 0; i < selected.Count; i++)
-        {
-            merged = selected[i].ApplyToCommitted(merged, _draft);
-        }
-
+        _isApplying = true;
         _suppressExternalReload = true;
         try
         {
+            RunicConfig merged = _committed;
+            for (int i = 0; i < selected.Count; i++)
+            {
+                merged = selected[i].ApplyToCommitted(merged, _draft);
+            }
+
             _ = await _configService.SaveAsync(merged).ConfigureAwait(true);
             _committed = _configService.Current;
 
@@ -285,16 +291,35 @@ internal sealed class CustomizerViewModel
                 false);
             return selected.Count;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
+            _logger?.LogError(ex, "Stage=CustomizerViewModel.ApplySelectedAsync failed while committing {Count} staged change(s).", selected.Count);
             StatusChanged?.Invoke($"Apply failed: {ex.Message}", true);
             return 0;
         }
         finally
         {
             _suppressExternalReload = false;
+            _isApplying = false;
         }
     }
+
+    public static BarShapeMode GetEffectiveShapeMode(RunicConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return config.General.AnchorMode == BarAnchorMode.DockedAppBar
+            ? BarShapeMode.DockedBar
+            : config.General.ShapeMode;
+    }
+
+    public static string GetShapeDisplayName(BarShapeMode mode) => mode switch
+    {
+        BarShapeMode.FloatingPill => "Floating Pill",
+        BarShapeMode.TopNotch => "Top Notch",
+        BarShapeMode.DockedBar => "Docked Bar",
+        BarShapeMode.SegmentedIslands => "Segmented Islands",
+        _ => mode.ToString(),
+    };
 
     public IReadOnlyList<StagedChangeItem> GetStagedChanges()
     {

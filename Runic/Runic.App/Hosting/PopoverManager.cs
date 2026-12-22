@@ -250,6 +250,8 @@ public sealed class PopoverManager : IPopoverHost
             _window = new LayeredPopoverWindow(monitor);
             _window.OutsideClicked += OnWindowOutsideClicked;
             _window.EscapePressed += OnWindowEscapePressed;
+            _window.TextInput += OnWindowTextInput;
+            _window.KeyDown += OnWindowKeyDown;
             _window.PointerEvent += OnWindowPointerEvent;
             _window.FilesDropped += OnWindowFilesDropped;
         }
@@ -375,6 +377,35 @@ public sealed class PopoverManager : IPopoverHost
 
     private void OnWindowEscapePressed() => Close();
 
+    private void OnWindowTextInput(char ch)
+    {
+        if (!_isOpen || _isClosing || _activeContent is null)
+        {
+            return;
+        }
+
+        if (_activeContent.OnTextInput(ch))
+        {
+            Invalidate();
+        }
+    }
+
+    private bool OnWindowKeyDown(int virtualKey)
+    {
+        if (!_isOpen || _isClosing || _activeContent is null)
+        {
+            return false;
+        }
+
+        bool handled = _activeContent.OnKeyDown(virtualKey);
+        if (handled)
+        {
+            Invalidate();
+        }
+
+        return handled;
+    }
+
     private void OnWindowFilesDropped(IReadOnlyList<string> paths) => FilesDropped?.Invoke(paths);
 
     private void OnWindowPointerEvent(PointerInput input)
@@ -434,6 +465,8 @@ public sealed class PopoverManager : IPopoverHost
         {
             _window.OutsideClicked -= OnWindowOutsideClicked;
             _window.EscapePressed -= OnWindowEscapePressed;
+            _window.TextInput -= OnWindowTextInput;
+            _window.KeyDown -= OnWindowKeyDown;
             _window.PointerEvent -= OnWindowPointerEvent;
             _window.FilesDropped -= OnWindowFilesDropped;
             _window.Dispose();

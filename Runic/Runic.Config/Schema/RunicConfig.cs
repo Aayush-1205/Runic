@@ -229,12 +229,24 @@ public sealed record ClockSettings
 public sealed record SystemSettings
 {
     public int VolumeScrollStepPercent { get; init; } = 2;
+    public string MicMuteHotkey { get; init; } = "Ctrl+Alt+M";
+    public bool ShowBrightnessControl { get; init; } = true;
+    public bool ShowBluetoothBattery { get; init; } = true;
+    public int LowBatteryAlertPercent { get; init; } = 20;
+    public bool ShowSystemDetails { get; init; } = true;
+    public bool ShowPowerActions { get; init; } = true;
 }
 
 public sealed record MediaSettings
 {
     public float MaxWidthDip { get; init; } = 220f;
     public bool NotifyOnTrackChange { get; init; }
+    public bool EnableCoverGlow { get; init; } = true;
+    public bool ShowProgressHairline { get; init; } = true;
+    public bool EnableLyrics { get; init; } = true;
+    public bool EnableVisualizer { get; init; } = true;
+    public bool ShowCallTimer { get; init; } = true;
+    public string AudioEffectPreset { get; init; } = "Flat";
 }
 
 public sealed record ActiveWindowSettings
@@ -247,11 +259,18 @@ public sealed record ClipboardSettings
 {
     public int MaxItems { get; init; } = 20;
     public bool PersistToDisk { get; init; }
+    public bool CaptureImages { get; init; } = true;
+    public bool CaptureFiles { get; init; } = true;
+    public int MaxImageEntries { get; init; } = 5;
+    public int MaxImageBytes { get; init; } = 2_097_152;
 }
 
 public sealed record FileShelfSettings
 {
     public int MaxItems { get; init; } = 25;
+    public bool EnableHoverPreview { get; init; } = true;
+    public bool ShowThumbnails { get; init; } = true;
+    public string DefaultSort { get; init; } = "DateAdded";
 }
 
 [JsonSourceGenerationOptions(

@@ -14,6 +14,8 @@ public interface IPopoverContent
     ModuleSize Measure(float maxWidthDip, float maxHeightDip, float dpiScale);
     void Render(IRenderContext context, RectF contentBoundsPx);
     PointerResult OnPointerEvent(PointerInput input) => default;
+    bool OnTextInput(char ch) => false;
+    bool OnKeyDown(int virtualKey) => false;
     void OnOpened() { }
     void OnClosed() { }
 }

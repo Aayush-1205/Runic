@@ -28,6 +28,7 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
     private const uint BiRgb = 0;
     private const int WhMouseLl = 14;
     private const uint WmKeyDown = 0x0100;
+    private const uint WmChar = 0x0102;
     private const uint WmNcLButtonDown = 0x00A1;
     private const uint WmMButtonDown = 0x0207;
     private const uint WmMouseLeave = 0x02A3;
@@ -77,6 +78,8 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
     public event Action<PointerInput>? PointerEvent;
     public event Action? OutsideClicked;
     public event Action? EscapePressed;
+    public event Action<char>? TextInput;
+    public event Func<int, bool>? KeyDown;
     public event Action<IReadOnlyList<string>>? FilesDropped;
 
     public LayeredPopoverWindow(MonitorSnapshot monitor)
@@ -603,12 +606,25 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
                         : new LRESULT(MaNoActivate);
 
                 case WmKeyDown:
-                    if ((uint)wParam.Value == VkEscape)
+                {
+                    int vk = (int)(uint)wParam.Value;
+                    if (self.KeyDown?.Invoke(vk) == true)
+                    {
+                        return new LRESULT(0);
+                    }
+
+                    if ((uint)vk == VkEscape)
                     {
                         self.EscapePressed?.Invoke();
                         return new LRESULT(0);
                     }
+
                     break;
+                }
+
+                case WmChar:
+                    self.TextInput?.Invoke((char)(uint)wParam.Value);
+                    return new LRESULT(0);
 
                 case PInvoke.WM_LBUTTONDOWN:
                     self.RaisePointer(PointerEventKind.Down, lParam, button: 0);

@@ -727,6 +727,18 @@ public sealed partial class CustomizerWindow : Window
             case "runic.system":
                 SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Volume scroll step", cfg.Modules.Settings.System.VolumeScrollStepPercent, 1, 20, 1, "%", isInt: true,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { VolumeScrollStepPercent = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Mic mute hotkey", cfg.Modules.Settings.System.MicMuteHotkey,
+                    text => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { MicMuteHotkey = text.Trim() } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show brightness control", "Display a monitor brightness slider when WMI or DDC/CI is supported.", cfg.Modules.Settings.System.ShowBrightnessControl,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowBrightnessControl = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show Bluetooth battery", "List connected Bluetooth devices reporting battery percentage.", cfg.Modules.Settings.System.ShowBluetoothBattery,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowBluetoothBattery = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Low battery alert", cfg.Modules.Settings.System.LowBatteryAlertPercent, 5, 50, 5, "%", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { LowBatteryAlertPercent = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show power actions", "Show Lock, Sleep, Theme, Night Light, Restart, and Shut Down tiles.", cfg.Modules.Settings.System.ShowPowerActions,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowPowerActions = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show system details", "Display OS version, build, uptime, CPU cores, and RAM footer.", cfg.Modules.Settings.System.ShowSystemDetails,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowSystemDetails = val } } } }, saveImmediately: true)));
                 break;
 
             case "runic.media":
@@ -734,6 +746,21 @@ public sealed partial class CustomizerWindow : Window
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { MaxWidthDip = (float)Math.Round(val) } } } })));
                 SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Notify on track change", "Pulse a brief center alert when playback switches tracks.", cfg.Modules.Settings.Media.NotifyOnTrackChange,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { NotifyOnTrackChange = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Album-art cover glow", "Extract a subtle accent glow once per track change from album art.", cfg.Modules.Settings.Media.EnableCoverGlow,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { EnableCoverGlow = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Inline progress hairline", "Show a 2px progress bar along the bottom edge while playing.", cfg.Modules.Settings.Media.ShowProgressHairline,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { ShowProgressHairline = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Synced lyrics (LRCLIB)", "Lazily fetch synced lyrics when the Now Playing popover is opened.", cfg.Modules.Settings.Media.EnableLyrics,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { EnableLyrics = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Visualizer bar row", "Show audio spectrum bars (idle baseline while using managed stub).", cfg.Modules.Settings.Media.EnableVisualizer,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { EnableVisualizer = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show call timer", "Display elapsed call time and mic mute toggle when mic is active.", cfg.Modules.Settings.Media.ShowCallTimer,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { ShowCallTimer = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildChoiceRow("Audio effect preset",
+                    [("Flat", "Flat"), ("Bass Boost", "BassBoost"), ("Vocal Clarity", "VocalClarity"), ("Balanced", "Balanced")],
+                    cfg.Modules.Settings.Media.AudioEffectPreset,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { AudioEffectPreset = val } } } }, saveImmediately: true),
+                    rebuildLayout: true));
                 break;
 
             case "runic.activewindow":
@@ -746,13 +773,30 @@ public sealed partial class CustomizerWindow : Window
             case "runic.clipboard":
                 SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max history items", cfg.Modules.Settings.Clipboard.MaxItems, 5, 100, 1, "items", isInt: true,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { MaxItems = (int)Math.Round(val) } } } })));
-                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Persist history to disk", "Off by default for privacy. Writes to %APPDATA%\\Runic\\clipboard-history.json when enabled.", cfg.Modules.Settings.Clipboard.PersistToDisk,
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Capture images", "Save copied screenshots/bitmaps (capped by size and count).", cfg.Modules.Settings.Clipboard.CaptureImages,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { CaptureImages = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Capture file paths", "Track copied Explorer file/folder lists (no file copying).", cfg.Modules.Settings.Clipboard.CaptureFiles,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { CaptureFiles = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max image entries", cfg.Modules.Settings.Clipboard.MaxImageEntries, 1, 20, 1, "imgs", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { MaxImageEntries = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max image size", Math.Round(cfg.Modules.Settings.Clipboard.MaxImageBytes / 1_048_576d, 1), 0.5, 8.0, 0.5, "MB", isInt: false,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { MaxImageBytes = (int)Math.Round(val * 1_048_576d) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Persist history to disk (DPAPI)", "Off by default for privacy. Saves DPAPI-encrypted %APPDATA%\\Runic\\clipboard-history.bin when enabled.", cfg.Modules.Settings.Clipboard.PersistToDisk,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { PersistToDisk = val } } } }, saveImmediately: true)));
                 break;
 
             case "runic.fileshelf":
                 SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max shelf items", cfg.Modules.Settings.FileShelf.MaxItems, 5, 100, 1, "items", isInt: true,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { MaxItems = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Enable hover peek preview", "Briefly preview shelf items on hover without stealing focus.", cfg.Modules.Settings.FileShelf.EnableHoverPreview,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { EnableHoverPreview = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show image thumbnails", "Lazily decode small image previews (<= 512 KB, zero copying).", cfg.Modules.Settings.FileShelf.ShowThumbnails,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { ShowThumbnails = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildChoiceRow("Default sort order",
+                    [("Date Added", "DateAdded"), ("Name", "Name"), ("Type", "Type")],
+                    cfg.Modules.Settings.FileShelf.DefaultSort,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { DefaultSort = val } } } }, saveImmediately: true),
+                    rebuildLayout: true));
                 break;
 
             case "debug.status":
@@ -1240,10 +1284,26 @@ public sealed partial class CustomizerWindow : Window
             val => _vm.UpdateDraft(c => c with { General = c.General with { OledHoverOnly = c.General.OledHoverOnly with { Enabled = val } } }, saveImmediately: true)));
         BehaviorOledPanel.Children.Add(BuildSliderRow("Trigger height", cfg.General.OledHoverOnly.TriggerHeightPx, 2, 12, 1, "px", true,
             v => _vm.UpdateDraft(c => c with { General = c.General with { OledHoverOnly = c.General.OledHoverOnly with { TriggerHeightPx = (int)Math.Round(v) } } })));
-        BehaviorOledPanel.Children.Add(BuildSliderRow("Reveal delay", cfg.General.OledHoverOnly.RevealDelayMs, 0, 2000, 20, "ms", true,
-            v => _vm.UpdateDraft(c => c with { General = c.General with { OledHoverOnly = c.General.OledHoverOnly with { RevealDelayMs = (int)Math.Round(v) } } })));
+        BehaviorOledPanel.Children.Add(BuildSliderRow("Reveal / open delay", cfg.General.OledHoverOnly.RevealDelayMs, 0, 2000, 20, "ms", true,
+            v =>
+            {
+                int ms = (int)Math.Round(v);
+                _vm.UpdateDraft(c => c with
+                {
+                    General = c.General with { OledHoverOnly = c.General.OledHoverOnly with { RevealDelayMs = ms } },
+                    Animation = c.Animation with { OpenDelayMs = Math.Min(ms, 1000) },
+                });
+            }));
         BehaviorOledPanel.Children.Add(BuildSliderRow("Hide delay", cfg.General.OledHoverOnly.HideDelayMs, 200, 10000, 100, "ms", true,
-            v => _vm.UpdateDraft(c => c with { General = c.General with { OledHoverOnly = c.General.OledHoverOnly with { HideDelayMs = (int)Math.Round(v) } } })));
+            v =>
+            {
+                int ms = (int)Math.Round(v);
+                _vm.UpdateDraft(c => c with
+                {
+                    General = c.General with { OledHoverOnly = c.General.OledHoverOnly with { HideDelayMs = ms } },
+                    Animation = c.Animation with { HideDelayMs = Math.Min(ms, 5000) },
+                });
+            }));
     }
 
     // ------------------------------------------------------------------
@@ -1265,10 +1325,6 @@ public sealed partial class CustomizerWindow : Window
             v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { SpringDamping = (float)Math.Round(v) } })));
         MotionSettingsPanel.Children.Add(BuildSliderRow("Spring mass", cfg.Animation.SpringMass, 0.1, 10.0, 0.1, "", false,
             v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { SpringMass = (float)v } })));
-        MotionSettingsPanel.Children.Add(BuildSliderRow("Open delay", cfg.Animation.OpenDelayMs, 0, 1000, 10, "ms", true,
-            v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { OpenDelayMs = (int)Math.Round(v) } })));
-        MotionSettingsPanel.Children.Add(BuildSliderRow("Hide delay", cfg.Animation.HideDelayMs, 0, 5000, 50, "ms", true,
-            v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { HideDelayMs = (int)Math.Round(v) } })));
         MotionSettingsPanel.Children.Add(BuildSliderRow("Hover expand duration", cfg.Animation.HoverExpandDurationMs, 0, 1000, 10, "ms", true,
             v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { HoverExpandDurationMs = (int)Math.Round(v) } })));
         MotionSettingsPanel.Children.Add(BuildSliderRow("Popover transition", cfg.Animation.PopoverTransitionMs, 0, 1000, 10, "ms", true,
@@ -1470,7 +1526,7 @@ public sealed partial class CustomizerWindow : Window
         return grid;
     }
 
-    private Grid BuildChoiceRow(string label, (string Display, string Value)[] options, string currentValue, Action<string> onSelected, bool rebuildBehavior = false)
+    private Grid BuildChoiceRow(string label, (string Display, string Value)[] options, string currentValue, Action<string> onSelected, bool rebuildBehavior = false, bool rebuildLayout = false)
     {
         Grid grid = new() { Margin = new Thickness(0, 0, 0, 10) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(175) });
@@ -1502,7 +1558,11 @@ public sealed partial class CustomizerWindow : Window
             btn.Click += (_, _) =>
             {
                 onSelected(value);
-                if (rebuildBehavior)
+                if (rebuildLayout)
+                {
+                    RebuildSelectedRuneSettings();
+                }
+                else if (rebuildBehavior)
                 {
                     RebuildBehaviorSection();
                 }

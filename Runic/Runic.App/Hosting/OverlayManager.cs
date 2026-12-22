@@ -55,22 +55,38 @@ public sealed class OverlayManager : IDisposable
     private readonly IActiveWindowService _activeWindowService;
     private readonly IClipboardService _clipboardService;
     private readonly IFileShelfService _fileShelfService;
+    private readonly IBrightnessService _brightnessService;
+    private readonly IMicService _micService;
+    private readonly IBluetoothBatteryService _bluetoothBatteryService;
+    private readonly IPowerActionService _powerActionService;
+    private readonly ISystemInfoService _systemInfoService;
+    private readonly IAudioSpectrumProvider _spectrumProvider;
+    private readonly IAudioEffectsService _audioEffectsService;
+    private readonly ILyricsService _lyricsService;
     private readonly IPluginLoader _pluginLoader;
     private readonly Dispatcher _dispatcher;
 
     private readonly DispatcherTimer _envDebounceTimer;
     private readonly DispatcherTimer _wakeSettleTimer;
     private readonly DispatcherTimer _alertExpiryTimer;
+    private readonly DispatcherTimer _fileShelfPeekTimer;
     private readonly ZeroIdleRenderScheduler _scheduler;
     private readonly List<OverlayInstance> _instances = [];
+
+    private (OverlayInstance Instance, FileShelfModule Module)? _pendingPeek;
 
     public event Action<MonitorSnapshot, RectI>? DebugModuleClicked;
     public event Action<IPopoverModule, MonitorSnapshot, RectI>? PopoverModuleRequested;
     public event Action? MediaPopoverInvalidateRequested;
+    public event Action? FileShelfPopoverInvalidateRequested;
     public event Action? RequestCloseActivePopover;
     public event Action<string>? FileShelfOpenRequested;
     public event Action<string>? FileShelfRevealRequested;
     public event Action? FileShelfAddFileRequested;
+    public event Action<string>? BeginTextDragRequested;
+    public event Action<string[]>? BeginFileDragRequested;
+    public event Action<MonitorSnapshot, RectI, IPopoverContent>? FileShelfPeekRequested;
+    public event Action? FileShelfPeekDismissRequested;
     public event Action<IReadOnlyList<string>>? FilesDropped;
 
     private BarAnchorMode _activeAnchorMode;
@@ -100,6 +116,14 @@ public sealed class OverlayManager : IDisposable
         IActiveWindowService activeWindowService,
         IClipboardService clipboardService,
         IFileShelfService fileShelfService,
+        IBrightnessService brightnessService,
+        IMicService micService,
+        IBluetoothBatteryService bluetoothBatteryService,
+        IPowerActionService powerActionService,
+        ISystemInfoService systemInfoService,
+        IAudioSpectrumProvider spectrumProvider,
+        IAudioEffectsService audioEffectsService,
+        ILyricsService lyricsService,
         IPluginLoader pluginLoader,
         Application application)
     {
@@ -118,6 +142,14 @@ public sealed class OverlayManager : IDisposable
         _activeWindowService = activeWindowService;
         _clipboardService = clipboardService;
         _fileShelfService = fileShelfService;
+        _brightnessService = brightnessService;
+        _micService = micService;
+        _bluetoothBatteryService = bluetoothBatteryService;
+        _powerActionService = powerActionService;
+        _systemInfoService = systemInfoService;
+        _spectrumProvider = spectrumProvider;
+        _audioEffectsService = audioEffectsService;
+        _lyricsService = lyricsService;
         _pluginLoader = pluginLoader;
         _dispatcher = application.Dispatcher;
 
@@ -139,6 +171,12 @@ public sealed class OverlayManager : IDisposable
 
         _alertExpiryTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
         _alertExpiryTimer.Tick += OnAlertExpiryTick;
+
+        _fileShelfPeekTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(280),
+        };
+        _fileShelfPeekTimer.Tick += OnFileShelfPeekTick;
 
         _themeProvider.ThemeChanged += OnThemeChanged;
         _alertQueue.ActiveAlertChanged += OnActiveAlertChanged;
@@ -591,10 +629,23 @@ public sealed class OverlayManager : IDisposable
             Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
             {
                 ["volumeScrollStepPercent"] = s.VolumeScrollStepPercent.ToString(CultureInfo.InvariantCulture),
+                ["showBrightnessControl"] = s.ShowBrightnessControl ? "true" : "false",
+                ["showBluetoothBattery"] = s.ShowBluetoothBattery ? "true" : "false",
+                ["showSystemDetails"] = s.ShowSystemDetails ? "true" : "false",
+                ["showPowerActions"] = s.ShowPowerActions ? "true" : "false",
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            SystemStatusModule module = new(_audioService, _networkService, _batteryService, _privacyService);
+            SystemStatusModule module = new(
+                _audioService,
+                _networkService,
+                _batteryService,
+                _privacyService,
+                _brightnessService,
+                _micService,
+                _bluetoothBatteryService,
+                _powerActionService,
+                _systemInfoService);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -605,10 +656,24 @@ public sealed class OverlayManager : IDisposable
             {
                 ["maxWidthDip"] = s.MaxWidthDip.ToString(CultureInfo.InvariantCulture),
                 ["notifyOnTrackChange"] = s.NotifyOnTrackChange ? "true" : "false",
+                ["enableCoverGlow"] = s.EnableCoverGlow ? "true" : "false",
+                ["showProgressHairline"] = s.ShowProgressHairline ? "true" : "false",
+                ["enableLyrics"] = s.EnableLyrics ? "true" : "false",
+                ["enableVisualizer"] = s.EnableVisualizer ? "true" : "false",
+                ["showCallTimer"] = s.ShowCallTimer ? "true" : "false",
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            MediaPillModule module = new(_mediaService, OnMediaPopoverTickRequested);
+            MediaPillModule module = new(
+                _mediaService,
+                OnMediaPopoverTickRequested,
+                _audioService,
+                _spectrumProvider,
+                _audioEffectsService,
+                _lyricsService,
+                _privacyService,
+                _micService,
+                WallpaperAccentExtractor.ExtractFromBytes);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -633,22 +698,35 @@ public sealed class OverlayManager : IDisposable
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            ClipboardModule module = new(_clipboardService, OnRequestCloseActivePopover);
+            ClipboardModule module = new(
+                _clipboardService,
+                OnRequestCloseActivePopover,
+                text => BeginTextDragRequested?.Invoke(text),
+                paths => BeginFileDragRequested?.Invoke(paths));
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
         else if (string.Equals(id, FileShelfModule.ModuleId, StringComparison.OrdinalIgnoreCase))
         {
+            FileShelfSettings s = config.Modules.Settings.FileShelf;
             Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
             {
+                ["enableHoverPreview"] = s.EnableHoverPreview ? "true" : "false",
+                ["showThumbnails"] = s.ShowThumbnails ? "true" : "false",
+                ["defaultSort"] = s.DefaultSort,
                 ["baseFontSizeDip"] = baseFont,
             };
 
+            FileShelfModule? moduleRef = null;
             FileShelfModule module = new(
                 _fileShelfService,
                 path => FileShelfOpenRequested?.Invoke(path),
                 path => FileShelfRevealRequested?.Invoke(path),
-                () => FileShelfAddFileRequested?.Invoke());
+                () => FileShelfAddFileRequested?.Invoke(),
+                paths => BeginFileDragRequested?.Invoke(paths),
+                hovered => OnFileShelfHoverChanged(instance, moduleRef!, hovered),
+                OnFileShelfPopoverInvalidateRequested);
+            moduleRef = module;
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -728,6 +806,55 @@ public sealed class OverlayManager : IDisposable
         if (!_disposed)
         {
             MediaPopoverInvalidateRequested?.Invoke();
+        }
+    }
+
+    private void OnFileShelfPopoverInvalidateRequested()
+    {
+        if (!_disposed)
+        {
+            FileShelfPopoverInvalidateRequested?.Invoke();
+        }
+    }
+
+    private void OnFileShelfHoverChanged(OverlayInstance instance, FileShelfModule module, bool hovered)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (hovered)
+        {
+            _pendingPeek = (instance, module);
+            _fileShelfPeekTimer.Stop();
+            _fileShelfPeekTimer.Start();
+        }
+        else
+        {
+            _fileShelfPeekTimer.Stop();
+            _pendingPeek = null;
+            FileShelfPeekDismissRequested?.Invoke();
+        }
+    }
+
+    private void OnFileShelfPeekTick(object? sender, EventArgs e)
+    {
+        _fileShelfPeekTimer.Stop();
+        if (_disposed || _pendingPeek is not { } pending)
+        {
+            return;
+        }
+
+        if (pending.Instance.IsVisible != true)
+        {
+            return;
+        }
+
+        if (pending.Instance.LastPlacements.TryGetValue(pending.Module.Id, out RectF rect) && !rect.IsEmpty)
+        {
+            RectI anchor = BuildPopoverAnchor(pending.Instance, rect);
+            FileShelfPeekRequested?.Invoke(pending.Instance.Monitor, anchor, pending.Module.CreatePeekPopoverContent());
         }
     }
 
@@ -1115,7 +1242,7 @@ public sealed class OverlayManager : IDisposable
             }
 
             _ = instance.HoverSpring.SetTarget(1f);
-            ForwardPointerToModules(instance, input);
+            UpdateHoveredModule(instance, input);
             instance.NeedsPaint = true;
             _scheduler.NotifyMotionStarted();
             return;
@@ -1128,7 +1255,7 @@ public sealed class OverlayManager : IDisposable
 
             _ = instance.HoverSpring.SetTarget(0f);
             _ = instance.PressSpring.SetTarget(0f);
-            ForwardPointerToModules(instance, input);
+            ClearHoveredModule(instance, input);
             instance.NeedsPaint = true;
             _scheduler.NotifyMotionStarted();
 
@@ -1161,6 +1288,8 @@ public sealed class OverlayManager : IDisposable
 
                 if (input.Button == 0 && _alertQueue.ActiveAlert is null)
                 {
+                    _fileShelfPeekTimer.Stop();
+                    _pendingPeek = null;
                     RectI anchor = BuildPopoverAnchor(instance, hitRect);
                     if (hit.Module is IPopoverModule popoverModule)
                     {
@@ -1199,6 +1328,12 @@ public sealed class OverlayManager : IDisposable
             ForwardPointerToModules(instance, input);
             instance.NeedsPaint = true;
             _scheduler.NotifyMotionStarted();
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Move)
+        {
+            UpdateHoveredModule(instance, input);
             return;
         }
 
@@ -1242,6 +1377,89 @@ public sealed class OverlayManager : IDisposable
         return false;
     }
 
+    private void UpdateHoveredModule(OverlayInstance instance, PointerInput input)
+    {
+        HostedModule? nextHit = TryFindHitModule(instance, input.X, input.Y, out HostedModule hit, out _)
+            ? hit
+            : null;
+        string? nextHoveredId = nextHit?.Module.Id;
+        string? previousHoveredId = instance.HoveredModuleId;
+
+        if (!string.Equals(previousHoveredId, nextHoveredId, StringComparison.Ordinal))
+        {
+            if (previousHoveredId is not null)
+            {
+                HostedModule? prev = FindModuleById(instance, previousHoveredId);
+                if (prev is not null)
+                {
+                    PointerResult leaveResult = prev.Module.OnPointerEvent(input with { Kind = PointerEventKind.Leave });
+                    if (leaveResult.RequestRepaint)
+                    {
+                        instance.NeedsPaint = true;
+                    }
+                }
+            }
+
+            instance.HoveredModuleId = nextHoveredId;
+
+            if (nextHit is not null)
+            {
+                PointerResult enterResult = nextHit.Module.OnPointerEvent(input with { Kind = PointerEventKind.Enter });
+                if (enterResult.RequestRepaint)
+                {
+                    instance.NeedsPaint = true;
+                }
+            }
+
+            if (instance.NeedsPaint)
+            {
+                _scheduler.InvalidateRect(RectI.Empty);
+            }
+        }
+        else if (nextHit is not null && input.Kind == PointerEventKind.Move)
+        {
+            PointerResult moveResult = nextHit.Module.OnPointerEvent(input);
+            if (moveResult.RequestRepaint)
+            {
+                instance.NeedsPaint = true;
+                _scheduler.InvalidateRect(RectI.Empty);
+            }
+        }
+    }
+
+    private void ClearHoveredModule(OverlayInstance instance, PointerInput input)
+    {
+        string? previousHoveredId = instance.HoveredModuleId;
+        if (previousHoveredId is null)
+        {
+            return;
+        }
+
+        instance.HoveredModuleId = null;
+        HostedModule? prev = FindModuleById(instance, previousHoveredId);
+        if (prev is not null)
+        {
+            PointerResult result = prev.Module.OnPointerEvent(input with { Kind = PointerEventKind.Leave });
+            if (result.RequestRepaint)
+            {
+                instance.NeedsPaint = true;
+            }
+        }
+    }
+
+    private static HostedModule? FindModuleById(OverlayInstance instance, string moduleId)
+    {
+        for (int i = 0; i < instance.Modules.Count; i++)
+        {
+            if (string.Equals(instance.Modules[i].Module.Id, moduleId, StringComparison.Ordinal))
+            {
+                return instance.Modules[i];
+            }
+        }
+
+        return null;
+    }
+
     private void ForwardPointerToModules(OverlayInstance instance, PointerInput input)
     {
         for (int i = 0; i < instance.Modules.Count; i++)
@@ -1270,7 +1488,6 @@ public sealed class OverlayManager : IDisposable
 
         instance.IsOledRevealed = true;
         _ = instance.HoverSpring.SetTarget(1f);
-        ForwardPointerToModules(instance, new PointerInput(PointerEventKind.Enter, 0f, 0f, 0, 0f, false, false, false));
         instance.NeedsPaint = true;
         _scheduler.NotifyMotionStarted();
     }
@@ -1472,6 +1689,7 @@ public sealed class OverlayManager : IDisposable
         _envDebounceTimer.Stop();
         _wakeSettleTimer.Stop();
         _alertExpiryTimer.Stop();
+        _fileShelfPeekTimer.Stop();
 
         _scheduler.StateChanged -= OnSchedulerStateChanged;
         _scheduler.Dispose();
@@ -1522,6 +1740,7 @@ public sealed class OverlayManager : IDisposable
         public IReadOnlyList<RectI> LastIslandHitRects { get; set; } = [];
         public bool IsOledRevealed { get; set; } = isOledRevealed;
         public bool IsPointerInside { get; set; }
+        public string? HoveredModuleId { get; set; }
         public bool? IsVisible { get; set; }
         public bool NeedsPaint { get; set; }
     }

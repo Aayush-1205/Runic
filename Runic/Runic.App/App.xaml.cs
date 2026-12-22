@@ -113,6 +113,13 @@ public partial class App : Application
         services.AddSingleton<IClipboardService, Win32ClipboardService>();
         services.AddSingleton<FileShelfService>();
         services.AddSingleton<IFileShelfService>(sp => sp.GetRequiredService<FileShelfService>());
+        services.AddSingleton<IBrightnessService, Win32BrightnessService>();
+        services.AddSingleton<IMicService, Win32MicService>();
+        services.AddSingleton<IBluetoothBatteryService, Win32BluetoothBatteryService>();
+        services.AddSingleton<IPowerActionService, Win32PowerActionService>();
+        services.AddSingleton<ISystemInfoService, Win32SystemInfoService>();
+        services.AddSingleton<IAudioEffectsService, ManagedAudioEffectsStub>();
+        services.AddSingleton<ILyricsService, Win32LyricsService>();
         services.AddSingleton<IWallpaperAccentService>(_ =>
             new Win32WallpaperAccentService(WallpaperAccentExtractor.ExtractFromFile));
 

@@ -434,10 +434,17 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     System = (cfg.Modules.Settings?.System ?? new SystemSettings()) with
                     {
                         VolumeScrollStepPercent = Math.Clamp(cfg.Modules.Settings?.System.VolumeScrollStepPercent ?? 2, 1, 20),
+                        MicMuteHotkey = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.System.MicMuteHotkey)
+                            ? "Ctrl+Alt+M"
+                            : cfg.Modules.Settings!.System.MicMuteHotkey.Trim(),
+                        LowBatteryAlertPercent = Math.Clamp(cfg.Modules.Settings?.System.LowBatteryAlertPercent ?? 20, 5, 50),
                     },
                     Media = (cfg.Modules.Settings?.Media ?? new MediaSettings()) with
                     {
                         MaxWidthDip = Math.Clamp(cfg.Modules.Settings?.Media.MaxWidthDip ?? 220f, 100f, 480f),
+                        AudioEffectPreset = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Media.AudioEffectPreset)
+                            ? "Flat"
+                            : cfg.Modules.Settings!.Media.AudioEffectPreset.Trim(),
                     },
                     ActiveWindow = (cfg.Modules.Settings?.ActiveWindow ?? new ActiveWindowSettings()) with
                     {
@@ -446,10 +453,15 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     Clipboard = (cfg.Modules.Settings?.Clipboard ?? new ClipboardSettings()) with
                     {
                         MaxItems = Math.Clamp(cfg.Modules.Settings?.Clipboard.MaxItems ?? 20, 5, 100),
+                        MaxImageEntries = Math.Clamp(cfg.Modules.Settings?.Clipboard.MaxImageEntries ?? 5, 0, 20),
+                        MaxImageBytes = Math.Clamp(cfg.Modules.Settings?.Clipboard.MaxImageBytes ?? 2_097_152, 65_536, 8_388_608),
                     },
                     FileShelf = (cfg.Modules.Settings?.FileShelf ?? new FileShelfSettings()) with
                     {
                         MaxItems = Math.Clamp(cfg.Modules.Settings?.FileShelf.MaxItems ?? 25, 5, 100),
+                        DefaultSort = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.FileShelf.DefaultSort)
+                            ? "DateAdded"
+                            : cfg.Modules.Settings!.FileShelf.DefaultSort.Trim(),
                     },
                     Plugins = SanitizePluginSettings(cfg.Modules.Settings?.Plugins),
                 },

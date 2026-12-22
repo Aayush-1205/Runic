@@ -180,31 +180,53 @@ public enum ClipboardEntryKind
 {
     Text = 0,
     ColorHex = 1,
+    Link = 2,
+    Image = 3,
+    Files = 4,
 }
 
 public sealed record ClipboardEntry(
     Guid Id,
     string Text,
     ClipboardEntryKind Kind,
-    DateTimeOffset CapturedAtUtc);
+    DateTimeOffset CapturedAtUtc,
+    bool IsPinned = false,
+    byte[]? ImageBytes = null,
+    IReadOnlyList<string>? FilePaths = null);
 
 public interface IClipboardService : IDisposable
 {
     IReadOnlyList<ClipboardEntry> History { get; }
     int MaxItems { get; set; }
     bool PersistToDisk { get; set; }
+    bool CaptureImages { get; set; }
+    bool CaptureFiles { get; set; }
+    int MaxImageEntries { get; set; }
+    int MaxImageBytes { get; set; }
     event EventHandler<IReadOnlyList<ClipboardEntry>>? Changed;
 
     void Start();
     bool CopyToClipboard(string text);
-    void Clear();
+    bool CopyEntryToClipboard(Guid entryId);
+    bool TogglePin(Guid entryId);
+    bool RemoveEntry(Guid entryId);
+    void Clear(bool includePinned = false);
+}
+
+public enum FileShelfSortMode
+{
+    DateAdded = 0,
+    Name = 1,
+    Type = 2,
 }
 
 public sealed record FileShelfItem(
     string FullPath,
     string FileName,
     bool IsDirectory,
-    DateTimeOffset AddedAtUtc);
+    DateTimeOffset AddedAtUtc,
+    string Extension = "",
+    long FileSizeBytes = 0);
 
 public interface IFileShelfService : IDisposable
 {

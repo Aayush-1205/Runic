@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 using Runic.App.Customizer;
@@ -47,6 +49,13 @@ public sealed class RunicHost : IDisposable
     private readonly IActiveWindowService _activeWindowService;
     private readonly IClipboardService _clipboardService;
     private readonly IFileShelfService _fileShelfService;
+    private readonly IBrightnessService _brightnessService;
+    private readonly IMicService _micService;
+    private readonly IBluetoothBatteryService _bluetoothBatteryService;
+    private readonly IPowerActionService _powerActionService;
+    private readonly ISystemInfoService _systemInfoService;
+    private readonly IAudioEffectsService _audioEffectsService;
+    private readonly ILyricsService _lyricsService;
     private readonly IWallpaperAccentService _wallpaperAccentService;
     private readonly IFontLibraryService _fontLibraryService;
     private readonly IAudioSpectrumProvider _audioSpectrumProvider;
@@ -81,6 +90,13 @@ public sealed class RunicHost : IDisposable
         IActiveWindowService activeWindowService,
         IClipboardService clipboardService,
         IFileShelfService fileShelfService,
+        IBrightnessService brightnessService,
+        IMicService micService,
+        IBluetoothBatteryService bluetoothBatteryService,
+        IPowerActionService powerActionService,
+        ISystemInfoService systemInfoService,
+        IAudioEffectsService audioEffectsService,
+        ILyricsService lyricsService,
         IWallpaperAccentService wallpaperAccentService,
         IFontLibraryService fontLibraryService,
         IAudioSpectrumProvider audioSpectrumProvider,
@@ -108,6 +124,13 @@ public sealed class RunicHost : IDisposable
         _activeWindowService = activeWindowService;
         _clipboardService = clipboardService;
         _fileShelfService = fileShelfService;
+        _brightnessService = brightnessService;
+        _micService = micService;
+        _bluetoothBatteryService = bluetoothBatteryService;
+        _powerActionService = powerActionService;
+        _systemInfoService = systemInfoService;
+        _audioEffectsService = audioEffectsService;
+        _lyricsService = lyricsService;
         _wallpaperAccentService = wallpaperAccentService;
         _fontLibraryService = fontLibraryService;
         _audioSpectrumProvider = audioSpectrumProvider;
@@ -157,20 +180,35 @@ public sealed class RunicHost : IDisposable
         _privacyService.Changed += OnPrivacyChanged;
         _clipboardService.Changed += OnClipboardChanged;
         _fileShelfService.Changed += OnFileShelfChanged;
+        _brightnessService.Changed += OnBrightnessChanged;
+        _micService.Changed += OnMicChanged;
+        _micService.HotkeyToggled += OnMicHotkeyToggled;
+        _bluetoothBatteryService.Changed += OnBluetoothBatteryChanged;
+        _bluetoothBatteryService.DeviceAlert += OnBluetoothDeviceAlert;
+        _audioEffectsService.Changed += OnAudioEffectsChanged;
 
         _batteryService.Start();
         _networkService.Start();
         _audioService.Start();
         _mediaService.Start();
         _privacyService.Start();
+        _brightnessService.Start();
+        _micService.Start();
+        _bluetoothBatteryService.Start();
+        _ = _systemInfoService.Sample();
 
         _overlayManager.DebugModuleClicked += OnDebugModuleClicked;
         _overlayManager.PopoverModuleRequested += OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested += OnMediaPopoverInvalidateRequested;
+        _overlayManager.FileShelfPopoverInvalidateRequested += OnFileShelfPopoverInvalidateRequested;
         _overlayManager.RequestCloseActivePopover += OnRequestCloseActivePopover;
         _overlayManager.FileShelfOpenRequested += OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested += OnFileShelfRevealRequested;
         _overlayManager.FileShelfAddFileRequested += OnFileShelfAddFileRequested;
+        _overlayManager.BeginTextDragRequested += OnBeginTextDragRequested;
+        _overlayManager.BeginFileDragRequested += OnBeginFileDragRequested;
+        _overlayManager.FileShelfPeekRequested += OnFileShelfPeekRequested;
+        _overlayManager.FileShelfPeekDismissRequested += OnFileShelfPeekDismissRequested;
         _overlayManager.FilesDropped += OnFilesDropped;
         _popoverManager.FilesDropped += OnFilesDropped;
         _fullscreenDetector.FullscreenChanged += OnFullscreenChanged;
@@ -223,10 +261,136 @@ public sealed class RunicHost : IDisposable
         InvalidatePopoverIfOpen(ClipboardModule.PopoverId);
 
     private void OnFileShelfChanged(object? sender, IReadOnlyList<FileShelfItem> items) =>
-        InvalidatePopoverIfOpen(FileShelfModule.PopoverId);
+        InvalidatePopoverIfOpen(FileShelfModule.PopoverId, FileShelfModule.PeekPopoverId);
+
+    private void OnBrightnessChanged(object? sender, BrightnessSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SystemPopoverOwnerId);
+
+    private void OnMicChanged(object? sender, MicSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SystemPopoverOwnerId, MediaPopoverOwnerId);
+
+    private void OnBluetoothBatteryChanged(object? sender, BluetoothBatterySnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SystemPopoverOwnerId);
+
+    private void OnAudioEffectsChanged(object? sender, AudioEffectsSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(MediaPopoverOwnerId);
+
+    private void OnMicHotkeyToggled(bool isMuted)
+    {
+        AlertItem alert = new(
+            Guid.NewGuid(),
+            SourceId: "runic.mic",
+            Title: isMuted ? "Mic Muted" : "Mic Live",
+            Subtitle: _configService.Current.Modules.Settings.System.MicMuteHotkey,
+            Priority: AlertPriority.High,
+            EnqueuedAt: DateTimeOffset.UtcNow,
+            Duration: TimeSpan.FromSeconds(2),
+            ReplaceKey: "runic.mic.mute");
+        _ = _alertQueue.Enqueue(alert);
+    }
+
+    private void OnBluetoothDeviceAlert(BluetoothBatteryDevice device, string message)
+    {
+        AlertItem alert = new(
+            Guid.NewGuid(),
+            SourceId: "runic.bluetooth",
+            Title: device.Name,
+            Subtitle: message,
+            Priority: device.BatteryPercent <= _bluetoothBatteryService.LowBatteryThresholdPercent ? AlertPriority.High : AlertPriority.Low,
+            EnqueuedAt: DateTimeOffset.UtcNow,
+            Duration: TimeSpan.FromSeconds(4),
+            ReplaceKey: $"runic.bt.{device.Id}");
+        _ = _alertQueue.Enqueue(alert);
+    }
 
     private void OnMediaPopoverInvalidateRequested() =>
         InvalidatePopoverIfOpen(MediaPopoverOwnerId);
+
+    private void OnFileShelfPopoverInvalidateRequested() =>
+        InvalidatePopoverIfOpen(FileShelfModule.PopoverId);
+
+    private void OnFileShelfPeekRequested(MonitorSnapshot monitor, RectI anchor, IPopoverContent content)
+    {
+        if (_disposed || _popoverManager.IsOpen)
+        {
+            return;
+        }
+
+        _popoverManager.Open(new PopoverOpenRequest(
+            FileShelfModule.PeekPopoverId,
+            anchor,
+            monitor,
+            content,
+            RequestTemporaryFocus: false));
+    }
+
+    private void OnFileShelfPeekDismissRequested()
+    {
+        if (!_disposed && string.Equals(_popoverManager.ActiveOwnerId, FileShelfModule.PeekPopoverId, StringComparison.Ordinal))
+        {
+            _popoverManager.Close(FileShelfModule.PeekPopoverId);
+        }
+    }
+
+    private void OnBeginTextDragRequested(string text)
+    {
+        if (_disposed || string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                DataObject data = new(DataFormats.UnicodeText, text);
+                _ = DragDrop.DoDragDrop(new Border(), data, DragDropEffects.Copy);
+            }
+            catch (COMException)
+            {
+                // Ignore cancelled or rejected OLE drag-drop targets.
+            }
+            catch (InvalidOperationException)
+            {
+                // Ignore drag-drop errors during shutdown.
+            }
+        });
+    }
+
+    private void OnBeginFileDragRequested(string[] paths)
+    {
+        if (_disposed || paths is null || paths.Length == 0)
+        {
+            return;
+        }
+
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                DataObject data = new(DataFormats.FileDrop, paths);
+                _ = DragDrop.DoDragDrop(new Border(), data, DragDropEffects.Copy);
+            }
+            catch (COMException)
+            {
+                // Ignore cancelled or rejected OLE drag-drop targets.
+            }
+            catch (InvalidOperationException)
+            {
+                // Ignore drag-drop errors during shutdown.
+            }
+        });
+    }
 
     private void OnRequestCloseActivePopover() =>
         _popoverManager.Close();
@@ -315,9 +479,22 @@ public sealed class RunicHost : IDisposable
         Config.Schema.RunicConfig cfg = _configService.Current;
         _clipboardService.MaxItems = cfg.Modules.Settings.Clipboard.MaxItems;
         _clipboardService.PersistToDisk = cfg.Modules.Settings.Clipboard.PersistToDisk;
+        _clipboardService.CaptureImages = cfg.Modules.Settings.Clipboard.CaptureImages;
+        _clipboardService.CaptureFiles = cfg.Modules.Settings.Clipboard.CaptureFiles;
+        _clipboardService.MaxImageEntries = cfg.Modules.Settings.Clipboard.MaxImageEntries;
+        _clipboardService.MaxImageBytes = cfg.Modules.Settings.Clipboard.MaxImageBytes;
+
         if (_fileShelfService is FileShelfService shelf)
         {
             shelf.MaxItems = cfg.Modules.Settings.FileShelf.MaxItems;
+        }
+
+        _bluetoothBatteryService.LowBatteryThresholdPercent = cfg.Modules.Settings.System.LowBatteryAlertPercent;
+        _micService.ConfigureHotkey(cfg.Modules.Settings.System.MicMuteHotkey);
+
+        if (Enum.TryParse(cfg.Modules.Settings.Media.AudioEffectPreset, ignoreCase: true, out AudioEffectPreset preset))
+        {
+            _audioEffectsService.SetPreset(preset);
         }
     }
 
@@ -401,6 +578,7 @@ public sealed class RunicHost : IDisposable
             _popoverManager.Close();
         }
 
+        _bluetoothBatteryService.SetSuspended(state.IsSessionLocked || state.IsSystemSuspended);
         _overlayManager.SetPowerState(state);
     }
 
@@ -510,6 +688,7 @@ public sealed class RunicHost : IDisposable
         }
 
         _trayIconService.SetPaused(_isPaused);
+        _bluetoothBatteryService.SetSuspended(_isPaused);
         _overlayManager.SetPaused(_isPaused);
         _logger.LogInformation("Runic paused state toggled to {IsPaused}.", _isPaused);
     }
@@ -622,10 +801,15 @@ public sealed class RunicHost : IDisposable
         _overlayManager.DebugModuleClicked -= OnDebugModuleClicked;
         _overlayManager.PopoverModuleRequested -= OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested -= OnMediaPopoverInvalidateRequested;
+        _overlayManager.FileShelfPopoverInvalidateRequested -= OnFileShelfPopoverInvalidateRequested;
         _overlayManager.RequestCloseActivePopover -= OnRequestCloseActivePopover;
         _overlayManager.FileShelfOpenRequested -= OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested -= OnFileShelfRevealRequested;
         _overlayManager.FileShelfAddFileRequested -= OnFileShelfAddFileRequested;
+        _overlayManager.BeginTextDragRequested -= OnBeginTextDragRequested;
+        _overlayManager.BeginFileDragRequested -= OnBeginFileDragRequested;
+        _overlayManager.FileShelfPeekRequested -= OnFileShelfPeekRequested;
+        _overlayManager.FileShelfPeekDismissRequested -= OnFileShelfPeekDismissRequested;
         _overlayManager.FilesDropped -= OnFilesDropped;
         _popoverManager.FilesDropped -= OnFilesDropped;
         _fullscreenDetector.FullscreenChanged -= OnFullscreenChanged;
@@ -641,6 +825,12 @@ public sealed class RunicHost : IDisposable
         _privacyService.Changed -= OnPrivacyChanged;
         _clipboardService.Changed -= OnClipboardChanged;
         _fileShelfService.Changed -= OnFileShelfChanged;
+        _brightnessService.Changed -= OnBrightnessChanged;
+        _micService.Changed -= OnMicChanged;
+        _micService.HotkeyToggled -= OnMicHotkeyToggled;
+        _bluetoothBatteryService.Changed -= OnBluetoothBatteryChanged;
+        _bluetoothBatteryService.DeviceAlert -= OnBluetoothDeviceAlert;
+        _audioEffectsService.Changed -= OnAudioEffectsChanged;
 
         _trayIconService.CustomizeRequested -= OnCustomizeRequested;
         _trayIconService.TogglePauseRequested -= OnTogglePauseRequested;
@@ -669,6 +859,11 @@ public sealed class RunicHost : IDisposable
         _audioService.Dispose();
         _networkService.Dispose();
         _batteryService.Dispose();
+        _brightnessService.Dispose();
+        _micService.Dispose();
+        _bluetoothBatteryService.Dispose();
+        _systemInfoService.Dispose();
+        _lyricsService.Dispose();
         _wallpaperAccentService.Dispose();
         _lifecycleWatcher.Dispose();
         _overlayManager.Dispose();

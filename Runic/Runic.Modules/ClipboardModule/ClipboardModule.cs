@@ -5,8 +5,8 @@ using Runic.Core.Models;
 namespace Runic.Modules.ClipboardModule;
 
 /// <summary>
-/// Compact Clipboard History Rune displaying a crisp geometric clipboard icon and item count badge.
-/// Clicking opens the themed ClipboardPopoverContent to copy recent snippets or clear history.
+/// Compact Clipboard History Rune displaying a crisp geometric clipboard icon and item count pill badge.
+/// Clicking opens the upgraded ClipboardPopoverContent with search, category filters, pin, thumbnails, and drag-out.
 /// </summary>
 public sealed class ClipboardModule : IRunicModule, IPopoverModule
 {
@@ -15,6 +15,8 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
 
     private readonly IClipboardService _clipboardService;
     private readonly Action _closePopover;
+    private readonly Action<string>? _beginTextDrag;
+    private readonly Action<string[]>? _beginFileDrag;
     private IModuleContext? _context;
     private int _count;
     private bool _hovered;
@@ -25,16 +27,22 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
     public int Order => 5;
     public string PopoverOwnerId => PopoverId;
 
-    public ClipboardModule(IClipboardService clipboardService, Action closePopover)
+    public ClipboardModule(
+        IClipboardService clipboardService,
+        Action closePopover,
+        Action<string>? beginTextDrag = null,
+        Action<string[]>? beginFileDrag = null)
     {
         ArgumentNullException.ThrowIfNull(clipboardService);
         ArgumentNullException.ThrowIfNull(closePopover);
         _clipboardService = clipboardService;
         _closePopover = closePopover;
+        _beginTextDrag = beginTextDrag;
+        _beginFileDrag = beginFileDrag;
     }
 
     public IPopoverContent CreatePopoverContent() =>
-        new ClipboardPopoverContent(_clipboardService, _closePopover);
+        new ClipboardPopoverContent(_clipboardService, _closePopover, _beginTextDrag, _beginFileDrag);
 
     public void Initialize(IModuleContext context)
     {
@@ -60,7 +68,7 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
     public ModuleSize Measure(float maxWidth, float maxHeight, float dpiScale)
     {
         _ = dpiScale;
-        float width = _count > 0 ? 34f : 22f;
+        float width = _count > 0 ? 38f : 22f;
         return new ModuleSize(Math.Min(maxWidth, width), Math.Min(maxHeight, 26f));
     }
 
@@ -79,7 +87,7 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
         // Crisp geometric clipboard icon
         float iconW = 11f * dpi;
         float iconH = 13f * dpi;
-        float iconX = bounds.X + 5f * dpi;
+        float iconX = bounds.X + (5f * dpi);
         float iconY = midY - (iconH * 0.5f) + (0.5f * dpi);
         string strokeHex = _hovered ? tokens.AccentHex : tokens.TextPrimaryHex;
 
@@ -90,7 +98,6 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
             strokeHex,
             _hovered ? 1f : 0.90f);
 
-        // Top clip bar
         float clipW = 6f * dpi;
         float clipH = 2.6f * dpi;
         context.DrawRoundedRect(
@@ -99,7 +106,6 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
             strokeHex,
             0.95f);
 
-        // Two subtle text lines inside clipboard
         float lineX1 = iconX + (2.6f * dpi);
         float lineX2 = iconX + iconW - (2.6f * dpi);
         context.DrawLine(lineX1, iconY + (5.2f * dpi), lineX2, iconY + (5.2f * dpi), Math.Max(1f, 1f * dpi), strokeHex, 0.65f);
@@ -108,8 +114,21 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
         if (_count > 0)
         {
             string countText = _count > 99 ? "99" : _count.ToString(CultureInfo.InvariantCulture);
-            float countX = iconX + iconW + (4f * dpi);
-            context.DrawText(countText, countX, midY, tokens.TextSecondaryHex, 0.92f, Math.Max(9.5f, tokens.BaseFontSizeDip - 2f), 600, tabularNumerals: true);
+            float badgeFont = Math.Max(8.5f, tokens.BaseFontSizeDip - 3f);
+            float textW = context.MeasureTextWidth(countText, badgeFont, 600, tabularNumerals: true);
+            float badgeW = Math.Max(14f * dpi, textW + (6f * dpi));
+            float badgeH = 14f * dpi;
+            RectF badgeRect = new(iconX + iconW + (3f * dpi), midY - (badgeH * 0.5f), badgeW, badgeH);
+            context.DrawRoundedRect(badgeRect, badgeH * 0.5f, tokens.AccentHex, 0.22f);
+            context.DrawText(
+                countText,
+                badgeRect.X + ((badgeW - textW) * 0.5f),
+                midY,
+                tokens.AccentHex,
+                0.98f,
+                badgeFont,
+                600,
+                tabularNumerals: true);
         }
     }
 

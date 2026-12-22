@@ -119,7 +119,25 @@ public sealed class FileShelfService : IFileShelfService
                     fileName = fullPath;
                 }
 
-                _items.Insert(0, new FileShelfItem(fullPath, fileName, isDirectory, DateTimeOffset.UtcNow));
+                string extension = isDirectory ? string.Empty : Path.GetExtension(trimmed).ToLowerInvariant();
+                long fileSizeBytes = 0;
+                if (isFile)
+                {
+                    try
+                    {
+                        fileSizeBytes = new FileInfo(fullPath).Length;
+                    }
+                    catch (IOException)
+                    {
+                        fileSizeBytes = 0;
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        fileSizeBytes = 0;
+                    }
+                }
+
+                _items.Insert(0, new FileShelfItem(fullPath, fileName, isDirectory, DateTimeOffset.UtcNow, extension, fileSizeBytes));
                 if (_items.Count > _maxItems)
                 {
                     _items.RemoveRange(_maxItems, _items.Count - _maxItems);

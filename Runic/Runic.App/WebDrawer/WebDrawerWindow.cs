@@ -36,10 +36,10 @@ internal sealed class WebDrawerWindow : Window
         _themeProvider = themeProvider;
 
         ThemeTokens tokens = themeProvider.ActiveTokens;
-        _bgBrush = CreateBrush(tokens.SurfaceHex, Color.FromRgb(22, 24, 29));
+        _bgBrush = CreateBrush(tokens.SurfaceTintHex, Color.FromRgb(22, 24, 29));
         _cardBrush = CreateBrush(tokens.IsDarkMode ? "#21242D" : "#F0F2F6", Color.FromRgb(33, 36, 45));
         _controlBrush = CreateBrush(tokens.IsDarkMode ? "#2B2F3A" : "#E4E8F0", Color.FromRgb(43, 47, 58));
-        _borderBrush = CreateBrush(tokens.BorderHex, Color.FromRgb(64, 70, 84));
+        _borderBrush = CreateBrush(tokens.BorderColorHex, Color.FromRgb(64, 70, 84));
         _textPrimaryBrush = CreateBrush(tokens.TextPrimaryHex, Colors.White);
         _textSecondaryBrush = CreateBrush(tokens.TextSecondaryHex, Color.FromRgb(166, 173, 190));
         _accentBrush = CreateBrush(tokens.AccentHex, Color.FromRgb(108, 166, 255));

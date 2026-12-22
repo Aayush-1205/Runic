@@ -814,7 +814,7 @@ public sealed partial class Win32ClipboardService : IClipboardService
 
             if (hasFiles)
             {
-                IReadOnlyList<string>? files = ReadFileDropUnsafe();
+                List<string>? files = ReadFileDropUnsafe();
                 if (files is { Count: > 0 })
                 {
                     string summary = files.Count == 1
@@ -885,7 +885,7 @@ public sealed partial class Win32ClipboardService : IClipboardService
         }
     }
 
-    private static unsafe IReadOnlyList<string>? ReadFileDropUnsafe()
+    private static unsafe List<string>? ReadFileDropUnsafe()
     {
         HANDLE hData = PInvoke.GetClipboardData(CfHDrop);
         if (hData.IsNull)

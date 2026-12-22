@@ -309,7 +309,7 @@ public sealed partial class Win32BluetoothBatteryService : IBluetoothBatteryServ
         return "Audio";
     }
 
-    private static bool AreListsEqual(IReadOnlyList<BluetoothBatteryDevice> a, IReadOnlyList<BluetoothBatteryDevice> b)
+    private static bool AreListsEqual(IReadOnlyList<BluetoothBatteryDevice> a, List<BluetoothBatteryDevice> b)
     {
         if (a.Count != b.Count)
         {

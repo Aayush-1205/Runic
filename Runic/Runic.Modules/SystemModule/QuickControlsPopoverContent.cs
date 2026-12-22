@@ -265,7 +265,7 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         }
 
         // 5. Connected Bluetooth device batteries
-        IReadOnlyList<BluetoothBatteryDevice> btDevices = GetVisibleBluetoothDevices();
+        List<BluetoothBatteryDevice> btDevices = GetVisibleBluetoothDevices();
         if (btDevices.Count > 0)
         {
             float labelH = 18f * dpi;
@@ -498,7 +498,7 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         }
     }
 
-    private (RectF TrackPx, RectF ButtonPx) DrawSliderRow(
+    private static (RectF TrackPx, RectF ButtonPx) DrawSliderRow(
         IRenderContext context,
         RectF bounds,
         float y,
@@ -586,7 +586,7 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         }
     }
 
-    private IReadOnlyList<BluetoothBatteryDevice> GetVisibleBluetoothDevices()
+    private List<BluetoothBatteryDevice> GetVisibleBluetoothDevices()
     {
         if (!_showBluetoothBattery || _bluetoothBatteryService is null)
         {

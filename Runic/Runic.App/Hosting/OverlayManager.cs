@@ -1427,7 +1427,7 @@ public sealed class OverlayManager : IDisposable
         }
     }
 
-    private void ClearHoveredModule(OverlayInstance instance, PointerInput input)
+    private static void ClearHoveredModule(OverlayInstance instance, PointerInput input)
     {
         string? previousHoveredId = instance.HoveredModuleId;
         if (previousHoveredId is null)

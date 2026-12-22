@@ -17,6 +17,8 @@ public sealed class CalendarPopoverContent : IPopoverContent
 
     private static readonly string[] s_weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
+    private readonly IReadOnlyList<(string Label, string TimeZoneId)> _worldClocks;
+    private readonly bool _use24Hour;
     private int _displayYear;
     private int _displayMonth;
     private RectF _prevButtonBoundsPx = RectF.Empty;
@@ -24,8 +26,12 @@ public sealed class CalendarPopoverContent : IPopoverContent
 
     public string Id => "runic.clock.calendar";
 
-    public CalendarPopoverContent()
+    public CalendarPopoverContent(
+        IReadOnlyList<(string Label, string TimeZoneId)>? worldClocks = null,
+        bool use24Hour = true)
     {
+        _worldClocks = worldClocks ?? [];
+        _use24Hour = use24Hour;
         DateTime today = DateTime.Today;
         _displayYear = today.Year;
         _displayMonth = today.Month;
@@ -41,7 +47,8 @@ public sealed class CalendarPopoverContent : IPopoverContent
     public ModuleSize Measure(float maxWidthDip, float maxHeightDip, float dpiScale)
     {
         _ = dpiScale;
-        float height = HeaderHeightDip + WeekdayRowHeightDip + (6f * DayCellHeightDip) + 4f;
+        float worldHeight = _worldClocks.Count > 0 ? 12f + (_worldClocks.Count * 20f) : 0f;
+        float height = HeaderHeightDip + WeekdayRowHeightDip + (6f * DayCellHeightDip) + 4f + worldHeight;
         return new ModuleSize(Math.Min(maxWidthDip, PreferredWidthDip), Math.Min(maxHeightDip, height));
     }
 
@@ -113,6 +120,47 @@ public sealed class CalendarPopoverContent : IPopoverContent
 
                 context.DrawText(dayText, centerX - (textW * 0.5f), centerY, textHex, opacity, dayFont, isToday ? 600 : tokens.FontWeight, true);
             }
+        }
+
+        if (_worldClocks.Count > 0)
+        {
+            float wcY = dayStartY + (6f * dayH) + (6f * dpi);
+            context.DrawLine(contentBoundsPx.X, wcY, contentBoundsPx.Right, wcY, Math.Max(1f, dpi * 0.8f), tokens.BorderColorHex, 0.16f);
+            wcY += 8f * dpi;
+            DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+            string timeFmt = _use24Hour ? "HH:mm" : "h:mm tt";
+            float wcFont = Math.Max(10.5f, tokens.BaseFontSizeDip - 1f);
+
+            for (int i = 0; i < _worldClocks.Count; i++)
+            {
+                (string label, string tzId) = _worldClocks[i];
+                string formatted = FormatWorldTime(utcNow, tzId, timeFmt);
+                float rowMidY = wcY + (9f * dpi);
+                context.DrawText(label, contentBoundsPx.X + (2f * dpi), rowMidY, tokens.TextSecondaryHex, 0.92f, wcFont, 500, false);
+                float tw = context.MeasureTextWidth(formatted, wcFont, 600, true);
+                context.DrawText(formatted, contentBoundsPx.Right - tw - (2f * dpi), rowMidY, tokens.TextPrimaryHex, 0.96f, wcFont, 600, true);
+                wcY += 20f * dpi;
+            }
+        }
+    }
+
+    private static string FormatWorldTime(DateTimeOffset utcNow, string tzId, string timeFormat)
+    {
+        try
+        {
+            TimeZoneInfo tz = TimeZoneInfo.FindSystemTimeZoneById(tzId);
+            DateTimeOffset local = TimeZoneInfo.ConvertTime(utcNow, tz);
+            string dayTag = local.Date == DateTime.Today ? string.Empty
+                : local.Date > DateTime.Today ? " +1d" : " -1d";
+            return local.ToString(timeFormat, CultureInfo.InvariantCulture) + dayTag;
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return "—";
+        }
+        catch (InvalidTimeZoneException)
+        {
+            return "—";
         }
     }
 

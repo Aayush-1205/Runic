@@ -207,6 +207,45 @@ public sealed record ModuleSettingsCollection
     [JsonPropertyName("runic.fileshelf")]
     public FileShelfSettings FileShelf { get; init; } = new();
 
+    [JsonPropertyName("runic.stats")]
+    public StatsSettings Stats { get; init; } = new();
+
+    [JsonPropertyName("runic.weather")]
+    public WeatherSettings Weather { get; init; } = new();
+
+    [JsonPropertyName("runic.timer")]
+    public TimerSettings Timer { get; init; } = new();
+
+    [JsonPropertyName("runic.tasks")]
+    public TasksSettings Tasks { get; init; } = new();
+
+    [JsonPropertyName("runic.notes")]
+    public NotesSettings Notes { get; init; } = new();
+
+    [JsonPropertyName("runic.search")]
+    public SearchSettings Search { get; init; } = new();
+
+    [JsonPropertyName("runic.aiagent")]
+    public AiAgentSettings AiAgent { get; init; } = new();
+
+    [JsonPropertyName("runic.servers")]
+    public ServersSettings Servers { get; init; } = new();
+
+    [JsonPropertyName("runic.capture")]
+    public CaptureSettings Capture { get; init; } = new();
+
+    [JsonPropertyName("runic.notifications")]
+    public NotificationsSettings Notifications { get; init; } = new();
+
+    [JsonPropertyName("runic.webdrawer")]
+    public WebDrawerSettings WebDrawer { get; init; } = new();
+
+    [JsonPropertyName("runic.launcher")]
+    public LauncherSettings Launcher { get; init; } = new();
+
+    [JsonPropertyName("runic.power")]
+    public PowerPillSettings Power { get; init; } = new();
+
     [JsonPropertyName("plugins")]
     public Dictionary<string, Dictionary<string, string>> Plugins { get; init; } = [];
 }
@@ -219,11 +258,18 @@ public sealed record DebugStatusSettings
     public int SampleIntervalMs { get; init; } = 1000;
 }
 
+public sealed record WorldClockPinConfig
+{
+    public string Label { get; init; } = "UTC";
+    public string TimeZoneId { get; init; } = "UTC";
+}
+
 public sealed record ClockSettings
 {
     public bool ShowSeconds { get; init; }
     public bool Use24Hour { get; init; } = true;
     public bool ShowDate { get; init; }
+    public IReadOnlyList<WorldClockPinConfig> WorldClocks { get; init; } = [];
 }
 
 public sealed record SystemSettings
@@ -271,6 +317,147 @@ public sealed record FileShelfSettings
     public bool EnableHoverPreview { get; init; } = true;
     public bool ShowThumbnails { get; init; } = true;
     public string DefaultSort { get; init; } = "DateAdded";
+}
+
+public sealed record StatsSettings
+{
+    public int SampleIntervalMs { get; init; } = 1500;
+    public bool ShowRam { get; init; } = true;
+    public bool ShowDisk { get; init; }
+    public bool ShowNetwork { get; init; } = true;
+    public bool ShowGpu { get; init; }
+    public bool ShowTemps { get; init; }
+}
+
+public sealed record WeatherSettings
+{
+    public string LocationName { get; init; } = "London";
+    public double Latitude { get; init; } = 51.5072;
+    public double Longitude { get; init; } = -0.1276;
+    public bool UseCelsius { get; init; } = true;
+    public int RefreshMinutes { get; init; } = 30;
+}
+
+public sealed record TimerSettings
+{
+    public int FocusMinutes { get; init; } = 25;
+    public int ShortBreakMinutes { get; init; } = 5;
+    public int LongBreakMinutes { get; init; } = 15;
+    public bool NotifyOnComplete { get; init; } = true;
+}
+
+public sealed record TasksSettings
+{
+    public bool NotifyDueReminders { get; init; } = true;
+    public int DefaultSnoozeMinutes { get; init; } = 10;
+}
+
+public sealed record NotesSettings
+{
+    public int MaxLength { get; init; } = 8000;
+}
+
+public sealed record SearchSettings
+{
+    public string Hotkey { get; init; } = "Alt+Space";
+    public int MaxResults { get; init; } = 8;
+    public bool IncludeStartMenu { get; init; } = true;
+    public bool IncludeRecentItems { get; init; } = true;
+}
+
+public sealed record AiAgentSettings
+{
+    public string StatusFilePath { get; init; } = string.Empty;
+    public bool ShowLabel { get; init; } = true;
+}
+
+public sealed record ServersSettings
+{
+    public string PortsCsv { get; init; } = "3000,3001,4200,5000,5173,5174,8000,8080,8443";
+    public int AutoRefreshSeconds { get; init; }
+}
+
+public sealed record CaptureSettings
+{
+    public string RecordHotkey { get; init; } = "Win+Alt+R";
+}
+
+public sealed record NotificationsSettings
+{
+    public int MaxItems { get; init; } = 40;
+    public bool ShowUnreadBadge { get; init; } = true;
+}
+
+public sealed record BookmarkConfig
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string Url { get; init; } = string.Empty;
+    public string Category { get; init; } = "General";
+}
+
+public sealed record WebDrawerSettings
+{
+    public IReadOnlyList<BookmarkConfig> Bookmarks { get; init; } =
+    [
+        new() { Id = "localhost-3000", Title = "Localhost :3000", Url = "http://localhost:3000", Category = "Dev" },
+        new() { Id = "github", Title = "GitHub", Url = "https://github.com", Category = "Dev" },
+        new() { Id = "mdn", Title = "MDN Docs", Url = "https://developer.mozilla.org", Category = "Docs" },
+        new() { Id = "dotnet-docs", Title = ".NET Docs", Url = "https://learn.microsoft.com/dotnet", Category = "Docs" },
+    ];
+}
+
+public sealed record LauncherEntryConfig
+{
+    public string Id { get; init; } = string.Empty;
+    public string Label { get; init; } = string.Empty;
+    public string Target { get; init; } = string.Empty;
+    public string Kind { get; init; } = "App";
+}
+
+public sealed record LauncherPresetConfig
+{
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public IReadOnlyList<LauncherEntryConfig> Entries { get; init; } = [];
+}
+
+public sealed record LauncherSettings
+{
+    public string ActivePresetId { get; init; } = "coding";
+    public IReadOnlyList<LauncherPresetConfig> Presets { get; init; } =
+    [
+        new()
+        {
+            Id = "coding",
+            Name = "Coding",
+            Entries =
+            [
+                new() { Id = "wt", Label = "Terminal", Target = "wt.exe", Kind = "App" },
+                new() { Id = "vscode", Label = "VS Code", Target = "code", Kind = "App" },
+                new() { Id = "explorer", Label = "Files", Target = "explorer.exe", Kind = "App" },
+                new() { Id = "github", Label = "GitHub", Target = "https://github.com", Kind = "Url" },
+            ],
+        },
+        new()
+        {
+            Id = "utilities",
+            Name = "Utilities",
+            Entries =
+            [
+                new() { Id = "calc", Label = "Calculator", Target = "calc.exe", Kind = "App" },
+                new() { Id = "notepad", Label = "Notepad", Target = "notepad.exe", Kind = "App" },
+                new() { Id = "settings", Label = "Settings", Target = "ms-settings:", Kind = "Url" },
+                new() { Id = "taskmgr", Label = "Task Mgr", Target = "taskmgr.exe", Kind = "App" },
+            ],
+        },
+    ];
+}
+
+public sealed record PowerPillSettings
+{
+    public bool ShowHibernate { get; init; } = true;
+    public bool ShowSignOut { get; init; } = true;
 }
 
 [JsonSourceGenerationOptions(

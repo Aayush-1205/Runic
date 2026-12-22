@@ -13,6 +13,7 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
     public const string ModuleId = "runic.clock";
 
     private readonly Lock _gate = new();
+    private readonly IReadOnlyList<(string Label, string TimeZoneId)> _worldClocks;
 
     private IModuleContext? _context;
     private Timer? _clockTimer;
@@ -29,6 +30,11 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
     public LayoutZone Zone => LayoutZone.Right;
     public int Order => 10;
     public string PopoverOwnerId => "runic.clock.calendar";
+
+    public ClockModule(IReadOnlyList<(string Label, string TimeZoneId)>? worldClocks = null)
+    {
+        _worldClocks = worldClocks ?? [];
+    }
 
     public void Initialize(IModuleContext context)
     {
@@ -52,7 +58,7 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
         }
     }
 
-    public IPopoverContent CreatePopoverContent() => new CalendarPopoverContent();
+    public IPopoverContent CreatePopoverContent() => new CalendarPopoverContent(_worldClocks, _use24Hour);
 
     public void OnSuspended()
     {

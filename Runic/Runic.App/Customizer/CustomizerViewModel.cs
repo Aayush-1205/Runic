@@ -37,11 +37,24 @@ internal sealed class CustomizerViewModel
     public static readonly IReadOnlyList<RuneDescriptor> KnownRunes =
     [
         new("runic.activewindow", "Active Window", "Focused app name and truncated title with zero polling.", LayoutZone.Left),
-        new("runic.clock", "Clock & Calendar", "Tabular clock with minute-boundary wakes and month-grid popover.", LayoutZone.Right),
+        new("runic.clock", "Clock & Calendar", "Tabular clock with minute-boundary wakes, world clocks, and month-grid popover.", LayoutZone.Right),
         new("runic.system", "System Status", "Audio wheel, network, battery (laptops), privacy dot, and quick controls.", LayoutZone.Right),
         new("runic.media", "Live Media Pill", "SMTC now-playing pill with lazy album art and transport popover.", LayoutZone.Center),
         new("runic.clipboard", "Clipboard History", "Privacy-aware in-memory clipboard snippets with hex color swatches.", LayoutZone.Right),
         new("runic.fileshelf", "File Shelf", "Path-only drop zone for quick Open, Reveal in Explorer, and Add File.", LayoutZone.Right),
+        new("runic.stats", "System Stats", "Live CPU, RAM, disk, network, and optional GPU/temp sparklines.", LayoutZone.Left),
+        new("runic.weather", "Weather", "Open-Meteo current conditions with vector icons and 3-day forecast.", LayoutZone.Left),
+        new("runic.timer", "Timer & Pomodoro", "Zero-drift countdown timer with Pomodoro presets and completion alert.", LayoutZone.Center),
+        new("runic.tasks", "Tasks & Reminders", "Quick task list with +15m/+1h due chips, reminders, and snooze.", LayoutZone.Right),
+        new("runic.notes", "Quick Notes", "Debounced scratchpad saved automatically to %APPDATA%\\Runic\\notes.md.", LayoutZone.Right),
+        new("runic.search", "Universal Search", "Quick launcher with Start Menu apps, actions, and Alt+Space hotkey.", LayoutZone.Center),
+        new("runic.aiagent", "AI Agent Status", "Zero-polling file-watch indicator for %APPDATA%\\Runic\\agent-status.json.", LayoutZone.Left),
+        new("runic.servers", "Dev Servers", "Listening localhost port scanner with Open in Browser and guarded Stop.", LayoutZone.Left),
+        new("runic.capture", "Screen Capture", "Screenshot snipping and recording toggle with active recording dot.", LayoutZone.Right),
+        new("runic.notifications", "Notifications Inbox", "Captured alert inbox with unread badge, snooze, dismiss, and clear.", LayoutZone.Right),
+        new("runic.webdrawer", "Web Drawer", "Pinned bookmarks popover with lazy-loaded Web Drawer mini window.", LayoutZone.Right),
+        new("runic.launcher", "App Launcher", "Preset-based 2-column quick app and URL launcher grid.", LayoutZone.Left),
+        new("runic.power", "Power Pill", "Lock, Sleep, Hibernate, Sign Out, Restart, and Shut Down with confirm guard.", LayoutZone.Right),
         new("debug.status", "Debug Status", "Diagnostic proof-of-life status rune with RAM/FPS hover readout.", LayoutZone.Left),
     ];
 

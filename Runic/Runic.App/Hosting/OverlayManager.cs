@@ -10,12 +10,25 @@ using Runic.Core.Models;
 using Runic.Core.Plugins;
 using Runic.Core.State;
 using Runic.Modules.ActiveWindowModule;
+using Runic.Modules.AiAgentModule;
+using Runic.Modules.CaptureModule;
 using Runic.Modules.ClipboardModule;
 using Runic.Modules.ClockModule;
 using Runic.Modules.DebugStatusModule;
 using Runic.Modules.FileShelfModule;
+using Runic.Modules.LauncherModule;
 using Runic.Modules.MediaModule;
+using Runic.Modules.NotesModule;
+using Runic.Modules.NotificationsModule;
+using Runic.Modules.PowerModule;
+using Runic.Modules.SearchModule;
+using Runic.Modules.ServersModule;
+using Runic.Modules.StatsModule;
 using Runic.Modules.SystemModule;
+using Runic.Modules.TasksModule;
+using Runic.Modules.TimerModule;
+using Runic.Modules.WeatherModule;
+using Runic.Modules.WebDrawerModule;
 using Runic.Platform.Win32.AppBar;
 using Runic.Platform.Win32.Windowing;
 using Runic.Rendering.Animation;
@@ -63,6 +76,17 @@ public sealed class OverlayManager : IDisposable
     private readonly IAudioSpectrumProvider _spectrumProvider;
     private readonly IAudioEffectsService _audioEffectsService;
     private readonly ILyricsService _lyricsService;
+    private readonly ISystemStatsService _statsService;
+    private readonly IWeatherService _weatherService;
+    private readonly ITaskStoreService _taskStoreService;
+    private readonly INotesService _notesService;
+    private readonly ISearchService _searchService;
+    private readonly IAiAgentStatusService _aiAgentStatusService;
+    private readonly ILocalServerService _localServerService;
+    private readonly ICaptureController _captureController;
+    private readonly INotificationInboxService _notificationInboxService;
+    private readonly IWebDrawerService _webDrawerService;
+    private readonly IAppLauncherService _appLauncherService;
     private readonly IPluginLoader _pluginLoader;
     private readonly Dispatcher _dispatcher;
 
@@ -124,6 +148,17 @@ public sealed class OverlayManager : IDisposable
         IAudioSpectrumProvider spectrumProvider,
         IAudioEffectsService audioEffectsService,
         ILyricsService lyricsService,
+        ISystemStatsService statsService,
+        IWeatherService weatherService,
+        ITaskStoreService taskStoreService,
+        INotesService notesService,
+        ISearchService searchService,
+        IAiAgentStatusService aiAgentStatusService,
+        ILocalServerService localServerService,
+        ICaptureController captureController,
+        INotificationInboxService notificationInboxService,
+        IWebDrawerService webDrawerService,
+        IAppLauncherService appLauncherService,
         IPluginLoader pluginLoader,
         Application application)
     {
@@ -150,6 +185,17 @@ public sealed class OverlayManager : IDisposable
         _spectrumProvider = spectrumProvider;
         _audioEffectsService = audioEffectsService;
         _lyricsService = lyricsService;
+        _statsService = statsService;
+        _weatherService = weatherService;
+        _taskStoreService = taskStoreService;
+        _notesService = notesService;
+        _searchService = searchService;
+        _aiAgentStatusService = aiAgentStatusService;
+        _localServerService = localServerService;
+        _captureController = captureController;
+        _notificationInboxService = notificationInboxService;
+        _webDrawerService = webDrawerService;
+        _appLauncherService = appLauncherService;
         _pluginLoader = pluginLoader;
         _dispatcher = application.Dispatcher;
 
@@ -619,7 +665,17 @@ public sealed class OverlayManager : IDisposable
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            ClockModule module = new();
+            List<(string Label, string TimeZoneId)> worldClocks = new(s.WorldClocks.Count);
+            for (int i = 0; i < s.WorldClocks.Count; i++)
+            {
+                WorldClockPinConfig pin = s.WorldClocks[i];
+                if (!string.IsNullOrWhiteSpace(pin.TimeZoneId))
+                {
+                    worldClocks.Add((pin.Label, pin.TimeZoneId));
+                }
+            }
+
+            ClockModule module = new(worldClocks);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -743,6 +799,171 @@ public sealed class OverlayManager : IDisposable
             };
 
             DebugStatusModule module = new();
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, StatsModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            StatsSettings s = config.Modules.Settings.Stats;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["showRam"] = s.ShowRam ? "true" : "false",
+                ["showDisk"] = s.ShowDisk ? "true" : "false",
+                ["showNetwork"] = s.ShowNetwork ? "true" : "false",
+                ["showGpu"] = s.ShowGpu ? "true" : "false",
+                ["showTemps"] = s.ShowTemps ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            StatsModule module = new(_statsService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, WeatherModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            WeatherModule module = new(_weatherService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, TimerModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            TimerSettings s = config.Modules.Settings.Timer;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["focusMinutes"] = s.FocusMinutes.ToString(CultureInfo.InvariantCulture),
+                ["shortBreakMinutes"] = s.ShortBreakMinutes.ToString(CultureInfo.InvariantCulture),
+                ["longBreakMinutes"] = s.LongBreakMinutes.ToString(CultureInfo.InvariantCulture),
+                ["notifyOnComplete"] = s.NotifyOnComplete ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            TimerModule module = new();
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, TasksModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            TasksSettings s = config.Modules.Settings.Tasks;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["defaultSnoozeMinutes"] = s.DefaultSnoozeMinutes.ToString(CultureInfo.InvariantCulture),
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            TasksModule module = new(_taskStoreService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, NotesModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            NotesModule module = new(_notesService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, SearchModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            SearchSettings s = config.Modules.Settings.Search;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["maxResults"] = s.MaxResults.ToString(CultureInfo.InvariantCulture),
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            SearchModule module = new(_searchService, OnRequestCloseActivePopover);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, AiAgentModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            AiAgentSettings s = config.Modules.Settings.AiAgent;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["showLabel"] = s.ShowLabel ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            AiAgentModule module = new(_aiAgentStatusService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, ServersModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            ServersModule module = new(_localServerService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, CaptureModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            CaptureModule module = new(_captureController);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, NotificationsModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            NotificationsSettings s = config.Modules.Settings.Notifications;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["showUnreadBadge"] = s.ShowUnreadBadge ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            NotificationsModule module = new(_notificationInboxService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, WebDrawerModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            WebDrawerModule module = new(_webDrawerService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, LauncherModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            LauncherModule module = new(_appLauncherService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, PowerModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            PowerPillSettings s = config.Modules.Settings.Power;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["showHibernate"] = s.ShowHibernate ? "true" : "false",
+                ["showSignOut"] = s.ShowSignOut ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            PowerModule module = new(_powerActionService);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -916,6 +1137,22 @@ public sealed class OverlayManager : IDisposable
                 : win)
             : RectI.Empty;
         return (target.Monitor, fallbackAnchor);
+    }
+
+    public (MonitorSnapshot Monitor, RectI AnchorScreenRect) GetModuleAnchor(string moduleId)
+    {
+        for (int i = 0; i < _instances.Count; i++)
+        {
+            OverlayInstance inst = _instances[i];
+            if (inst.IsVisible == true
+                && inst.LastPlacements.TryGetValue(moduleId, out RectF modRect)
+                && !modRect.IsEmpty)
+            {
+                return (inst.Monitor, BuildPopoverAnchor(inst, modRect));
+            }
+        }
+
+        return GetPrimaryAnchor();
     }
 
     /// <summary>

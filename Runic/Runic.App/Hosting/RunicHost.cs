@@ -7,14 +7,24 @@ using System.Windows.Controls;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 using Runic.App.Customizer;
+using Runic.App.WebDrawer;
 using Runic.Config;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Core.Plugins;
 using Runic.Core.State;
+using Runic.Modules.AiAgentModule;
 using Runic.Modules.ClipboardModule;
 using Runic.Modules.DebugStatusModule;
 using Runic.Modules.FileShelfModule;
+using Runic.Modules.LauncherModule;
+using Runic.Modules.NotesModule;
+using Runic.Modules.NotificationsModule;
+using Runic.Modules.SearchModule;
+using Runic.Modules.ServersModule;
+using Runic.Modules.StatsModule;
+using Runic.Modules.TasksModule;
+using Runic.Modules.WeatherModule;
 using Runic.Platform.Win32.Services;
 
 namespace Runic.App.Hosting;
@@ -62,11 +72,23 @@ public sealed class RunicHost : IDisposable
     private readonly IScreenCaptureProvider _screenCaptureProvider;
     private readonly IHardwareSensorProvider _hardwareSensorProvider;
     private readonly IFileConversionProvider _fileConversionProvider;
+    private readonly ISystemStatsService _statsService;
+    private readonly IWeatherService _weatherService;
+    private readonly ITaskStoreService _taskStoreService;
+    private readonly INotesService _notesService;
+    private readonly ISearchService _searchService;
+    private readonly IAiAgentStatusService _aiAgentStatusService;
+    private readonly ILocalServerService _localServerService;
+    private readonly ICaptureController _captureController;
+    private readonly INotificationInboxService _notificationInboxService;
+    private readonly IWebDrawerService _webDrawerService;
+    private readonly IAppLauncherService _appLauncherService;
     private readonly IPluginLoader _pluginLoader;
     private readonly Application _application;
     private readonly SystemSnapshotPopoverContent _snapshotPopover;
 
     private CustomizerWindow? _customizerWindow;
+    private WebDrawerWindow? _webDrawerWindow;
     private int _testAlertCounter;
     private bool _isPaused;
     private bool _disposed;
@@ -103,6 +125,17 @@ public sealed class RunicHost : IDisposable
         IScreenCaptureProvider screenCaptureProvider,
         IHardwareSensorProvider hardwareSensorProvider,
         IFileConversionProvider fileConversionProvider,
+        ISystemStatsService statsService,
+        IWeatherService weatherService,
+        ITaskStoreService taskStoreService,
+        INotesService notesService,
+        ISearchService searchService,
+        IAiAgentStatusService aiAgentStatusService,
+        ILocalServerService localServerService,
+        ICaptureController captureController,
+        INotificationInboxService notificationInboxService,
+        IWebDrawerService webDrawerService,
+        IAppLauncherService appLauncherService,
         IPluginLoader pluginLoader,
         Application application)
     {
@@ -137,6 +170,17 @@ public sealed class RunicHost : IDisposable
         _screenCaptureProvider = screenCaptureProvider;
         _hardwareSensorProvider = hardwareSensorProvider;
         _fileConversionProvider = fileConversionProvider;
+        _statsService = statsService;
+        _weatherService = weatherService;
+        _taskStoreService = taskStoreService;
+        _notesService = notesService;
+        _searchService = searchService;
+        _aiAgentStatusService = aiAgentStatusService;
+        _localServerService = localServerService;
+        _captureController = captureController;
+        _notificationInboxService = notificationInboxService;
+        _webDrawerService = webDrawerService;
+        _appLauncherService = appLauncherService;
         _pluginLoader = pluginLoader;
         _application = application;
 
@@ -187,6 +231,19 @@ public sealed class RunicHost : IDisposable
         _bluetoothBatteryService.DeviceAlert += OnBluetoothDeviceAlert;
         _audioEffectsService.Changed += OnAudioEffectsChanged;
 
+        _alertQueue.ActiveAlertChanged += OnActiveAlertChangedForInbox;
+        _weatherService.Changed += OnWeatherChanged;
+        _taskStoreService.Changed += OnTasksChanged;
+        _taskStoreService.ReminderDue += OnTaskReminderDue;
+        _notesService.Changed += OnNotesChanged;
+        _searchService.SearchHotkeyPressed += OnSearchHotkeyPressed;
+        _aiAgentStatusService.Changed += OnAiAgentStatusChanged;
+        _localServerService.Changed += OnLocalServersChanged;
+        _notificationInboxService.Changed += OnInboxChanged;
+        _notificationInboxService.SnoozeExpired += OnInboxSnoozeExpired;
+        _webDrawerService.DrawerOpenRequested += OnWebDrawerOpenRequested;
+        _appLauncherService.ActivePresetChanged += OnLauncherPresetChanged;
+
         _batteryService.Start();
         _networkService.Start();
         _audioService.Start();
@@ -217,6 +274,13 @@ public sealed class RunicHost : IDisposable
         SyncPhase9ServiceSettings();
         _activeWindowService.Start();
         _clipboardService.Start();
+        _statsService.Start();
+        _weatherService.Start();
+        _taskStoreService.Start();
+        _notesService.Start();
+        _aiAgentStatusService.Start();
+        _searchService.Start();
+        _notificationInboxService.Start();
         _configService.Changed += OnConfigChanged;
         _configService.StartWatching();
 
@@ -274,6 +338,159 @@ public sealed class RunicHost : IDisposable
 
     private void OnAudioEffectsChanged(object? sender, AudioEffectsSnapshot snapshot) =>
         InvalidatePopoverIfOpen(MediaPopoverOwnerId);
+
+    private void OnWeatherChanged(object? sender, WeatherSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(WeatherModule.PopoverId);
+
+    private void OnTasksChanged(object? sender, IReadOnlyList<TaskEntry> tasks) =>
+        InvalidatePopoverIfOpen(TasksModule.PopoverId);
+
+    private void OnNotesChanged(object? sender, string content) =>
+        InvalidatePopoverIfOpen(NotesModule.PopoverId);
+
+    private void OnAiAgentStatusChanged(object? sender, AiAgentStatusSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(AiAgentModule.PopoverId);
+
+    private void OnLocalServersChanged(object? sender, IReadOnlyList<LocalServerInfo> servers) =>
+        InvalidatePopoverIfOpen(ServersModule.PopoverId);
+
+    private void OnInboxChanged(object? sender, IReadOnlyList<InboxNotification> items) =>
+        InvalidatePopoverIfOpen(NotificationsModule.PopoverId);
+
+    private void OnLauncherPresetChanged(object? sender, string presetId) =>
+        InvalidatePopoverIfOpen(LauncherModule.PopoverId);
+
+    private void OnActiveAlertChangedForInbox(object? sender, AlertItem? activeAlert)
+    {
+        if (activeAlert is null || _disposed)
+        {
+            return;
+        }
+
+        _notificationInboxService.Add(
+            activeAlert.Title,
+            activeAlert.Subtitle,
+            activeAlert.Priority,
+            string.IsNullOrWhiteSpace(activeAlert.SourceId) ? "Runic" : activeAlert.SourceId);
+    }
+
+    private void OnTaskReminderDue(TaskEntry task)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_configService.Current.Modules.Settings.Tasks.NotifyDueReminders)
+        {
+            _ = _alertQueue.Enqueue(new AlertItem(
+                Guid.NewGuid(),
+                SourceId: "runic.tasks",
+                Title: "Task Reminder",
+                Subtitle: task.Title,
+                Priority: AlertPriority.High,
+                EnqueuedAt: DateTimeOffset.UtcNow,
+                Duration: TimeSpan.FromSeconds(5),
+                ReplaceKey: $"runic.task.{task.Id:N}"));
+        }
+
+        InvalidatePopoverIfOpen(TasksModule.PopoverId);
+    }
+
+    private void OnInboxSnoozeExpired(InboxNotification item)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _alertQueue.Enqueue(new AlertItem(
+            Guid.NewGuid(),
+            SourceId: item.Source,
+            Title: item.Title,
+            Subtitle: item.Subtitle,
+            Priority: item.Priority,
+            EnqueuedAt: DateTimeOffset.UtcNow,
+            Duration: TimeSpan.FromSeconds(5),
+            ReplaceKey: $"runic.inbox.{item.Id:N}"));
+    }
+
+    private void OnSearchHotkeyPressed()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_popoverManager.IsOpen && string.Equals(_popoverManager.ActiveOwnerId, SearchModule.PopoverId, StringComparison.Ordinal))
+            {
+                _popoverManager.Close(SearchModule.PopoverId);
+                return;
+            }
+
+            (MonitorSnapshot monitor, RectI anchorRect) = _overlayManager.GetModuleAnchor(SearchModule.ModuleId);
+            int maxResults = _configService.Current.Modules.Settings.Search.MaxResults;
+            SearchPopoverContent content = new(_searchService, () => _popoverManager.Close(SearchModule.PopoverId), maxResults);
+            _popoverManager.Open(new PopoverOpenRequest(
+                SearchModule.PopoverId,
+                anchorRect,
+                monitor,
+                content,
+                RequestTemporaryFocus: true));
+        });
+    }
+
+    private void OnWebDrawerOpenRequested(string? initialUrl)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_webDrawerWindow is not null)
+            {
+                _webDrawerWindow.SetUrl(initialUrl);
+                if (_webDrawerWindow.WindowState == WindowState.Minimized)
+                {
+                    _webDrawerWindow.WindowState = WindowState.Normal;
+                }
+
+                _ = _webDrawerWindow.Activate();
+                return;
+            }
+
+            WebDrawerWindow drawer = new(_webDrawerService, _themeProvider, initialUrl);
+            drawer.Closed += OnWebDrawerClosed;
+            _webDrawerWindow = drawer;
+            drawer.Show();
+            _logger.LogInformation("Runic Web Drawer opened lazily.");
+        });
+    }
+
+    private void OnWebDrawerClosed(object? sender, EventArgs e)
+    {
+        if (sender is WebDrawerWindow drawer)
+        {
+            drawer.Closed -= OnWebDrawerClosed;
+        }
+
+        _webDrawerWindow = null;
+        _logger.LogInformation("Runic Web Drawer closed and references released.");
+    }
 
     private void OnMicHotkeyToggled(bool isMuted)
     {
@@ -496,6 +713,83 @@ public sealed class RunicHost : IDisposable
         {
             _audioEffectsService.SetPreset(preset);
         }
+
+        bool globallySuspended = _isPaused
+            || _lifecycleWatcher.PowerState.IsSessionLocked
+            || _lifecycleWatcher.PowerState.IsSystemSuspended;
+
+        _statsService.SampleIntervalMs = cfg.Modules.Settings.Stats.SampleIntervalMs;
+        _statsService.SetSuspended(globallySuspended || !IsModuleActive(cfg, StatsModule.ModuleId));
+
+        Config.Schema.WeatherSettings weather = cfg.Modules.Settings.Weather;
+        _weatherService.Configure(weather.LocationName, weather.Latitude, weather.Longitude, weather.UseCelsius, weather.RefreshMinutes);
+        _weatherService.SetSuspended(globallySuspended || !IsModuleActive(cfg, WeatherModule.ModuleId));
+
+        _notesService.MaxLength = cfg.Modules.Settings.Notes.MaxLength;
+
+        Config.Schema.SearchSettings search = cfg.Modules.Settings.Search;
+        _searchService.IncludeStartMenu = search.IncludeStartMenu;
+        _searchService.IncludeRecentItems = search.IncludeRecentItems;
+        _searchService.ConfigureHotkey(search.Hotkey);
+
+        _aiAgentStatusService.ConfigurePath(cfg.Modules.Settings.AiAgent.StatusFilePath);
+        _localServerService.ConfigurePorts(cfg.Modules.Settings.Servers.PortsCsv);
+        _captureController.ConfigureHotkey(cfg.Modules.Settings.Capture.RecordHotkey);
+        _notificationInboxService.MaxItems = cfg.Modules.Settings.Notifications.MaxItems;
+        _notificationInboxService.SetSuspended(globallySuspended);
+
+        IReadOnlyList<Config.Schema.BookmarkConfig> cfgBookmarks = cfg.Modules.Settings.WebDrawer.Bookmarks;
+        List<BookmarkEntry> bookmarks = new(cfgBookmarks.Count);
+        for (int i = 0; i < cfgBookmarks.Count; i++)
+        {
+            Config.Schema.BookmarkConfig b = cfgBookmarks[i];
+            bookmarks.Add(new BookmarkEntry(b.Id, b.Title, b.Url, b.Category));
+        }
+
+        _webDrawerService.Configure(bookmarks);
+
+        IReadOnlyList<Config.Schema.LauncherPresetConfig> cfgPresets = cfg.Modules.Settings.Launcher.Presets;
+        List<LauncherPreset> launcherPresets = new(cfgPresets.Count);
+        for (int i = 0; i < cfgPresets.Count; i++)
+        {
+            Config.Schema.LauncherPresetConfig p = cfgPresets[i];
+            List<LauncherEntry> entries = new(p.Entries.Count);
+            for (int j = 0; j < p.Entries.Count; j++)
+            {
+                Config.Schema.LauncherEntryConfig e = p.Entries[j];
+                entries.Add(new LauncherEntry(e.Id, e.Label, e.Target, e.Kind));
+            }
+
+            launcherPresets.Add(new LauncherPreset(p.Id, p.Name, entries));
+        }
+
+        _appLauncherService.Configure(launcherPresets, cfg.Modules.Settings.Launcher.ActivePresetId);
+    }
+
+    private static bool IsModuleActive(Config.Schema.RunicConfig cfg, string moduleId)
+    {
+        Config.Schema.LayoutConfig layout = cfg.Layout;
+        if (layout.Left.Count > 0 || layout.Center.Count > 0 || layout.Right.Count > 0)
+        {
+            return ContainsIgnoreCase(layout.Left, moduleId)
+                || ContainsIgnoreCase(layout.Center, moduleId)
+                || ContainsIgnoreCase(layout.Right, moduleId);
+        }
+
+        return ContainsIgnoreCase(cfg.Modules.Enabled, moduleId);
+    }
+
+    private static bool ContainsIgnoreCase(IReadOnlyList<string> list, string value)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i], value, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void InvalidatePopoverIfOpen(string primaryOwnerId, string? secondaryOwnerId = null)
@@ -578,7 +872,12 @@ public sealed class RunicHost : IDisposable
             _popoverManager.Close();
         }
 
-        _bluetoothBatteryService.SetSuspended(state.IsSessionLocked || state.IsSystemSuspended);
+        bool suspended = state.IsSessionLocked || state.IsSystemSuspended;
+        Config.Schema.RunicConfig cfg = _configService.Current;
+        _bluetoothBatteryService.SetSuspended(suspended);
+        _statsService.SetSuspended(suspended || _isPaused || !IsModuleActive(cfg, StatsModule.ModuleId));
+        _weatherService.SetSuspended(suspended || _isPaused || !IsModuleActive(cfg, WeatherModule.ModuleId));
+        _notificationInboxService.SetSuspended(suspended || _isPaused);
         _overlayManager.SetPowerState(state);
     }
 
@@ -627,6 +926,8 @@ public sealed class RunicHost : IDisposable
             _popoverManager.ApplyConfig();
         });
     }
+
+    public void OpenCustomizer() => OnCustomizeRequested();
 
     private void OnCustomizeRequested()
     {
@@ -688,7 +989,12 @@ public sealed class RunicHost : IDisposable
         }
 
         _trayIconService.SetPaused(_isPaused);
+        Config.Schema.RunicConfig cfg = _configService.Current;
+        bool powerSuspended = _lifecycleWatcher.PowerState.IsSessionLocked || _lifecycleWatcher.PowerState.IsSystemSuspended;
         _bluetoothBatteryService.SetSuspended(_isPaused);
+        _statsService.SetSuspended(_isPaused || powerSuspended || !IsModuleActive(cfg, StatsModule.ModuleId));
+        _weatherService.SetSuspended(_isPaused || powerSuspended || !IsModuleActive(cfg, WeatherModule.ModuleId));
+        _notificationInboxService.SetSuspended(_isPaused || powerSuspended);
         _overlayManager.SetPaused(_isPaused);
         _logger.LogInformation("Runic paused state toggled to {IsPaused}.", _isPaused);
     }
@@ -832,6 +1138,19 @@ public sealed class RunicHost : IDisposable
         _bluetoothBatteryService.DeviceAlert -= OnBluetoothDeviceAlert;
         _audioEffectsService.Changed -= OnAudioEffectsChanged;
 
+        _alertQueue.ActiveAlertChanged -= OnActiveAlertChangedForInbox;
+        _weatherService.Changed -= OnWeatherChanged;
+        _taskStoreService.Changed -= OnTasksChanged;
+        _taskStoreService.ReminderDue -= OnTaskReminderDue;
+        _notesService.Changed -= OnNotesChanged;
+        _searchService.SearchHotkeyPressed -= OnSearchHotkeyPressed;
+        _aiAgentStatusService.Changed -= OnAiAgentStatusChanged;
+        _localServerService.Changed -= OnLocalServersChanged;
+        _notificationInboxService.Changed -= OnInboxChanged;
+        _notificationInboxService.SnoozeExpired -= OnInboxSnoozeExpired;
+        _webDrawerService.DrawerOpenRequested -= OnWebDrawerOpenRequested;
+        _appLauncherService.ActivePresetChanged -= OnLauncherPresetChanged;
+
         _trayIconService.CustomizeRequested -= OnCustomizeRequested;
         _trayIconService.TogglePauseRequested -= OnTogglePauseRequested;
         _trayIconService.SwitchAnchorModeRequested -= OnSwitchAnchorModeRequested;
@@ -849,6 +1168,13 @@ public sealed class RunicHost : IDisposable
             _customizerWindow = null;
         }
 
+        if (_webDrawerWindow is not null)
+        {
+            _webDrawerWindow.Closed -= OnWebDrawerClosed;
+            _webDrawerWindow.Close();
+            _webDrawerWindow = null;
+        }
+
         _popoverManager.Dispose();
         _fullscreenDetector.Dispose();
         _activeWindowService.Dispose();
@@ -864,6 +1190,14 @@ public sealed class RunicHost : IDisposable
         _bluetoothBatteryService.Dispose();
         _systemInfoService.Dispose();
         _lyricsService.Dispose();
+        _statsService.Dispose();
+        _weatherService.Dispose();
+        _taskStoreService.Dispose();
+        _notesService.Dispose();
+        _searchService.Dispose();
+        _aiAgentStatusService.Dispose();
+        _localServerService.Dispose();
+        _notificationInboxService.Dispose();
         _wallpaperAccentService.Dispose();
         _lifecycleWatcher.Dispose();
         _overlayManager.Dispose();

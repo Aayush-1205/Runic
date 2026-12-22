@@ -722,6 +722,11 @@ public sealed partial class CustomizerWindow : Window
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clock = c.Modules.Settings.Clock with { Use24Hour = val } } } }, saveImmediately: true)));
                 SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show date prefix", "Display short weekday and day beside the clock.", cfg.Modules.Settings.Clock.ShowDate,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clock = c.Modules.Settings.Clock with { ShowDate = val } } } }, saveImmediately: true)));
+                AddWorldClockToggle("Pin UTC", "Coordinated Universal Time", "UTC", "UTC", cfg);
+                AddWorldClockToggle("Pin IST (India)", "India Standard Time", "IST", "India Standard Time", cfg);
+                AddWorldClockToggle("Pin EST (New York)", "Eastern Standard Time", "NYC", "Eastern Standard Time", cfg);
+                AddWorldClockToggle("Pin PST (Pacific)", "Pacific Standard Time", "LAX", "Pacific Standard Time", cfg);
+                AddWorldClockToggle("Pin JST (Tokyo)", "Japan Standard Time", "TYO", "Tokyo Standard Time", cfg);
                 break;
 
             case "runic.system":
@@ -809,7 +814,148 @@ public sealed partial class CustomizerWindow : Window
                 SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Sample interval", cfg.Modules.Settings.DebugStatus.SampleIntervalMs, 250, 10000, 250, "ms", isInt: true,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { DebugStatus = c.Modules.Settings.DebugStatus with { SampleIntervalMs = (int)Math.Round(val) } } } })));
                 break;
+
+            case "runic.stats":
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Sample interval", cfg.Modules.Settings.Stats.SampleIntervalMs, 500, 10000, 250, "ms", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { SampleIntervalMs = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show RAM", "Display memory usage in the bar pill.", cfg.Modules.Settings.Stats.ShowRam,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowRam = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show Disk", "Display system drive usage in the bar pill.", cfg.Modules.Settings.Stats.ShowDisk,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowDisk = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show Network", "Display live download/upload throughput.", cfg.Modules.Settings.Stats.ShowNetwork,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowNetwork = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show GPU", "Display GPU usage when a hardware sensor provider is active.", cfg.Modules.Settings.Stats.ShowGpu,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowGpu = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show Temperatures", "Display CPU/GPU temps when a hardware sensor provider is active.", cfg.Modules.Settings.Stats.ShowTemps,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowTemps = val } } } }, saveImmediately: true)));
+                break;
+
+            case "runic.weather":
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Location name", cfg.Modules.Settings.Weather.LocationName,
+                    text => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Weather = c.Modules.Settings.Weather with { LocationName = text.Trim() } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Latitude", cfg.Modules.Settings.Weather.Latitude.ToString("0.####", CultureInfo.InvariantCulture),
+                    text =>
+                    {
+                        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double lat))
+                        {
+                            _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Weather = c.Modules.Settings.Weather with { Latitude = Math.Clamp(lat, -90d, 90d) } } } });
+                        }
+                    }));
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Longitude", cfg.Modules.Settings.Weather.Longitude.ToString("0.####", CultureInfo.InvariantCulture),
+                    text =>
+                    {
+                        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double lon))
+                        {
+                            _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Weather = c.Modules.Settings.Weather with { Longitude = Math.Clamp(lon, -180d, 180d) } } } });
+                        }
+                    }));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Use Celsius (°C)", "Turn off to display temperatures in Fahrenheit (°F).", cfg.Modules.Settings.Weather.UseCelsius,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Weather = c.Modules.Settings.Weather with { UseCelsius = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Refresh interval", cfg.Modules.Settings.Weather.RefreshMinutes, 10, 180, 5, "min", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Weather = c.Modules.Settings.Weather with { RefreshMinutes = (int)Math.Round(val) } } } })));
+                break;
+
+            case "runic.timer":
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Focus duration", cfg.Modules.Settings.Timer.FocusMinutes, 1, 180, 1, "min", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Timer = c.Modules.Settings.Timer with { FocusMinutes = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Short break", cfg.Modules.Settings.Timer.ShortBreakMinutes, 1, 60, 1, "min", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Timer = c.Modules.Settings.Timer with { ShortBreakMinutes = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Long break", cfg.Modules.Settings.Timer.LongBreakMinutes, 1, 90, 1, "min", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Timer = c.Modules.Settings.Timer with { LongBreakMinutes = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Alert on completion", "Show a center-zone alert when the countdown finishes.", cfg.Modules.Settings.Timer.NotifyOnComplete,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Timer = c.Modules.Settings.Timer with { NotifyOnComplete = val } } } }, saveImmediately: true)));
+                break;
+
+            case "runic.tasks":
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Notify due reminders", "Trigger an alert when a task reminder expires.", cfg.Modules.Settings.Tasks.NotifyDueReminders,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Tasks = c.Modules.Settings.Tasks with { NotifyDueReminders = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Default snooze", cfg.Modules.Settings.Tasks.DefaultSnoozeMinutes, 1, 120, 1, "min", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Tasks = c.Modules.Settings.Tasks with { DefaultSnoozeMinutes = (int)Math.Round(val) } } } })));
+                break;
+
+            case "runic.notes":
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max length", cfg.Modules.Settings.Notes.MaxLength, 500, 64000, 500, "chars", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Notes = c.Modules.Settings.Notes with { MaxLength = (int)Math.Round(val) } } } })));
+                break;
+
+            case "runic.search":
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Global hotkey", cfg.Modules.Settings.Search.Hotkey,
+                    text => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Search = c.Modules.Settings.Search with { Hotkey = text.Trim() } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max results", cfg.Modules.Settings.Search.MaxResults, 3, 20, 1, "items", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Search = c.Modules.Settings.Search with { MaxResults = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Include Start Menu apps", "Index installed .lnk shortcuts from Start Menu folders.", cfg.Modules.Settings.Search.IncludeStartMenu,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Search = c.Modules.Settings.Search with { IncludeStartMenu = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Include recent items", "Include File Shelf and clipboard snippets in search results.", cfg.Modules.Settings.Search.IncludeRecentItems,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Search = c.Modules.Settings.Search with { IncludeRecentItems = val } } } }, saveImmediately: true)));
+                break;
+
+            case "runic.aiagent":
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Status JSON path", cfg.Modules.Settings.AiAgent.StatusFilePath,
+                    text => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { StatusFilePath = text.Trim() } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show status label", "Display the short status text beside the indicator dot.", cfg.Modules.Settings.AiAgent.ShowLabel,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { ShowLabel = val } } } }, saveImmediately: true)));
+                break;
+
+            case "runic.servers":
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Watched ports (CSV)", cfg.Modules.Settings.Servers.PortsCsv,
+                    text => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Servers = c.Modules.Settings.Servers with { PortsCsv = text.Trim() } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Auto-refresh interval", cfg.Modules.Settings.Servers.AutoRefreshSeconds, 0, 60, 5, "s", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Servers = c.Modules.Settings.Servers with { AutoRefreshSeconds = (int)Math.Round(val) } } } })));
+                break;
+
+            case "runic.capture":
+                SelectedRuneSettingsPanel.Children.Add(BuildStringRow("Record hotkey", cfg.Modules.Settings.Capture.RecordHotkey,
+                    text => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Capture = c.Modules.Settings.Capture with { RecordHotkey = text.Trim() } } } })));
+                break;
+
+            case "runic.notifications":
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max stored items", cfg.Modules.Settings.Notifications.MaxItems, 5, 200, 5, "items", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Notifications = c.Modules.Settings.Notifications with { MaxItems = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show unread badge", "Show a count/dot badge when unread alerts are waiting.", cfg.Modules.Settings.Notifications.ShowUnreadBadge,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Notifications = c.Modules.Settings.Notifications with { ShowUnreadBadge = val } } } }, saveImmediately: true)));
+                break;
+
+            case "runic.power":
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show Hibernate", "Include Hibernate in the power pill popover.", cfg.Modules.Settings.Power.ShowHibernate,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Power = c.Modules.Settings.Power with { ShowHibernate = val } } } }, saveImmediately: true)));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show Sign Out", "Include Sign Out (with confirm guard) in the power popover.", cfg.Modules.Settings.Power.ShowSignOut,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Power = c.Modules.Settings.Power with { ShowSignOut = val } } } }, saveImmediately: true)));
+                break;
         }
+    }
+
+    private void AddWorldClockToggle(string title, string description, string shortLabel, string timeZoneId, RunicConfig cfg)
+    {
+        bool pinned = cfg.Modules.Settings.Clock.WorldClocks.Any(w =>
+            string.Equals(w.TimeZoneId, timeZoneId, StringComparison.OrdinalIgnoreCase));
+
+        SelectedRuneSettingsPanel.Children.Add(BuildToggleRow(title, description, pinned, val =>
+        {
+            _vm.UpdateDraft(c =>
+            {
+                List<WorldClockPinConfig> list = [.. c.Modules.Settings.Clock.WorldClocks];
+                int idx = list.FindIndex(w => string.Equals(w.TimeZoneId, timeZoneId, StringComparison.OrdinalIgnoreCase));
+                if (val && idx < 0)
+                {
+                    list.Add(new WorldClockPinConfig { Label = shortLabel, TimeZoneId = timeZoneId });
+                }
+                else if (!val && idx >= 0)
+                {
+                    list.RemoveAt(idx);
+                }
+
+                return c with
+                {
+                    Modules = c.Modules with
+                    {
+                        Settings = c.Modules.Settings with
+                        {
+                            Clock = c.Modules.Settings.Clock with { WorldClocks = list },
+                        },
+                    },
+                };
+            }, saveImmediately: true);
+        }));
     }
 
     private void RebuildExternalPluginSettings(RuneDescriptor plugin)

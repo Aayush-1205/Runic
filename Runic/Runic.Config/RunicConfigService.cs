@@ -430,7 +430,10 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     {
                         SampleIntervalMs = Math.Clamp(cfg.Modules.Settings?.DebugStatus.SampleIntervalMs ?? 1000, 250, 10000),
                     },
-                    Clock = cfg.Modules.Settings?.Clock ?? new ClockSettings(),
+                    Clock = (cfg.Modules.Settings?.Clock ?? new ClockSettings()) with
+                    {
+                        WorldClocks = SanitizeWorldClocks(cfg.Modules.Settings?.Clock.WorldClocks),
+                    },
                     System = (cfg.Modules.Settings?.System ?? new SystemSettings()) with
                     {
                         VolumeScrollStepPercent = Math.Clamp(cfg.Modules.Settings?.System.VolumeScrollStepPercent ?? 2, 1, 20),
@@ -463,10 +466,173 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                             ? "DateAdded"
                             : cfg.Modules.Settings!.FileShelf.DefaultSort.Trim(),
                     },
+                    Stats = (cfg.Modules.Settings?.Stats ?? new StatsSettings()) with
+                    {
+                        SampleIntervalMs = Math.Clamp(cfg.Modules.Settings?.Stats.SampleIntervalMs ?? 1500, 1000, 5000),
+                    },
+                    Weather = (cfg.Modules.Settings?.Weather ?? new WeatherSettings()) with
+                    {
+                        LocationName = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Weather.LocationName)
+                            ? "London"
+                            : cfg.Modules.Settings!.Weather.LocationName.Trim(),
+                        Latitude = Math.Clamp(cfg.Modules.Settings?.Weather.Latitude ?? 51.5072, -90d, 90d),
+                        Longitude = Math.Clamp(cfg.Modules.Settings?.Weather.Longitude ?? -0.1276, -180d, 180d),
+                        RefreshMinutes = Math.Clamp(cfg.Modules.Settings?.Weather.RefreshMinutes ?? 30, 10, 180),
+                    },
+                    Timer = (cfg.Modules.Settings?.Timer ?? new TimerSettings()) with
+                    {
+                        FocusMinutes = Math.Clamp(cfg.Modules.Settings?.Timer.FocusMinutes ?? 25, 1, 180),
+                        ShortBreakMinutes = Math.Clamp(cfg.Modules.Settings?.Timer.ShortBreakMinutes ?? 5, 1, 60),
+                        LongBreakMinutes = Math.Clamp(cfg.Modules.Settings?.Timer.LongBreakMinutes ?? 15, 1, 90),
+                    },
+                    Tasks = (cfg.Modules.Settings?.Tasks ?? new TasksSettings()) with
+                    {
+                        DefaultSnoozeMinutes = Math.Clamp(cfg.Modules.Settings?.Tasks.DefaultSnoozeMinutes ?? 10, 1, 120),
+                    },
+                    Notes = (cfg.Modules.Settings?.Notes ?? new NotesSettings()) with
+                    {
+                        MaxLength = Math.Clamp(cfg.Modules.Settings?.Notes.MaxLength ?? 8000, 500, 64_000),
+                    },
+                    Search = (cfg.Modules.Settings?.Search ?? new SearchSettings()) with
+                    {
+                        Hotkey = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Search.Hotkey)
+                            ? "Alt+Space"
+                            : cfg.Modules.Settings!.Search.Hotkey.Trim(),
+                        MaxResults = Math.Clamp(cfg.Modules.Settings?.Search.MaxResults ?? 8, 3, 20),
+                    },
+                    AiAgent = (cfg.Modules.Settings?.AiAgent ?? new AiAgentSettings()) with
+                    {
+                        StatusFilePath = cfg.Modules.Settings?.AiAgent.StatusFilePath?.Trim() ?? string.Empty,
+                    },
+                    Servers = (cfg.Modules.Settings?.Servers ?? new ServersSettings()) with
+                    {
+                        PortsCsv = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Servers.PortsCsv)
+                            ? "3000,3001,4200,5000,5173,5174,8000,8080,8443"
+                            : cfg.Modules.Settings!.Servers.PortsCsv.Trim(),
+                        AutoRefreshSeconds = Math.Clamp(cfg.Modules.Settings?.Servers.AutoRefreshSeconds ?? 0, 0, 120),
+                    },
+                    Capture = (cfg.Modules.Settings?.Capture ?? new CaptureSettings()) with
+                    {
+                        RecordHotkey = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Capture.RecordHotkey)
+                            ? "Win+Alt+R"
+                            : cfg.Modules.Settings!.Capture.RecordHotkey.Trim(),
+                    },
+                    Notifications = (cfg.Modules.Settings?.Notifications ?? new NotificationsSettings()) with
+                    {
+                        MaxItems = Math.Clamp(cfg.Modules.Settings?.Notifications.MaxItems ?? 40, 10, 200),
+                    },
+                    WebDrawer = (cfg.Modules.Settings?.WebDrawer ?? new WebDrawerSettings()) with
+                    {
+                        Bookmarks = SanitizeBookmarks(cfg.Modules.Settings?.WebDrawer.Bookmarks),
+                    },
+                    Launcher = (cfg.Modules.Settings?.Launcher ?? new LauncherSettings()) with
+                    {
+                        ActivePresetId = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.Launcher.ActivePresetId)
+                            ? "coding"
+                            : cfg.Modules.Settings!.Launcher.ActivePresetId.Trim(),
+                        Presets = SanitizeLauncherPresets(cfg.Modules.Settings?.Launcher.Presets),
+                    },
+                    Power = cfg.Modules.Settings?.Power ?? new PowerPillSettings(),
                     Plugins = SanitizePluginSettings(cfg.Modules.Settings?.Plugins),
                 },
             },
         };
+    }
+
+    private static List<WorldClockPinConfig> SanitizeWorldClocks(IReadOnlyList<WorldClockPinConfig>? source)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return [];
+        }
+
+        List<WorldClockPinConfig> result = new(Math.Min(source.Count, 8));
+        for (int i = 0; i < source.Count && result.Count < 8; i++)
+        {
+            WorldClockPinConfig item = source[i];
+            if (item is null || string.IsNullOrWhiteSpace(item.TimeZoneId))
+            {
+                continue;
+            }
+
+            string label = string.IsNullOrWhiteSpace(item.Label) ? item.TimeZoneId.Trim() : item.Label.Trim();
+            result.Add(new WorldClockPinConfig { Label = label, TimeZoneId = item.TimeZoneId.Trim() });
+        }
+
+        return result;
+    }
+
+    private static List<BookmarkConfig> SanitizeBookmarks(IReadOnlyList<BookmarkConfig>? source)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return [.. new WebDrawerSettings().Bookmarks];
+        }
+
+        List<BookmarkConfig> result = new(Math.Min(source.Count, 30));
+        for (int i = 0; i < source.Count && result.Count < 30; i++)
+        {
+            BookmarkConfig b = source[i];
+            if (b is null || string.IsNullOrWhiteSpace(b.Url))
+            {
+                continue;
+            }
+
+            string id = string.IsNullOrWhiteSpace(b.Id) ? string.Create(CultureInfo.InvariantCulture, $"bm.{i}") : b.Id.Trim();
+            string title = string.IsNullOrWhiteSpace(b.Title) ? b.Url.Trim() : b.Title.Trim();
+            string category = string.IsNullOrWhiteSpace(b.Category) ? "General" : b.Category.Trim();
+            result.Add(new BookmarkConfig { Id = id, Title = title, Url = b.Url.Trim(), Category = category });
+        }
+
+        return result.Count > 0 ? result : [.. new WebDrawerSettings().Bookmarks];
+    }
+
+    private static List<LauncherPresetConfig> SanitizeLauncherPresets(IReadOnlyList<LauncherPresetConfig>? source)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return [.. new LauncherSettings().Presets];
+        }
+
+        List<LauncherPresetConfig> result = new(Math.Min(source.Count, 12));
+        for (int i = 0; i < source.Count && result.Count < 12; i++)
+        {
+            LauncherPresetConfig p = source[i];
+            if (p is null || string.IsNullOrWhiteSpace(p.Name))
+            {
+                continue;
+            }
+
+            List<LauncherEntryConfig> entries = [];
+            if (p.Entries is not null)
+            {
+                for (int j = 0; j < p.Entries.Count && entries.Count < 16; j++)
+                {
+                    LauncherEntryConfig e = p.Entries[j];
+                    if (e is null || string.IsNullOrWhiteSpace(e.Target))
+                    {
+                        continue;
+                    }
+
+                    entries.Add(new LauncherEntryConfig
+                    {
+                        Id = string.IsNullOrWhiteSpace(e.Id) ? string.Create(CultureInfo.InvariantCulture, $"entry.{i}.{j}") : e.Id.Trim(),
+                        Label = string.IsNullOrWhiteSpace(e.Label) ? e.Target.Trim() : e.Label.Trim(),
+                        Target = e.Target.Trim(),
+                        Kind = string.IsNullOrWhiteSpace(e.Kind) ? "App" : e.Kind.Trim(),
+                    });
+                }
+            }
+
+            result.Add(new LauncherPresetConfig
+            {
+                Id = string.IsNullOrWhiteSpace(p.Id) ? string.Create(CultureInfo.InvariantCulture, $"preset.{i}") : p.Id.Trim(),
+                Name = p.Name.Trim(),
+                Entries = entries,
+            });
+        }
+
+        return result.Count > 0 ? result : [.. new LauncherSettings().Presets];
     }
 
     private static Dictionary<string, Dictionary<string, string>> SanitizePluginSettings(

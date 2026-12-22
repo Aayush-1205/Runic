@@ -74,6 +74,8 @@ public enum PowerActionKind
     ShutDown = 3,
     ToggleSystemTheme = 4,
     OpenNightLightSettings = 5,
+    Hibernate = 6,
+    SignOut = 7,
 }
 
 public interface IPowerActionService

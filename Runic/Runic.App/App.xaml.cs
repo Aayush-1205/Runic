@@ -123,6 +123,24 @@ public partial class App : Application
         services.AddSingleton<IWallpaperAccentService>(_ =>
             new Win32WallpaperAccentService(WallpaperAccentExtractor.ExtractFromFile));
 
+        // Track C services
+        services.AddSingleton<ISystemStatsService, Win32SystemStatsService>();
+        services.AddSingleton<IWeatherService, OpenMeteoWeatherService>();
+        services.AddSingleton<ITaskStoreService, JsonTaskStoreService>();
+        services.AddSingleton<INotesService, JsonNotesService>();
+        services.AddSingleton<IAiAgentStatusService, FileWatchAiAgentStatusService>();
+        services.AddSingleton<ILocalServerService, Win32LocalServerService>();
+        services.AddSingleton<ICaptureController, Win32ScreenCaptureService>();
+        services.AddSingleton<INotificationInboxService, NotificationInboxService>();
+        services.AddSingleton<IWebDrawerService, Win32WebDrawerService>();
+        services.AddSingleton<IAppLauncherService, Win32AppLauncherService>();
+        services.AddSingleton<ISearchService>(sp => new Win32SearchService(
+            sp.GetRequiredService<IFileShelfService>(),
+            sp.GetRequiredService<IClipboardService>(),
+            sp.GetRequiredService<IPowerActionService>(),
+            sp.GetRequiredService<ICaptureController>(),
+            () => sp.GetRequiredService<RunicHost>().OpenCustomizer()));
+
         // Rendering & fonts
         services.AddSingleton<CustomFontCache>();
         services.AddSingleton<IFontLibraryService>(sp => sp.GetRequiredService<CustomFontCache>());

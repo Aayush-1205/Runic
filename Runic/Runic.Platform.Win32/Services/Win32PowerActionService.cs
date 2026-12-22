@@ -43,6 +43,19 @@ public sealed partial class Win32PowerActionService : IPowerActionService
                     _ = NativeMethods.SetSuspendState(hibernate: false, forceCritical: false, disableWakeEvent: false);
                     return true;
 
+                case PowerActionKind.Hibernate:
+                    _ = NativeMethods.SetSuspendState(hibernate: true, forceCritical: false, disableWakeEvent: false);
+                    return true;
+
+                case PowerActionKind.SignOut:
+                    if (!NativeMethods.ExitWindowsEx(EwxLogoff, 0))
+                    {
+                        errorMessage = "Windows refused to sign out.";
+                        return false;
+                    }
+
+                    return true;
+
                 case PowerActionKind.Restart:
                     _ = TryEnableShutdownPrivilege();
                     if (!NativeMethods.ExitWindowsEx(EwxReboot, 0))
@@ -74,7 +87,6 @@ public sealed partial class Win32PowerActionService : IPowerActionService
                     return true;
 
                 default:
-                    _ = EwxLogoff;
                     errorMessage = "Unsupported power action.";
                     return false;
             }

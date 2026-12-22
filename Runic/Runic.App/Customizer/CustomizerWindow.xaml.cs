@@ -74,7 +74,7 @@ public sealed partial class CustomizerWindow : Window
         Brush secondary = (Brush)FindResource("TextSecondaryBrush");
         Brush accent = (Brush)FindResource("AccentBrush");
 
-        BrandIconHost.Child = CustomizerIcons.Create(CustomizerIcons.RunicMark, 14, accent, 1.9);
+        BrandIconHost.Content = CustomizerIcons.Create(CustomizerIcons.RunicMark, 14, accent, 1.9);
         WinMinButton.Content = CustomizerIcons.Create(CustomizerIcons.WinMin, 11, secondary, 1.6);
         UpdateMaxRestoreIcon();
         WinCloseButton.Content = CustomizerIcons.Create(CustomizerIcons.WinClose, 11, primary, 1.6);
@@ -565,7 +565,7 @@ public sealed partial class CustomizerWindow : Window
             for (int i = 0; i < a.SurfaceGradient.Stops.Count; i++)
             {
                 GradientStopConfig s = a.SurfaceGradient.Stops[i];
-                lgb.GradientStops.Add(new GradientStop(ParseColorOr(s.ColorHex, Color.FromRgb(0x18, 0x1D, 0x28)), Math.Clamp(s.Offset, 0, 1)));
+                lgb.GradientStops.Add(new System.Windows.Media.GradientStop(ParseColorOr(s.ColorHex, Color.FromRgb(0x18, 0x1D, 0x28)), Math.Clamp(s.Offset, 0, 1)));
             }
 
             lgb.Freeze();
@@ -1036,7 +1036,7 @@ public sealed partial class CustomizerWindow : Window
     // ------------------------------------------------------------------
     // Reusable Tactile WPF Control Builders
     // ------------------------------------------------------------------
-    private FrameworkElement BuildPageHeader(string title, string subtitle)
+    private StackPanel BuildPageHeader(string title, string subtitle)
     {
         StackPanel sp = new() { Margin = new Thickness(0, 0, 0, 18) };
         sp.Children.Add(new TextBlock
@@ -1093,7 +1093,7 @@ public sealed partial class CustomizerWindow : Window
         return g;
     }
 
-    private FrameworkElement BuildToggleRow(string label, string? description, bool isChecked, Action<bool> onChanged)
+    private DockPanel BuildToggleRow(string label, string? description, bool isChecked, Action<bool> onChanged)
     {
         DockPanel dp = new() { Margin = new Thickness(0, 4, 0, 8) };
         CheckBox toggle = new()
@@ -1130,7 +1130,7 @@ public sealed partial class CustomizerWindow : Window
         return dp;
     }
 
-    private FrameworkElement BuildSliderRow(
+    private StackPanel BuildSliderRow(
         string label,
         double value,
         double min,
@@ -1182,7 +1182,7 @@ public sealed partial class CustomizerWindow : Window
         return sp;
     }
 
-    private FrameworkElement BuildSegmentedRow(
+    private StackPanel BuildSegmentedRow(
         string label,
         (string Display, string Value)[] options,
         string selectedValue,
@@ -1231,7 +1231,7 @@ public sealed partial class CustomizerWindow : Window
         return sp;
     }
 
-    private FrameworkElement BuildColorRow(string label, string hex, Action<string> onValidHex)
+    private DockPanel BuildColorRow(string label, string hex, Action<string> onValidHex)
     {
         DockPanel dp = new() { Margin = new Thickness(0, 4, 0, 8) };
         StackPanel right = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -1277,7 +1277,7 @@ public sealed partial class CustomizerWindow : Window
         return dp;
     }
 
-    private FrameworkElement BuildHotkeyRow(string moduleId, string label, string action, string gesture, string? conflictReason)
+    private Border BuildHotkeyRow(string moduleId, string label, string action, string gesture, string? conflictReason)
     {
         Border row = new()
         {

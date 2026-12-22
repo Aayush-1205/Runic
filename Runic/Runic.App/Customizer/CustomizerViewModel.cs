@@ -1127,7 +1127,7 @@ internal sealed class CustomizerViewModel
         for (int i = 0; i < hotkeys.Count; i++)
         {
             string conflict = hotkeys[i].ConflictReason is null ? "OK" : $"CONFLICT: {hotkeys[i].ConflictReason}";
-            _ = sb.AppendLine($"  - {hotkeys[i].ModuleId}: {hotkeys[i].Gesture} [{conflict}]");
+            _ = sb.AppendLine(CultureInfo.InvariantCulture, $"  - {hotkeys[i].ModuleId}: {hotkeys[i].Gesture} [{conflict}]");
         }
 
         return sb.ToString();

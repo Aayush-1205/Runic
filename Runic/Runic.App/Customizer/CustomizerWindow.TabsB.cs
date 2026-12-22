@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Microsoft.Win32;
 using Runic.Config.Schema;
+using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Rendering.Painting;
 
@@ -616,7 +617,7 @@ public sealed partial class CustomizerWindow
         TabAdvanced.Children.Add(inspectorCard);
     }
 
-    private FrameworkElement BuildPathRow(string label, string path, Geometry icon, Action onOpen)
+    private Border BuildPathRow(string label, string path, Geometry icon, Action onOpen)
     {
         Border row = new()
         {

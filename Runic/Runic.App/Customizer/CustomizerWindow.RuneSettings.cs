@@ -228,7 +228,7 @@ public sealed partial class CustomizerWindow
         }
     }
 
-    private FrameworkElement BuildTextFieldRow(string label, string value, Action<string> onChanged)
+    private StackPanel BuildTextFieldRow(string label, string value, Action<string> onChanged)
     {
         StackPanel sp = new() { Margin = new Thickness(0, 4, 0, 10) };
         sp.Children.Add(new TextBlock

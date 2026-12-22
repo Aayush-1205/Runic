@@ -27,4 +27,5 @@ public interface ISystemLifecycleWatcher : IDisposable
     event EventHandler<SystemPowerState>? PowerStateChanged;
     event Action<OverlaySystemEventKind>? EnvironmentChanged;
     event Action? BatteryStatusChanged;
+    event Action? WallpaperChanged;
 }

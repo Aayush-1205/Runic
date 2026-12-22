@@ -28,6 +28,7 @@ public sealed class SkiaRenderContext : IRenderContext
         _painter = painter;
         DpiScale = Math.Max(0.5f, dpiScale);
         Tokens = tokens;
+        _painter.SetActiveCustomFontPath(tokens.CustomFontPath);
     }
 
     public void DrawRoundedRect(RectF bounds, float radius, string colorHex, float opacity)

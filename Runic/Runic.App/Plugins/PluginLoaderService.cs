@@ -20,6 +20,9 @@ public sealed class PluginLoaderService : IPluginLoader
         "runic.clock",
         "runic.system",
         "runic.media",
+        "runic.activewindow",
+        "runic.clipboard",
+        "runic.fileshelf",
         "debug.status",
     };
 

@@ -152,3 +152,68 @@ public interface IPrivacyIndicatorService : IDisposable
     void Start();
     void SetSuspended(bool suspended);
 }
+
+public sealed record ActiveWindowSnapshot(
+    bool HasWindow,
+    nint WindowHandle,
+    string AppName,
+    string Title,
+    bool IsDesktopOrShell)
+{
+    public static readonly ActiveWindowSnapshot Empty = new(
+        HasWindow: false,
+        WindowHandle: 0,
+        AppName: string.Empty,
+        Title: string.Empty,
+        IsDesktopOrShell: true);
+}
+
+public interface IActiveWindowService : IDisposable
+{
+    ActiveWindowSnapshot Current { get; }
+    event EventHandler<ActiveWindowSnapshot>? Changed;
+
+    void Start();
+}
+
+public enum ClipboardEntryKind
+{
+    Text = 0,
+    ColorHex = 1,
+}
+
+public sealed record ClipboardEntry(
+    Guid Id,
+    string Text,
+    ClipboardEntryKind Kind,
+    DateTimeOffset CapturedAtUtc);
+
+public interface IClipboardService : IDisposable
+{
+    IReadOnlyList<ClipboardEntry> History { get; }
+    int MaxItems { get; set; }
+    bool PersistToDisk { get; set; }
+    event EventHandler<IReadOnlyList<ClipboardEntry>>? Changed;
+
+    void Start();
+    bool CopyToClipboard(string text);
+    void Clear();
+}
+
+public sealed record FileShelfItem(
+    string FullPath,
+    string FileName,
+    bool IsDirectory,
+    DateTimeOffset AddedAtUtc);
+
+public interface IFileShelfService : IDisposable
+{
+    IReadOnlyList<FileShelfItem> Items { get; }
+    event EventHandler<IReadOnlyList<FileShelfItem>>? Changed;
+
+    bool AddPath(string path);
+    int AddPaths(IEnumerable<string> paths);
+    bool RemovePath(string fullPath);
+    void Clear();
+}
+

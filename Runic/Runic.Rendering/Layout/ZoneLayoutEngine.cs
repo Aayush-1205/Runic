@@ -6,16 +6,28 @@ public readonly record struct ZoneLayoutItem(string Id, LayoutZone Zone, ModuleS
 
 public readonly record struct PlacedZoneItem(string Id, LayoutZone Zone, RectF BoundsPx);
 
+public readonly record struct IslandLayout(string Id, LayoutZone Zone, RectF BoundsPx, RectI HitRectPx);
+
+public readonly record struct PlacedSubPill(string GroupId, RectF BoundsPx, string? TintOverrideHex);
+
 public sealed record ZoneLayoutResult(
     RectF PillBoundsPx,
     RectI HitRectPx,
     RectI DirtyRectPx,
     float ShadowApronPx,
-    IReadOnlyList<PlacedZoneItem> Items);
+    IReadOnlyList<PlacedZoneItem> Items,
+    IReadOnlyList<IslandLayout>? Islands = null,
+    IReadOnlyList<PlacedSubPill>? SubPills = null,
+    IReadOnlyList<RectI>? HitRectsPx = null)
+{
+    public IReadOnlyList<RectI> EffectiveHitRects =>
+        HitRectsPx is { Count: > 0 } ? HitRectsPx : (HitRectPx.IsEmpty ? [] : [HitRectPx]);
+}
 
 /// <summary>
-/// Pure logical-DIP Left / Center / Right zone layout engine.
-/// Converts all computed coordinates to exact physical pixels using the target monitor DPI scale.
+/// Pure logical-DIP Left / Center / Right zone layout engine supporting FloatingPill,
+/// TopNotch (with outer shoulder ear padding), DockedBar, and SegmentedIslands with
+/// nested PillGroup sub-pill geometry and exact per-island click-through hit rects.
 /// </summary>
 public static class ZoneLayoutEngine
 {
@@ -30,14 +42,73 @@ public static class ZoneLayoutEngine
         float extraWidthDip,
         ReadOnlySpan<ZoneLayoutItem> items)
     {
+        BarShapeMode shapeMode = anchorMode == BarAnchorMode.DockedAppBar
+            ? BarShapeMode.DockedBar
+            : BarShapeMode.FloatingPill;
+        return ComputeMultiIsland(
+            surfaceWidthPx,
+            surfaceHeightPx,
+            dpiScale,
+            shapeMode,
+            barHeightDip,
+            horizontalPaddingDip,
+            zoneGapDip,
+            islandGapDip: 12f,
+            extraWidthDip,
+            items,
+            leftGroups: null,
+            centerGroups: null,
+            rightGroups: null);
+    }
+
+    public static ZoneLayoutResult ComputeMultiIsland(
+        int surfaceWidthPx,
+        int surfaceHeightPx,
+        float dpiScale,
+        BarShapeMode shapeMode,
+        float barHeightDip,
+        float horizontalPaddingDip,
+        float zoneGapDip,
+        float islandGapDip,
+        float extraWidthDip,
+        ReadOnlySpan<ZoneLayoutItem> items,
+        IReadOnlyList<PillGroup>? leftGroups,
+        IReadOnlyList<PillGroup>? centerGroups,
+        IReadOnlyList<PillGroup>? rightGroups)
+    {
         float dpi = Math.Max(0.5f, dpiScale);
         int width = Math.Max(1, surfaceWidthPx);
         int height = Math.Max(1, surfaceHeightPx);
+        RectI surfaceRect = new(0, 0, width, height);
+
+        float pillHeightDip = Math.Max(20f, barHeightDip);
+        float pillHeightPx = Math.Min(height, pillHeightDip * dpi);
+        float shadowApronPx = shapeMode is BarShapeMode.FloatingPill or BarShapeMode.SegmentedIslands
+            ? Math.Clamp(6f * dpi, 2f, 10f)
+            : 0f;
+
+        if (shapeMode == BarShapeMode.SegmentedIslands)
+        {
+            return ComputeSegmentedIslands(
+                width,
+                height,
+                surfaceRect,
+                dpi,
+                pillHeightPx,
+                Math.Max(6f, horizontalPaddingDip),
+                Math.Max(0f, zoneGapDip),
+                Math.Max(4f, islandGapDip),
+                shadowApronPx,
+                items,
+                leftGroups,
+                centerGroups,
+                rightGroups);
+        }
 
         float surfaceWidthDip = width / dpi;
-        float pillHeightDip = Math.Max(20f, barHeightDip);
         float padDip = Math.Max(0f, horizontalPaddingDip);
         float gapDip = Math.Max(0f, zoneGapDip);
+        float notchEarDip = shapeMode == BarShapeMode.TopNotch ? 12f : 0f;
 
         float leftWidthDip = MeasureZoneWidth(items, LayoutZone.Left, gapDip);
         float centerWidthDip = MeasureZoneWidth(items, LayoutZone.Center, gapDip);
@@ -47,26 +118,21 @@ public static class ZoneLayoutEngine
         float interZoneGapsDip = Math.Max(0, activeZones - 1) * gapDip;
         float contentWidthDip = leftWidthDip + centerWidthDip + rightWidthDip + interZoneGapsDip + Math.Max(0f, extraWidthDip);
 
-        float pillWidthDip = anchorMode == BarAnchorMode.DockedAppBar
+        float pillWidthDip = shapeMode == BarShapeMode.DockedBar
             ? surfaceWidthDip
-            : Math.Min(surfaceWidthDip, Math.Max(64f, contentWidthDip + (padDip * 2f)));
-
-        float shadowApronPx = anchorMode == BarAnchorMode.FloatingPill
-            ? Math.Clamp(6f * dpi, 2f, 10f)
-            : 0f;
+            : Math.Min(surfaceWidthDip, Math.Max(64f, contentWidthDip + (padDip * 2f) + (notchEarDip * 2f)));
 
         float pillWidthPx = pillWidthDip * dpi;
-        float pillHeightPx = Math.Min(height, pillHeightDip * dpi);
-        float pillX = anchorMode == BarAnchorMode.DockedAppBar
+        float pillX = shapeMode == BarShapeMode.DockedBar
             ? 0f
             : (width - pillWidthPx) * 0.5f;
-        float pillY = anchorMode == BarAnchorMode.DockedAppBar
+        float pillY = shapeMode is BarShapeMode.DockedBar or BarShapeMode.TopNotch
             ? 0f
             : Math.Max(0f, (height - pillHeightPx - shadowApronPx) * 0.5f);
 
         RectF pillBoundsPx = new(pillX, pillY, pillWidthPx, pillHeightPx);
 
-        float padPx = padDip * dpi;
+        float padPx = (padDip + notchEarDip) * dpi;
         float gapPx = gapDip * dpi;
         float innerLeft = pillBoundsPx.X + padPx;
         float innerRight = pillBoundsPx.Right - padPx;
@@ -133,22 +199,348 @@ public static class ZoneLayoutEngine
             centerCursor += wPx + gapPx;
         }
 
-        RectI surfaceRect = new(0, 0, width, height);
-        RectI hitRectPx = new RectI(
-            (int)MathF.Floor(pillBoundsPx.X),
-            (int)MathF.Floor(pillBoundsPx.Y),
-            (int)MathF.Ceiling(pillBoundsPx.Width),
-            (int)MathF.Ceiling(pillBoundsPx.Height)).Intersect(surfaceRect);
+        List<PlacedSubPill> subPills = [];
+        BuildSubPillsForZone(placed, leftGroups, dpi, pillY, pillHeightPx, subPills);
+        BuildSubPillsForZone(placed, centerGroups, dpi, pillY, pillHeightPx, subPills);
+        BuildSubPillsForZone(placed, rightGroups, dpi, pillY, pillHeightPx, subPills);
+
+        RectI hitRectPx = ToRectI(pillBoundsPx).Intersect(surfaceRect);
+        IslandLayout singleIsland = new("bar.main", LayoutZone.Center, pillBoundsPx, hitRectPx);
 
         int shadowPad = (int)MathF.Ceiling(shadowApronPx + (2f * dpi));
-        RectI dirtyRectPx = new RectI(
-            hitRectPx.X - shadowPad,
-            hitRectPx.Y - shadowPad,
-            hitRectPx.Width + (shadowPad * 2),
-            hitRectPx.Height + (shadowPad * 2)).Intersect(surfaceRect);
+        RectI dirtyRectPx = ExpandRect(hitRectPx, shadowPad).Intersect(surfaceRect);
 
-        return new ZoneLayoutResult(pillBoundsPx, hitRectPx, dirtyRectPx, shadowApronPx, placed);
+        return new ZoneLayoutResult(
+            pillBoundsPx,
+            hitRectPx,
+            dirtyRectPx,
+            shadowApronPx,
+            placed,
+            [singleIsland],
+            subPills,
+            hitRectPx.IsEmpty ? [] : [hitRectPx]);
     }
+
+    private static ZoneLayoutResult ComputeSegmentedIslands(
+        int width,
+        int height,
+        RectI surfaceRect,
+        float dpi,
+        float pillHeightPx,
+        float padDip,
+        float zoneGapDip,
+        float islandGapDip,
+        float shadowApronPx,
+        ReadOnlySpan<ZoneLayoutItem> items,
+        IReadOnlyList<PillGroup>? leftGroups,
+        IReadOnlyList<PillGroup>? centerGroups,
+        IReadOnlyList<PillGroup>? rightGroups)
+    {
+        float padPx = padDip * dpi;
+        float gapPx = zoneGapDip * dpi;
+        float islandGapPx = islandGapDip * dpi;
+        float marginPx = Math.Max(4f * dpi, 4f);
+        float pillY = Math.Max(0f, (height - pillHeightPx - shadowApronPx) * 0.5f);
+
+        List<PlacedZoneItem> placed = new(items.Length);
+        List<IslandLayout> islands = [];
+        List<PlacedSubPill> subPills = [];
+        List<RectI> hitRects = [];
+
+        List<ResolvedIslandSpec> leftSpecs = ResolveZoneIslandSpecs(items, LayoutZone.Left, leftGroups, "left");
+        List<ResolvedIslandSpec> centerSpecs = ResolveZoneIslandSpecs(items, LayoutZone.Center, centerGroups, "center");
+        List<ResolvedIslandSpec> rightSpecs = ResolveZoneIslandSpecs(items, LayoutZone.Right, rightGroups, "right");
+
+        float leftCursor = marginPx;
+        for (int i = 0; i < leftSpecs.Count; i++)
+        {
+            IslandLayout isl = PlaceIsland(leftSpecs[i], leftCursor, pillY, pillHeightPx, padPx, gapPx, dpi, surfaceRect, placed, subPills);
+            islands.Add(isl);
+            if (!isl.HitRectPx.IsEmpty)
+            {
+                hitRects.Add(isl.HitRectPx);
+            }
+
+            leftCursor = isl.BoundsPx.Right + islandGapPx;
+        }
+
+        float rightTotalWidth = MeasureIslandSpecsWidth(rightSpecs, padPx, gapPx, islandGapPx, dpi);
+        float rightCursor = Math.Max(leftCursor, width - marginPx - rightTotalWidth);
+        for (int i = 0; i < rightSpecs.Count; i++)
+        {
+            IslandLayout isl = PlaceIsland(rightSpecs[i], rightCursor, pillY, pillHeightPx, padPx, gapPx, dpi, surfaceRect, placed, subPills);
+            islands.Add(isl);
+            if (!isl.HitRectPx.IsEmpty)
+            {
+                hitRects.Add(isl.HitRectPx);
+            }
+
+            rightCursor = isl.BoundsPx.Right + islandGapPx;
+        }
+
+        float centerTotalWidth = MeasureIslandSpecsWidth(centerSpecs, padPx, gapPx, islandGapPx, dpi);
+        if (centerSpecs.Count > 0)
+        {
+            float minCenterX = leftSpecs.Count > 0 ? leftCursor : marginPx;
+            float maxCenterRight = rightSpecs.Count > 0
+                ? width - marginPx - rightTotalWidth - islandGapPx
+                : width - marginPx;
+            float idealCenterX = (width - centerTotalWidth) * 0.5f;
+            float centerCursor = Math.Clamp(idealCenterX, minCenterX, Math.Max(minCenterX, maxCenterRight - centerTotalWidth));
+
+            for (int i = 0; i < centerSpecs.Count; i++)
+            {
+                IslandLayout isl = PlaceIsland(centerSpecs[i], centerCursor, pillY, pillHeightPx, padPx, gapPx, dpi, surfaceRect, placed, subPills);
+                islands.Add(isl);
+                if (!isl.HitRectPx.IsEmpty)
+                {
+                    hitRects.Add(isl.HitRectPx);
+                }
+
+                centerCursor = isl.BoundsPx.Right + islandGapPx;
+            }
+        }
+
+        RectI unionHit = RectI.Empty;
+        for (int i = 0; i < hitRects.Count; i++)
+        {
+            unionHit = unionHit.Union(hitRects[i]);
+        }
+
+        RectF unionBounds = unionHit.IsEmpty
+            ? RectF.Empty
+            : new RectF(unionHit.X, unionHit.Y, unionHit.Width, unionHit.Height);
+
+        int shadowPad = (int)MathF.Ceiling(shadowApronPx + (2f * dpi));
+        RectI dirtyRectPx = unionHit.IsEmpty
+            ? RectI.Empty
+            : ExpandRect(unionHit, shadowPad).Intersect(surfaceRect);
+
+        return new ZoneLayoutResult(
+            unionBounds,
+            unionHit,
+            dirtyRectPx,
+            shadowApronPx,
+            placed,
+            islands,
+            subPills,
+            hitRects);
+    }
+
+    private sealed record ResolvedIslandSpec(
+        string Id,
+        LayoutZone Zone,
+        List<ZoneLayoutItem> Items,
+        bool UseSubPills,
+        string? SubPillTintHex);
+
+    private static List<ResolvedIslandSpec> ResolveZoneIslandSpecs(
+        ReadOnlySpan<ZoneLayoutItem> items,
+        LayoutZone zone,
+        IReadOnlyList<PillGroup>? groups,
+        string zonePrefix)
+    {
+        List<ZoneLayoutItem> zoneItems = [];
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (items[i].Zone == zone && items[i].SizeDip.Width > 0f)
+            {
+                zoneItems.Add(items[i]);
+            }
+        }
+
+        if (zoneItems.Count == 0)
+        {
+            return [];
+        }
+
+        if (groups is null || groups.Count == 0)
+        {
+            return [new ResolvedIslandSpec($"{zonePrefix}.island", zone, zoneItems, UseSubPills: false, SubPillTintHex: null)];
+        }
+
+        List<ResolvedIslandSpec> specs = [];
+        HashSet<string> assigned = new(StringComparer.OrdinalIgnoreCase);
+
+        for (int g = 0; g < groups.Count; g++)
+        {
+            PillGroup grp = groups[g];
+            List<ZoneLayoutItem> matched = [];
+            for (int m = 0; m < grp.ModuleIds.Count; m++)
+            {
+                string id = grp.ModuleIds[m];
+                for (int i = 0; i < zoneItems.Count; i++)
+                {
+                    if (string.Equals(zoneItems[i].Id, id, StringComparison.OrdinalIgnoreCase) && assigned.Add(id))
+                    {
+                        matched.Add(zoneItems[i]);
+                        break;
+                    }
+                }
+            }
+
+            if (matched.Count > 0)
+            {
+                specs.Add(new ResolvedIslandSpec(grp.Id, zone, matched, grp.UseSubPills, grp.SubPillTintHex));
+            }
+        }
+
+        List<ZoneLayoutItem> leftovers = [];
+        for (int i = 0; i < zoneItems.Count; i++)
+        {
+            if (!assigned.Contains(zoneItems[i].Id))
+            {
+                leftovers.Add(zoneItems[i]);
+            }
+        }
+
+        if (leftovers.Count > 0)
+        {
+            specs.Add(new ResolvedIslandSpec($"{zonePrefix}.extra", zone, leftovers, UseSubPills: false, SubPillTintHex: null));
+        }
+
+        return specs;
+    }
+
+    private static float MeasureIslandSpecsWidth(
+        List<ResolvedIslandSpec> specs,
+        float padPx,
+        float gapPx,
+        float islandGapPx,
+        float dpi)
+    {
+        if (specs.Count == 0)
+        {
+            return 0f;
+        }
+
+        float total = 0f;
+        for (int i = 0; i < specs.Count; i++)
+        {
+            total += MeasureIslandWidthPx(specs[i].Items, padPx, gapPx, dpi);
+            if (i < specs.Count - 1)
+            {
+                total += islandGapPx;
+            }
+        }
+
+        return total;
+    }
+
+    private static float MeasureIslandWidthPx(List<ZoneLayoutItem> items, float padPx, float gapPx, float dpi)
+    {
+        float content = 0f;
+        for (int i = 0; i < items.Count; i++)
+        {
+            content += items[i].SizeDip.Width * dpi;
+            if (i < items.Count - 1)
+            {
+                content += gapPx;
+            }
+        }
+
+        return Math.Max(36f * dpi, content + (padPx * 2f));
+    }
+
+    private static IslandLayout PlaceIsland(
+        ResolvedIslandSpec spec,
+        float x,
+        float y,
+        float heightPx,
+        float padPx,
+        float gapPx,
+        float dpi,
+        RectI surfaceRect,
+        List<PlacedZoneItem> placed,
+        List<PlacedSubPill> subPills)
+    {
+        float widthPx = MeasureIslandWidthPx(spec.Items, padPx, gapPx, dpi);
+        RectF bounds = new(x, y, widthPx, heightPx);
+        float cursor = x + padPx;
+        float subPadX = 3f * dpi;
+        float subPadY = Math.Min(4f * dpi, Math.Max(0f, heightPx * 0.16f));
+
+        for (int i = 0; i < spec.Items.Count; i++)
+        {
+            ZoneLayoutItem item = spec.Items[i];
+            float wPx = item.SizeDip.Width * dpi;
+            float hPx = Math.Min(heightPx, item.SizeDip.Height * dpi);
+            float iy = y + ((heightPx - hPx) * 0.5f);
+            RectF itemRect = new(cursor, iy, wPx, hPx);
+            placed.Add(new PlacedZoneItem(item.Id, spec.Zone, itemRect));
+
+            if (spec.UseSubPills)
+            {
+                RectF subRect = new(
+                    itemRect.X - subPadX,
+                    y + subPadY,
+                    itemRect.Width + (subPadX * 2f),
+                    Math.Max(8f, heightPx - (subPadY * 2f)));
+                subPills.Add(new PlacedSubPill(spec.Id, subRect, spec.SubPillTintHex));
+            }
+
+            cursor += wPx + gapPx;
+        }
+
+        RectI hit = ToRectI(bounds).Intersect(surfaceRect);
+        return new IslandLayout(spec.Id, spec.Zone, bounds, hit);
+    }
+
+    private static void BuildSubPillsForZone(
+        List<PlacedZoneItem> placed,
+        IReadOnlyList<PillGroup>? groups,
+        float dpi,
+        float pillY,
+        float pillHeightPx,
+        List<PlacedSubPill> subPills)
+    {
+        if (groups is null || groups.Count == 0)
+        {
+            return;
+        }
+
+        float subPadX = 3f * dpi;
+        float subPadY = 4f * dpi;
+        float minInsetY = Math.Min(3f * dpi, pillHeightPx * 0.12f);
+        float minTop = pillY + minInsetY;
+        float maxBottom = pillY + pillHeightPx - minInsetY;
+
+        for (int g = 0; g < groups.Count; g++)
+        {
+            PillGroup grp = groups[g];
+            if (!grp.UseSubPills)
+            {
+                continue;
+            }
+
+            for (int m = 0; m < grp.ModuleIds.Count; m++)
+            {
+                string id = grp.ModuleIds[m];
+                for (int i = 0; i < placed.Count; i++)
+                {
+                    if (string.Equals(placed[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        RectF r = placed[i].BoundsPx;
+                        float padY = Math.Min(subPadY, Math.Max(0f, (pillHeightPx - r.Height) * 0.5f));
+                        float top = Math.Max(minTop, r.Y - padY);
+                        float bottom = Math.Min(maxBottom, r.Bottom + padY);
+                        float h = Math.Max(1f, bottom - top);
+                        subPills.Add(new PlacedSubPill(grp.Id, new RectF(r.X - subPadX, top, r.Width + (subPadX * 2f), h), grp.SubPillTintHex));
+                    }
+                }
+            }
+        }
+    }
+
+    private static RectI ToRectI(RectF r) =>
+        new(
+            (int)MathF.Floor(r.X),
+            (int)MathF.Floor(r.Y),
+            (int)MathF.Ceiling(r.Width),
+            (int)MathF.Ceiling(r.Height));
+
+    private static RectI ExpandRect(RectI r, int pad) =>
+        new(r.X - pad, r.Y - pad, r.Width + (pad * 2), r.Height + (pad * 2));
 
     private static float MeasureZoneWidth(ReadOnlySpan<ZoneLayoutItem> items, LayoutZone zone, float gapDip)
     {

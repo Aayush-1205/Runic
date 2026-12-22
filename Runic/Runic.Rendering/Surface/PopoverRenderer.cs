@@ -72,48 +72,7 @@ public sealed class PopoverRenderer : IDisposable
                 : null;
             int saveCount = layerPaint is not null ? canvas.SaveLayer(layerPaint) : canvas.Save();
 
-            using (SKMaskFilter blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, apronPx * 0.45f))
-            using (SKPaint shadowPaint = new()
-            {
-                IsAntialias = true,
-                Color = new SKColor(0, 0, 0, 72),
-                MaskFilter = blur,
-            })
-            {
-                SKRect shadowRect = new(cardRect.Left, cardRect.Top + (2f * dpi), cardRect.Right, cardRect.Bottom + (2f * dpi));
-                canvas.DrawRoundRect(shadowRect, radiusPx, radiusPx, shadowPaint);
-            }
-
-            SKColor tint = ThemePainter.ParseColor(tokens.SurfaceTintHex, new SKColor(0x14, 0x16, 0x1B));
-            byte fillAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.SurfaceOpacity + 0.12f, 0.2f, 0.98f) * 255f), 50, 250);
-            using (SKPaint fillPaint = new()
-            {
-                IsAntialias = true,
-                Style = SKPaintStyle.Fill,
-                Color = tint.WithAlpha(fillAlpha),
-            })
-            {
-                canvas.DrawRoundRect(cardRect, radiusPx, radiusPx, fillPaint);
-            }
-
-            float borderWidthPx = Math.Max(1f, tokens.BorderWidthDip * dpi);
-            byte borderAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.BorderOpacity + 0.06f, 0f, 1f) * 255f), 0, 255);
-            SKColor borderColor = ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(borderAlpha);
-            SKRect strokeRect = new(
-                cardRect.Left + (borderWidthPx * 0.5f),
-                cardRect.Top + (borderWidthPx * 0.5f),
-                cardRect.Right - (borderWidthPx * 0.5f),
-                cardRect.Bottom - (borderWidthPx * 0.5f));
-            using (SKPaint borderPaint = new()
-            {
-                IsAntialias = true,
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = borderWidthPx,
-                Color = borderColor,
-            })
-            {
-                canvas.DrawRoundRect(strokeRect, radiusPx, radiusPx, borderPaint);
-            }
+            BarShapePainter.DrawCardSurface(canvas, cardRect, radiusPx, apronPx, dpi, tokens);
 
             float padPx = paddingDip * dpi;
             RectF contentBounds = new(

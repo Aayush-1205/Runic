@@ -98,3 +98,26 @@ SetFocus
 
 // Explicit enum flags used where Win32 metadata types parameters as uint
 TRACK_POPUP_MENU_FLAGS
+
+// Phase 9: Active window title, clipboard listener & file shelf WM_DROPFILES intake
+GetWindowTextW
+GetWindowTextLengthW
+AddClipboardFormatListener
+RemoveClipboardFormatListener
+OpenClipboard
+CloseClipboard
+GetClipboardData
+SetClipboardData
+EmptyClipboard
+IsClipboardFormatAvailable
+RegisterClipboardFormatW
+GlobalLock
+GlobalUnlock
+GlobalAlloc
+DragAcceptFiles
+DragQueryFileW
+DragFinish
+
+// Track A: Wallpaper path reading & safe DWM backdrop attributes
+DwmSetWindowAttribute
+SystemParametersInfoW

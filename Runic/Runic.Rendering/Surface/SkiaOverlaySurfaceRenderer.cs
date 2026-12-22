@@ -9,7 +9,8 @@ namespace Runic.Rendering.Surface;
 public sealed record SurfaceFrameResult(
     RectI HitRectPx,
     RectI DirtyRectPx,
-    RectI PresentedDirtyRectPx);
+    RectI PresentedDirtyRectPx,
+    IReadOnlyList<RectI>? HitRectsPx = null);
 
 /// <summary>
 /// Owns a premultiplied-BGRA SKBitmap backing buffer, tracks previous frame dirty bounds
@@ -47,6 +48,48 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
         ReadOnlySpan<ZoneLayoutItem> items,
         Action<SKCanvas, ZoneLayoutResult, float>? drawContent)
     {
+        BarShapeMode shapeMode = anchorMode == BarAnchorMode.DockedAppBar
+            ? BarShapeMode.DockedBar
+            : BarShapeMode.FloatingPill;
+        return RenderAndPresent(
+            surface,
+            surfaceWidthPx,
+            surfaceHeightPx,
+            shapeMode,
+            islandGapDip: 12f,
+            tokens,
+            barHeightDip,
+            horizontalPaddingDip,
+            zoneGapDip,
+            extraWidthDip,
+            hoverBlend,
+            pressBlend,
+            items,
+            leftGroups: null,
+            centerGroups: null,
+            rightGroups: null,
+            drawContent);
+    }
+
+    public SurfaceFrameResult RenderAndPresent(
+        IOverlaySurface surface,
+        int surfaceWidthPx,
+        int surfaceHeightPx,
+        BarShapeMode shapeMode,
+        float islandGapDip,
+        ThemeTokens tokens,
+        float barHeightDip,
+        float horizontalPaddingDip,
+        float zoneGapDip,
+        float extraWidthDip,
+        float hoverBlend,
+        float pressBlend,
+        ReadOnlySpan<ZoneLayoutItem> items,
+        IReadOnlyList<PillGroup>? leftGroups,
+        IReadOnlyList<PillGroup>? centerGroups,
+        IReadOnlyList<PillGroup>? rightGroups,
+        Action<SKCanvas, ZoneLayoutResult, float>? drawContent)
+    {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(surface);
         ArgumentNullException.ThrowIfNull(tokens);
@@ -55,30 +98,62 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
         int height = Math.Max(1, surfaceHeightPx);
         bool resized = EnsureBitmap(width, height);
         float dpi = Math.Max(0.5f, surface.Monitor.DpiScale);
+        _painter.SetActiveCustomFontPath(tokens.CustomFontPath);
 
-        ZoneLayoutResult layout = ZoneLayoutEngine.Compute(
+        ZoneLayoutResult layout = ZoneLayoutEngine.ComputeMultiIsland(
             width,
             height,
             dpi,
-            anchorMode,
+            shapeMode,
             barHeightDip,
             horizontalPaddingDip,
             zoneGapDip,
+            islandGapDip,
             extraWidthDip,
-            items);
+            items,
+            leftGroups,
+            centerGroups,
+            rightGroups);
 
         using SKCanvas canvas = new(_bitmap!);
         canvas.Clear(SKColors.Transparent);
 
-        ThemePainter.DrawPillSurface(
-            canvas,
-            layout.PillBoundsPx,
-            layout.ShadowApronPx,
-            dpi,
-            anchorMode,
-            tokens,
-            hoverBlend,
-            pressBlend);
+        if (layout.Islands is { Count: > 0 })
+        {
+            for (int i = 0; i < layout.Islands.Count; i++)
+            {
+                BarShapePainter.DrawIslandSurface(
+                    canvas,
+                    layout.Islands[i].BoundsPx,
+                    layout.ShadowApronPx,
+                    dpi,
+                    shapeMode,
+                    tokens,
+                    hoverBlend,
+                    pressBlend);
+            }
+        }
+        else if (!layout.PillBoundsPx.IsEmpty)
+        {
+            BarShapePainter.DrawIslandSurface(
+                canvas,
+                layout.PillBoundsPx,
+                layout.ShadowApronPx,
+                dpi,
+                shapeMode,
+                tokens,
+                hoverBlend,
+                pressBlend);
+        }
+
+        if (layout.SubPills is { Count: > 0 })
+        {
+            for (int i = 0; i < layout.SubPills.Count; i++)
+            {
+                PlacedSubPill sub = layout.SubPills[i];
+                BarShapePainter.DrawSubPill(canvas, sub.BoundsPx, dpi, tokens, sub.TintOverrideHex);
+            }
+        }
 
         drawContent?.Invoke(canvas, layout, dpi);
         canvas.Flush();
@@ -90,8 +165,15 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
 
         _previousFrameDirty = layout.DirtyRectPx;
 
-        // Sync interactive hit-regions on every frame (including mid-animation).
-        surface.SetInteractiveRegions([layout.HitRectPx]);
+        // Sync interactive hit-regions per island so transparent gaps stay 100% click-through.
+        IReadOnlyList<RectI> effectiveHits = layout.EffectiveHitRects;
+        RectI[] hitArray = new RectI[effectiveHits.Count];
+        for (int i = 0; i < effectiveHits.Count; i++)
+        {
+            hitArray[i] = effectiveHits[i];
+        }
+
+        surface.SetInteractiveRegions(hitArray);
         surface.PresentBuffer(
             _bitmap!.GetPixels(),
             width,
@@ -99,7 +181,7 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
             _bitmap.RowBytes,
             presentedDirty);
 
-        return new SurfaceFrameResult(layout.HitRectPx, layout.DirtyRectPx, presentedDirty);
+        return new SurfaceFrameResult(layout.HitRectPx, layout.DirtyRectPx, presentedDirty, hitArray);
     }
 
     /// <summary>

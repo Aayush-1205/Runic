@@ -201,10 +201,14 @@
                                    FontSize="22"
                                    FontWeight="SemiBold"
                                    Margin="0,0,0,4" />
-                        <TextBlock Text="Drag Runes between Left, Center, and Right zones, or use the quick move buttons."
+                        <TextBlock Text="Pick a bar shape, apply a preset, drag Runes between zones, or configure nested sub-pills."
                                    FontSize="12.5"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="0,0,0,16" />
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="LayoutShapeAndPresetsPanel" />
+                        </Border>
 
                         <Grid Margin="0,0,0,14">
                             <Grid.ColumnDefinitions>
@@ -327,6 +331,22 @@
 
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel x:Name="ThemePresetPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="ThemeGalleryPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="ThemeGradientPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="ThemeBackdropPanel" />
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel x:Name="ThemeFontsPanel" />
                         </Border>
 
                         <Border Style="{StaticResource CardStyle}">

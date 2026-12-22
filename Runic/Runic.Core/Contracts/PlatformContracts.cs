@@ -69,3 +69,36 @@ public interface IAppBarCleanupGuard
 {
     void UnregisterAllSafe();
 }
+
+public sealed record WallpaperAccentSnapshot(
+    bool IsAvailable,
+    string? WallpaperPath,
+    string? AccentHex,
+    string? SurfaceTintHex,
+    string? WindowsAccentHex)
+{
+    public static readonly WallpaperAccentSnapshot Empty = new(false, null, null, null, null);
+}
+
+public interface IWallpaperAccentService : IDisposable
+{
+    WallpaperAccentSnapshot Current { get; }
+    event EventHandler<WallpaperAccentSnapshot>? Changed;
+
+    void Start();
+    void Refresh();
+}
+
+public sealed record FontEntry(
+    string DisplayName,
+    string FamilyName,
+    string? FilePath,
+    bool IsCustom);
+
+public interface IFontLibraryService
+{
+    string FontsDirectoryPath { get; }
+    IReadOnlyList<FontEntry> GetAvailableFonts();
+    FontEntry? ImportFont(string sourceFilePath, out string? errorMessage);
+    bool DeleteCustomFont(string fileName);
+}

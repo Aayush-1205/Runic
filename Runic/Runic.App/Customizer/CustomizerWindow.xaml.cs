@@ -6,9 +6,12 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
+using Runic.Config.Defaults;
 using Runic.Config.Schema;
+using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Core.Plugins;
+using Runic.Rendering.Painting;
 
 namespace Runic.App.Customizer;
 
@@ -181,6 +184,7 @@ public sealed partial class CustomizerWindow : Window
     // ------------------------------------------------------------------
     private void RebuildLayoutSection()
     {
+        RebuildLayoutShapeAndPresets();
         PopulateZonePanel(LeftZonePanel, LayoutZone.Left);
         PopulateZonePanel(CenterZonePanel, LayoutZone.Center);
         PopulateZonePanel(RightZonePanel, LayoutZone.Right);
@@ -193,6 +197,281 @@ public sealed partial class CustomizerWindow : Window
         }
 
         RebuildSelectedRuneSettings();
+    }
+
+    private void RebuildLayoutShapeAndPresets()
+    {
+        LayoutShapeAndPresetsPanel.Children.Clear();
+        RunicConfig cfg = _vm.Draft;
+
+        LayoutShapeAndPresetsPanel.Children.Add(BuildCardHeading("Bar Shape & Multi-Island Mode"));
+        UniformGridLikeWrapPanel(LayoutShapeAndPresetsPanel,
+        [
+            BuildShapeCard("Floating Pill", "Centered rounded bar", BarShapeMode.FloatingPill, cfg.General.ShapeMode),
+            BuildShapeCard("Top Notch", "Flush top with curved ears", BarShapeMode.TopNotch, cfg.General.ShapeMode),
+            BuildShapeCard("Docked Bar", "Full-width AppBar", BarShapeMode.DockedBar, cfg.General.ShapeMode),
+            BuildShapeCard("Segmented Islands", "Click-through gaps", BarShapeMode.SegmentedIslands, cfg.General.ShapeMode),
+        ]);
+
+        if (cfg.General.ShapeMode == BarShapeMode.SegmentedIslands)
+        {
+            LayoutShapeAndPresetsPanel.Children.Add(BuildSliderRow("Island gap", cfg.General.IslandGapDip, 4, 32, 1, "DIP", true,
+                v => _vm.UpdateDraft(c => c with { General = c.General with { IslandGapDip = (float)Math.Round(v) } })));
+        }
+
+        LayoutShapeAndPresetsPanel.Children.Add(new TextBlock
+        {
+            Text = "Sub-Pill Grouping",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 10, 0, 6),
+        });
+        ((TextBlock)LayoutShapeAndPresetsPanel.Children[^1]).SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+
+        WrapPanel subPillRow = new() { Margin = new Thickness(0, 0, 0, 10) };
+        subPillRow.Children.Add(BuildCompactCheck("Left Sub-Pills", _vm.IsZoneUsingSubPills(LayoutZone.Left), v => _vm.SetZoneSubPills(LayoutZone.Left, v)));
+        subPillRow.Children.Add(BuildCompactCheck("Center Sub-Pills", _vm.IsZoneUsingSubPills(LayoutZone.Center), v => _vm.SetZoneSubPills(LayoutZone.Center, v)));
+        subPillRow.Children.Add(BuildCompactCheck("Right Sub-Pills", _vm.IsZoneUsingSubPills(LayoutZone.Right), v => _vm.SetZoneSubPills(LayoutZone.Right, v)));
+        LayoutShapeAndPresetsPanel.Children.Add(subPillRow);
+
+        LayoutShapeAndPresetsPanel.Children.Add(new TextBlock
+        {
+            Text = "Layout Presets",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 4, 0, 6),
+        });
+        ((TextBlock)LayoutShapeAndPresetsPanel.Children[^1]).SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+
+        WrapPanel builtInPresets = new() { Margin = new Thickness(0, 0, 0, 8) };
+        for (int i = 0; i < LayoutPresetCatalog.BuiltInPresets.Count; i++)
+        {
+            LayoutPreset preset = LayoutPresetCatalog.BuiltInPresets[i];
+            Button btn = new()
+            {
+                Content = preset.Name,
+                Margin = new Thickness(0, 0, 6, 4),
+                Padding = new Thickness(11, 5, 11, 5),
+                Style = (Style)Resources["ActionButtonStyle"],
+            };
+            btn.Click += (_, _) =>
+            {
+                _vm.ApplyBuiltInLayoutPreset(preset);
+                RebuildAllSections();
+            };
+            builtInPresets.Children.Add(btn);
+        }
+
+        LayoutShapeAndPresetsPanel.Children.Add(builtInPresets);
+
+        Grid saveRow = new() { Margin = new Thickness(0, 2, 0, 4) };
+        saveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        saveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        TextBox presetNameBox = new()
+        {
+            Padding = new Thickness(8, 5, 8, 5),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Name for your custom layout preset",
+        };
+        presetNameBox.SetResourceReference(TextBox.BackgroundProperty, "BgControlBrush");
+        presetNameBox.SetResourceReference(TextBox.ForegroundProperty, "TextPrimaryBrush");
+        presetNameBox.SetResourceReference(TextBox.BorderBrushProperty, "BorderSubtleBrush");
+        Grid.SetColumn(presetNameBox, 0);
+        saveRow.Children.Add(presetNameBox);
+
+        Button savePresetBtn = new()
+        {
+            Content = "Save Preset",
+            Margin = new Thickness(8, 0, 0, 0),
+            Padding = new Thickness(12, 5, 12, 5),
+            Style = (Style)Resources["ActionButtonStyle"],
+        };
+        savePresetBtn.Click += (_, _) =>
+        {
+            _vm.SaveCustomLayoutPreset(presetNameBox.Text);
+            RebuildLayoutShapeAndPresets();
+        };
+        Grid.SetColumn(savePresetBtn, 1);
+        saveRow.Children.Add(savePresetBtn);
+        LayoutShapeAndPresetsPanel.Children.Add(saveRow);
+
+        if (cfg.Layout.SavedPresets.Count > 0)
+        {
+            WrapPanel savedWrap = new() { Margin = new Thickness(0, 6, 0, 0) };
+            for (int i = 0; i < cfg.Layout.SavedPresets.Count; i++)
+            {
+                SavedLayoutPreset saved = cfg.Layout.SavedPresets[i];
+                Border chip = new()
+                {
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 6, 4),
+                };
+                chip.SetResourceReference(Border.BackgroundProperty, "BgControlBrush");
+                chip.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+
+                StackPanel chipStack = new() { Orientation = Orientation.Horizontal };
+                Button applyBtn = new()
+                {
+                    Content = saved.Name,
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = Cursors.Hand,
+                    Padding = new Thickness(0, 0, 6, 0),
+                };
+                applyBtn.SetResourceReference(Button.ForegroundProperty, "TextPrimaryBrush");
+                applyBtn.Click += (_, _) =>
+                {
+                    _vm.ApplySavedLayoutPreset(saved);
+                    RebuildAllSections();
+                };
+                chipStack.Children.Add(applyBtn);
+
+                Button delBtn = new()
+                {
+                    Content = "×",
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = Cursors.Hand,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(2, 0, 2, 0),
+                };
+                delBtn.SetResourceReference(Button.ForegroundProperty, "DangerBrush");
+                delBtn.Click += (_, _) =>
+                {
+                    _vm.DeleteSavedLayoutPreset(saved.Id);
+                    RebuildLayoutShapeAndPresets();
+                };
+                chipStack.Children.Add(delBtn);
+
+                chip.Child = chipStack;
+                savedWrap.Children.Add(chip);
+            }
+
+            LayoutShapeAndPresetsPanel.Children.Add(savedWrap);
+        }
+    }
+
+    private static void UniformGridLikeWrapPanel(StackPanel host, FrameworkElement[] cards)
+    {
+        Grid grid = new() { Margin = new Thickness(0, 0, 0, 10) };
+        for (int i = 0; i < cards.Length; i++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (i < cards.Length - 1)
+            {
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            }
+
+            Grid.SetColumn(cards[i], i * 2);
+            grid.Children.Add(cards[i]);
+        }
+
+        host.Children.Add(grid);
+    }
+
+    private Border BuildShapeCard(string title, string subtitle, BarShapeMode mode, BarShapeMode activeMode)
+    {
+        bool active = mode == activeMode;
+        Border card = new()
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(active ? 1.5 : 1),
+            Padding = new Thickness(10, 9, 10, 9),
+            Cursor = Cursors.Hand,
+        };
+        card.SetResourceReference(Border.BackgroundProperty, active ? "AccentSoftBrush" : "BgControlBrush");
+        card.SetResourceReference(Border.BorderBrushProperty, active ? "AccentBrush" : "BorderSubtleBrush");
+
+        StackPanel stack = new();
+        Border preview = new()
+        {
+            Height = 16,
+            Margin = new Thickness(0, 0, 0, 6),
+            CornerRadius = mode switch
+            {
+                BarShapeMode.DockedBar => new CornerRadius(2),
+                BarShapeMode.TopNotch => new CornerRadius(0, 0, 8, 8),
+                _ => new CornerRadius(8),
+            },
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = mode == BarShapeMode.DockedBar ? HorizontalAlignment.Stretch : HorizontalAlignment.Center,
+            Width = mode == BarShapeMode.DockedBar ? double.NaN : (mode == BarShapeMode.SegmentedIslands ? 92 : 76),
+        };
+        preview.SetResourceReference(Border.BorderBrushProperty, active ? "AccentBrush" : "TextSecondaryBrush");
+        if (mode == BarShapeMode.SegmentedIslands)
+        {
+            preview.BorderThickness = new Thickness(0);
+            StackPanel islands = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            for (int k = 0; k < 3; k++)
+            {
+                Border pill = new()
+                {
+                    Width = k == 1 ? 30 : 22,
+                    Height = 12,
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(1),
+                    Margin = new Thickness(2, 0, 2, 0),
+                };
+                pill.SetResourceReference(Border.BorderBrushProperty, active ? "AccentBrush" : "TextSecondaryBrush");
+                islands.Children.Add(pill);
+            }
+
+            preview.Child = islands;
+        }
+
+        stack.Children.Add(preview);
+        TextBlock titleBlock = new() { Text = title, FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
+        titleBlock.SetResourceReference(TextBlock.ForegroundProperty, active ? "AccentBrush" : "TextPrimaryBrush");
+        stack.Children.Add(titleBlock);
+
+        TextBlock subBlock = new() { Text = subtitle, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center };
+        subBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        stack.Children.Add(subBlock);
+
+        card.Child = stack;
+        card.MouseLeftButtonUp += (_, _) =>
+        {
+            _vm.UpdateDraft(c => c with
+            {
+                General = c.General with
+                {
+                    ShapeMode = mode,
+                    AnchorMode = mode == BarShapeMode.DockedBar ? BarAnchorMode.DockedAppBar : BarAnchorMode.FloatingPill,
+                },
+            }, saveImmediately: true);
+            RebuildLayoutShapeAndPresets();
+        };
+        return card;
+    }
+
+    private CheckBox BuildCompactCheck(string label, bool isChecked, Action<bool> onChanged)
+    {
+        CheckBox box = new()
+        {
+            Content = label,
+            IsChecked = isChecked,
+            Margin = new Thickness(0, 0, 14, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        box.SetResourceReference(CheckBox.ForegroundProperty, "TextPrimaryBrush");
+        box.Checked += (_, _) =>
+        {
+            if (!_suppressUiEvents)
+            {
+                onChanged(true);
+            }
+        };
+        box.Unchecked += (_, _) =>
+        {
+            if (!_suppressUiEvents)
+            {
+                onChanged(false);
+            }
+        };
+        return box;
     }
 
     private void PopulateZonePanel(StackPanel panel, LayoutZone zone)
@@ -457,6 +736,25 @@ public sealed partial class CustomizerWindow : Window
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { NotifyOnTrackChange = val } } } }, saveImmediately: true)));
                 break;
 
+            case "runic.activewindow":
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max width", cfg.Modules.Settings.ActiveWindow.MaxWidthDip, 80, 600, 10, "DIP", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { ActiveWindow = c.Modules.Settings.ActiveWindow with { MaxWidthDip = (float)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show app name only", "Hide the window title and display only the focused app name.", cfg.Modules.Settings.ActiveWindow.ShowAppNameOnly,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { ActiveWindow = c.Modules.Settings.ActiveWindow with { ShowAppNameOnly = val } } } }, saveImmediately: true)));
+                break;
+
+            case "runic.clipboard":
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max history items", cfg.Modules.Settings.Clipboard.MaxItems, 5, 100, 1, "items", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { MaxItems = (int)Math.Round(val) } } } })));
+                SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Persist history to disk", "Off by default for privacy. Writes to %APPDATA%\\Runic\\clipboard-history.json when enabled.", cfg.Modules.Settings.Clipboard.PersistToDisk,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { PersistToDisk = val } } } }, saveImmediately: true)));
+                break;
+
+            case "runic.fileshelf":
+                SelectedRuneSettingsPanel.Children.Add(BuildSliderRow("Max shelf items", cfg.Modules.Settings.FileShelf.MaxItems, 5, 100, 1, "items", isInt: true,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { MaxItems = (int)Math.Round(val) } } } })));
+                break;
+
             case "debug.status":
                 SelectedRuneSettingsPanel.Children.Add(BuildToggleRow("Show seconds", "Include seconds in the diagnostic readout.", cfg.Modules.Settings.DebugStatus.ShowSeconds,
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { DebugStatus = c.Modules.Settings.DebugStatus with { ShowSeconds = val } } } }, saveImmediately: true)));
@@ -660,7 +958,7 @@ public sealed partial class CustomizerWindow : Window
         RunicConfig cfg = _vm.Draft;
 
         ThemePresetPanel.Children.Clear();
-        ThemePresetPanel.Children.Add(BuildCardHeading("Theme Preset"));
+        ThemePresetPanel.Children.Add(BuildCardHeading("Color Mode & Adaptive Sync"));
         string activePreset = cfg.Appearance.FollowSystemTheme
             ? "FollowSystem"
             : (string.Equals(cfg.Appearance.ThemePreset, "Light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark");
@@ -671,6 +969,174 @@ public sealed partial class CustomizerWindow : Window
                 ApplyWindowTheme(_vm.IsDarkMode, _vm.Draft.Appearance.AccentHex);
                 RebuildThemeSection();
             }));
+        ThemePresetPanel.Children.Add(BuildToggleRow("Follow wallpaper accent", "Automatically tint Runic from the active desktop wallpaper on change.", cfg.Appearance.FollowWallpaperAccent,
+            val =>
+            {
+                _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { FollowWallpaperAccent = val } }, saveImmediately: true);
+                if (val)
+                {
+                    _vm.RefreshAdaptiveAccent();
+                }
+            }));
+        ThemePresetPanel.Children.Add(BuildToggleRow("Follow Windows accent", "Match Windows DWM accent color (overrides wallpaper accent).", cfg.Appearance.FollowWindowsAccent,
+            val =>
+            {
+                _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { FollowWindowsAccent = val } }, saveImmediately: true);
+                if (val)
+                {
+                    _vm.RefreshAdaptiveAccent();
+                }
+            }));
+
+        Button refreshAccentBtn = new()
+        {
+            Content = "Refresh Wallpaper Accent Now",
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 2, 0, 0),
+            Style = (Style)Resources["ActionButtonStyle"],
+        };
+        refreshAccentBtn.Click += (_, _) => _vm.RefreshAdaptiveAccent();
+        ThemePresetPanel.Children.Add(refreshAccentBtn);
+
+        // 20-Theme Visual Swatch Gallery
+        ThemeGalleryPanel.Children.Clear();
+        ThemeGalleryPanel.Children.Add(BuildCardHeading("Theme Gallery (20 Built-In Themes)"));
+        WrapPanel galleryWrap = new();
+        for (int i = 0; i < ThemeCatalog.All.Count; i++)
+        {
+            galleryWrap.Children.Add(BuildThemeSwatchCard(ThemeCatalog.All[i], cfg.Appearance.ThemePresetId));
+        }
+
+        ThemeGalleryPanel.Children.Add(galleryWrap);
+
+        // Multi-Stop Gradient Editor
+        ThemeGradientPanel.Children.Clear();
+        ThemeGradientPanel.Children.Add(BuildCardHeading("Gradient Editor"));
+        GradientConfig barGrad = EnsureGradientStops(cfg.Appearance.SurfaceGradient, 3, ["#222B3D", "#141925", "#1E293B"]);
+        ThemeGradientPanel.Children.Add(BuildToggleRow("Enable bar / island gradient", "Apply a multi-stop linear gradient fill across the bar and islands.", barGrad.Enabled,
+            val => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SurfaceGradient = EnsureGradientStops(c.Appearance.SurfaceGradient, 3, ["#222B3D", "#141925", "#1E293B"]) with { Enabled = val } } }, saveImmediately: true)));
+        ThemeGradientPanel.Children.Add(BuildSliderRow("Bar gradient angle", barGrad.AngleDegrees, 0, 360, 5, "°", true,
+            v => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SurfaceGradient = EnsureGradientStops(c.Appearance.SurfaceGradient, 3, ["#222B3D", "#141925", "#1E293B"]) with { AngleDegrees = (float)Math.Round(v) } } })));
+        ThemeGradientPanel.Children.Add(BuildHexColorRow("Bar stop 1 (start)", barGrad.Stops[0].ColorHex,
+            hex => UpdateGradientStop(isSubPill: false, 0, hex)));
+        ThemeGradientPanel.Children.Add(BuildHexColorRow("Bar stop 2 (mid)", barGrad.Stops[1].ColorHex,
+            hex => UpdateGradientStop(isSubPill: false, 1, hex)));
+        ThemeGradientPanel.Children.Add(BuildHexColorRow("Bar stop 3 (end)", barGrad.Stops[2].ColorHex,
+            hex => UpdateGradientStop(isSubPill: false, 2, hex)));
+
+        GradientConfig subGrad = EnsureGradientStops(cfg.Appearance.SubPillGradient, 2, ["#2A3346", "#1F2636"]);
+        ThemeGradientPanel.Children.Add(BuildToggleRow("Enable sub-pill gradient", "Apply a linear gradient inside nested PillGroup sub-pills.", subGrad.Enabled,
+            val => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SubPillGradient = EnsureGradientStops(c.Appearance.SubPillGradient, 2, ["#2A3346", "#1F2636"]) with { Enabled = val } } }, saveImmediately: true)));
+        ThemeGradientPanel.Children.Add(BuildSliderRow("Sub-pill angle", subGrad.AngleDegrees, 0, 360, 5, "°", true,
+            v => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SubPillGradient = EnsureGradientStops(c.Appearance.SubPillGradient, 2, ["#2A3346", "#1F2636"]) with { AngleDegrees = (float)Math.Round(v) } } })));
+        ThemeGradientPanel.Children.Add(BuildHexColorRow("Sub-pill stop 1", subGrad.Stops[0].ColorHex,
+            hex => UpdateGradientStop(isSubPill: true, 0, hex)));
+        ThemeGradientPanel.Children.Add(BuildHexColorRow("Sub-pill stop 2", subGrad.Stops[1].ColorHex,
+            hex => UpdateGradientStop(isSubPill: true, 1, hex)));
+
+        // Backdrop, Sheen, Shadow & Sub-Pills
+        ThemeBackdropPanel.Children.Clear();
+        ThemeBackdropPanel.Children.Add(BuildCardHeading("Backdrop, Sheen & Sub-Pills"));
+        ThemeBackdropPanel.Children.Add(BuildChoiceRow("Backdrop mode",
+            [
+                ("None", nameof(BackdropMode.None)),
+                ("Frosted Noise", nameof(BackdropMode.FrostedNoise)),
+                ("DWM Acrylic", nameof(BackdropMode.DwmAcrylic)),
+                ("DWM Mica", nameof(BackdropMode.DwmMica)),
+            ],
+            cfg.Appearance.BackdropMode.ToString(),
+            value =>
+            {
+                if (Enum.TryParse(value, out BackdropMode mode))
+                {
+                    _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { BackdropMode = mode } }, saveImmediately: true);
+                }
+            }));
+        ThemeBackdropPanel.Children.Add(BuildToggleRow("Specular top-edge sheen", "Adds a subtle glass reflection highlight along the top edge.", cfg.Appearance.SpecularSheenEnabled,
+            val => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SpecularSheenEnabled = val } }, saveImmediately: true)));
+        ThemeBackdropPanel.Children.Add(BuildSliderRow("Shadow opacity", cfg.Appearance.ShadowOpacity, 0.0, 0.8, 0.02, "", false,
+            v => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { ShadowOpacity = (float)v } })));
+        ThemeBackdropPanel.Children.Add(BuildHexColorRow("Sub-pill tint", cfg.Appearance.SubPillTintHex,
+            hex => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SubPillTintHex = hex } })));
+        ThemeBackdropPanel.Children.Add(BuildSliderRow("Sub-pill opacity", cfg.Appearance.SubPillOpacity, 0.0, 0.6, 0.02, "", false,
+            v => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SubPillOpacity = (float)v } })));
+        ThemeBackdropPanel.Children.Add(BuildSliderRow("Sub-pill radius", cfg.Appearance.SubPillRadiusDip, 0, 24, 0.5, "DIP", false,
+            v => _vm.UpdateDraft(c => c with { Appearance = c.Appearance with { SubPillRadiusDip = (float)v } })));
+
+        // Font Presets & Custom Font Upload (.ttf/.otf)
+        ThemeFontsPanel.Children.Clear();
+        ThemeFontsPanel.Children.Add(BuildCardHeading("Fonts & Custom Typography"));
+        IReadOnlyList<FontEntry> fonts = _vm.GetAvailableFonts();
+        ComboBox fontCombo = new()
+        {
+            Padding = new Thickness(8, 4, 8, 4),
+            MinWidth = 240,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        int selectedFontIndex = 0;
+        for (int i = 0; i < fonts.Count; i++)
+        {
+            FontEntry entry = fonts[i];
+            fontCombo.Items.Add(new ComboBoxItem { Content = entry.DisplayName, Tag = entry });
+            bool matchesCustom = entry.IsCustom && string.Equals(entry.FilePath, cfg.Typography.CustomFontPath, StringComparison.OrdinalIgnoreCase);
+            bool matchesBuiltIn = !entry.IsCustom && string.IsNullOrWhiteSpace(cfg.Typography.CustomFontPath)
+                               && string.Equals(entry.FamilyName, cfg.Typography.FontFamily, StringComparison.OrdinalIgnoreCase);
+            if (matchesCustom || matchesBuiltIn)
+            {
+                selectedFontIndex = i;
+            }
+        }
+
+        if (fontCombo.Items.Count > 0)
+        {
+            fontCombo.SelectedIndex = selectedFontIndex;
+        }
+
+        fontCombo.SelectionChanged += (_, _) =>
+        {
+            if (!_suppressUiEvents && fontCombo.SelectedItem is ComboBoxItem item && item.Tag is FontEntry chosen)
+            {
+                _vm.SelectFontEntry(chosen);
+                RebuildThemeSection();
+            }
+        };
+
+        Grid fontRow = new() { Margin = new Thickness(0, 0, 0, 8) };
+        fontRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        fontRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        fontRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(fontCombo, 0);
+        fontRow.Children.Add(fontCombo);
+
+        Button uploadFontBtn = new()
+        {
+            Content = "Upload Font (.ttf / .otf)",
+            Margin = new Thickness(8, 0, 0, 0),
+            Style = (Style)Resources["ActionButtonStyle"],
+        };
+        uploadFontBtn.Click += (_, _) => OnUploadFontClick();
+        Grid.SetColumn(uploadFontBtn, 1);
+        fontRow.Children.Add(uploadFontBtn);
+
+        if (!string.IsNullOrWhiteSpace(cfg.Typography.CustomFontPath)
+            && fonts.FirstOrDefault(f => f.IsCustom && string.Equals(f.FilePath, cfg.Typography.CustomFontPath, StringComparison.OrdinalIgnoreCase)) is FontEntry activeCustom)
+        {
+            Button removeFontBtn = new()
+            {
+                Content = "Remove",
+                Margin = new Thickness(6, 0, 0, 0),
+                Style = (Style)Resources["ActionButtonStyle"],
+            };
+            removeFontBtn.Click += (_, _) =>
+            {
+                _vm.DeleteCustomFont(activeCustom);
+                RebuildThemeSection();
+            };
+            Grid.SetColumn(removeFontBtn, 2);
+            fontRow.Children.Add(removeFontBtn);
+        }
+
+        ThemeFontsPanel.Children.Add(fontRow);
 
         ThemeDimensionsPanel.Children.Clear();
         ThemeDimensionsPanel.Children.Add(BuildCardHeading("Bar Dimensions & Typography"));
@@ -799,8 +1265,14 @@ public sealed partial class CustomizerWindow : Window
             v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { SpringDamping = (float)Math.Round(v) } })));
         MotionSettingsPanel.Children.Add(BuildSliderRow("Spring mass", cfg.Animation.SpringMass, 0.1, 10.0, 0.1, "", false,
             v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { SpringMass = (float)v } })));
+        MotionSettingsPanel.Children.Add(BuildSliderRow("Open delay", cfg.Animation.OpenDelayMs, 0, 1000, 10, "ms", true,
+            v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { OpenDelayMs = (int)Math.Round(v) } })));
+        MotionSettingsPanel.Children.Add(BuildSliderRow("Hide delay", cfg.Animation.HideDelayMs, 0, 5000, 50, "ms", true,
+            v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { HideDelayMs = (int)Math.Round(v) } })));
         MotionSettingsPanel.Children.Add(BuildSliderRow("Hover expand duration", cfg.Animation.HoverExpandDurationMs, 0, 1000, 10, "ms", true,
             v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { HoverExpandDurationMs = (int)Math.Round(v) } })));
+        MotionSettingsPanel.Children.Add(BuildSliderRow("Popover transition", cfg.Animation.PopoverTransitionMs, 0, 1000, 10, "ms", true,
+            v => _vm.UpdateDraft(c => c with { Animation = c.Animation with { PopoverTransitionMs = (int)Math.Round(v) } })));
 
         EngineStatusPanel.Children.Clear();
         EngineStatusPanel.Children.Add(BuildCardHeading("Runtime & Native Engine Seams (Read-Only)"));
@@ -956,7 +1428,7 @@ public sealed partial class CustomizerWindow : Window
         swatch.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
         if (TryParseColor(initialHex, out Color parsed))
         {
-            swatch.Background = new SolidColorBrush(parsed);
+            swatch.Background = CreateFrozenBrush(parsed);
         }
 
         Grid.SetColumn(swatch, 1);
@@ -986,7 +1458,7 @@ public sealed partial class CustomizerWindow : Window
             if (CustomizerViewModel.IsValidHex(candidate) && TryParseColor(candidate, out Color color))
             {
                 box.SetResourceReference(TextBox.BorderBrushProperty, "BorderSubtleBrush");
-                swatch.Background = new SolidColorBrush(color);
+                swatch.Background = CreateFrozenBrush(color);
                 onValidHex(candidate);
             }
             else
@@ -1188,5 +1660,147 @@ public sealed partial class CustomizerWindow : Window
     private void OnRescanPluginsClick(object sender, RoutedEventArgs e)
     {
         _ = _vm.RescanPluginsAsync();
+    }
+
+    private Border BuildThemeSwatchCard(ThemeDefinition theme, string activePresetId)
+    {
+        bool active = string.Equals(theme.Id, activePresetId, StringComparison.OrdinalIgnoreCase);
+        Border card = new()
+        {
+            Width = 126,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(active ? 1.8 : 1),
+            Padding = new Thickness(9, 8, 9, 8),
+            Margin = new Thickness(0, 0, 8, 8),
+            Cursor = Cursors.Hand,
+        };
+        card.SetResourceReference(Border.BackgroundProperty, active ? "AccentSoftBrush" : "BgControlBrush");
+        card.SetResourceReference(Border.BorderBrushProperty, active ? "AccentBrush" : "BorderSubtleBrush");
+
+        StackPanel stack = new();
+        Border preview = new()
+        {
+            Height = 22,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+        if (TryParseColor(theme.SurfaceTintHex, out Color surfColor))
+        {
+            preview.Background = CreateFrozenBrush(surfColor);
+        }
+
+        if (TryParseColor(theme.BorderColorHex, out Color borderColor))
+        {
+            preview.BorderBrush = CreateFrozenBrush(Color.FromArgb(140, borderColor.R, borderColor.G, borderColor.B));
+        }
+
+        Border accentDot = new()
+        {
+            Width = 10,
+            Height = 10,
+            CornerRadius = new CornerRadius(5),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        if (TryParseColor(theme.AccentHex, out Color accentColor))
+        {
+            accentDot.Background = CreateFrozenBrush(accentColor);
+        }
+
+        preview.Child = accentDot;
+        stack.Children.Add(preview);
+
+        TextBlock nameBlock = new()
+        {
+            Text = theme.Name,
+            FontSize = 11,
+            FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        nameBlock.SetResourceReference(TextBlock.ForegroundProperty, active ? "AccentBrush" : "TextPrimaryBrush");
+        stack.Children.Add(nameBlock);
+
+        card.Child = stack;
+        card.MouseLeftButtonUp += (_, _) =>
+        {
+            _vm.ApplyThemeDefinition(theme);
+            ApplyWindowTheme(theme.IsDarkMode, theme.AccentHex);
+            RebuildThemeSection();
+        };
+        return card;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        SolidColorBrush brush = new(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private static GradientConfig EnsureGradientStops(GradientConfig? source, int minCount, string[] defaults)
+    {
+        List<GradientStopConfig> stops = [];
+        if (source?.Stops is not null)
+        {
+            for (int i = 0; i < source.Stops.Count; i++)
+            {
+                stops.Add(source.Stops[i]);
+            }
+        }
+
+        while (stops.Count < minCount)
+        {
+            float offset = minCount == 1 ? 0f : (float)stops.Count / (minCount - 1);
+            string hex = stops.Count < defaults.Length ? defaults[stops.Count] : "#1E293B";
+            stops.Add(new GradientStopConfig { Offset = offset, ColorHex = hex });
+        }
+
+        return new GradientConfig
+        {
+            Enabled = source?.Enabled ?? false,
+            AngleDegrees = source?.AngleDegrees ?? 135f,
+            Stops = stops,
+        };
+    }
+
+    private void UpdateGradientStop(bool isSubPill, int index, string hex)
+    {
+        _vm.UpdateDraft(cfg =>
+        {
+            GradientConfig current = isSubPill
+                ? EnsureGradientStops(cfg.Appearance.SubPillGradient, 2, ["#2A3346", "#1F2636"])
+                : EnsureGradientStops(cfg.Appearance.SurfaceGradient, 3, ["#222B3D", "#141925", "#1E293B"]);
+            List<GradientStopConfig> stops = [.. current.Stops];
+            if (index >= 0 && index < stops.Count)
+            {
+                stops[index] = stops[index] with { ColorHex = hex };
+            }
+
+            GradientConfig next = current with { Stops = stops };
+            return cfg with
+            {
+                Appearance = isSubPill
+                    ? cfg.Appearance with { SubPillGradient = next }
+                    : cfg.Appearance with { SurfaceGradient = next },
+            };
+        });
+    }
+
+    private void OnUploadFontClick()
+    {
+        OpenFileDialog dialog = new()
+        {
+            Title = "Upload Custom Font (.ttf / .otf)",
+            Filter = "Font Files (*.ttf;*.otf)|*.ttf;*.otf",
+            CheckFileExists = true,
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            _vm.UploadCustomFont(dialog.FileName);
+            RebuildThemeSection();
+        }
     }
 }

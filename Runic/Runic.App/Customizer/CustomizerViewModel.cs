@@ -8,6 +8,7 @@ using Runic.Config.Schema;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Core.Plugins;
+using Runic.Rendering.Painting;
 
 namespace Runic.App.Customizer;
 
@@ -35,15 +36,20 @@ internal sealed class CustomizerViewModel
 
     public static readonly IReadOnlyList<RuneDescriptor> KnownRunes =
     [
+        new("runic.activewindow", "Active Window", "Focused app name and truncated title with zero polling.", LayoutZone.Left),
         new("runic.clock", "Clock & Calendar", "Tabular clock with minute-boundary wakes and month-grid popover.", LayoutZone.Right),
         new("runic.system", "System Status", "Audio wheel, network, battery (laptops), privacy dot, and quick controls.", LayoutZone.Right),
         new("runic.media", "Live Media Pill", "SMTC now-playing pill with lazy album art and transport popover.", LayoutZone.Center),
+        new("runic.clipboard", "Clipboard History", "Privacy-aware in-memory clipboard snippets with hex color swatches.", LayoutZone.Right),
+        new("runic.fileshelf", "File Shelf", "Path-only drop zone for quick Open, Reveal in Explorer, and Add File.", LayoutZone.Right),
         new("debug.status", "Debug Status", "Diagnostic proof-of-life status rune with RAM/FPS hover readout.", LayoutZone.Left),
     ];
 
     private readonly RunicConfigService _configService;
     private readonly IThemeProvider _themeProvider;
     private readonly IPluginLoader _pluginLoader;
+    private readonly IFontLibraryService _fontLibraryService;
+    private readonly IWallpaperAccentService _wallpaperAccentService;
     private readonly DispatcherTimer _saveDebounceTimer;
     private readonly IReadOnlyList<INativeEngine> _nativeEngines;
 
@@ -67,6 +73,8 @@ internal sealed class CustomizerViewModel
         RunicConfigService configService,
         IThemeProvider themeProvider,
         IPluginLoader pluginLoader,
+        IFontLibraryService fontLibraryService,
+        IWallpaperAccentService wallpaperAccentService,
         Dispatcher dispatcher,
         IAudioSpectrumProvider audioSpectrumProvider,
         IScreenCaptureProvider screenCaptureProvider,
@@ -76,11 +84,15 @@ internal sealed class CustomizerViewModel
         ArgumentNullException.ThrowIfNull(configService);
         ArgumentNullException.ThrowIfNull(themeProvider);
         ArgumentNullException.ThrowIfNull(pluginLoader);
+        ArgumentNullException.ThrowIfNull(fontLibraryService);
+        ArgumentNullException.ThrowIfNull(wallpaperAccentService);
         ArgumentNullException.ThrowIfNull(dispatcher);
 
         _configService = configService;
         _themeProvider = themeProvider;
         _pluginLoader = pluginLoader;
+        _fontLibraryService = fontLibraryService;
+        _wallpaperAccentService = wallpaperAccentService;
         _draft = configService.Current;
         _nativeEngines = [audioSpectrumProvider, screenCaptureProvider, hardwareSensorProvider, fileConversionProvider];
 
@@ -301,7 +313,13 @@ internal sealed class CustomizerViewModel
 
             return cfg with
             {
-                Layout = new LayoutConfig { Left = left, Center = center, Right = right },
+                Layout = cfg.Layout with
+                {
+                    Left = left,
+                    Center = center,
+                    Right = right,
+                    LayoutGroups = SyncLayoutGroups(cfg.Layout.LayoutGroups, left, center, right),
+                },
                 Modules = cfg.Modules with { Enabled = enabledList },
             };
         }, saveImmediately: true);
@@ -333,7 +351,13 @@ internal sealed class CustomizerViewModel
 
             return cfg with
             {
-                Layout = new LayoutConfig { Left = left, Center = center, Right = right },
+                Layout = cfg.Layout with
+                {
+                    Left = left,
+                    Center = center,
+                    Right = right,
+                    LayoutGroups = SyncLayoutGroups(cfg.Layout.LayoutGroups, left, center, right),
+                },
                 Modules = cfg.Modules with { Enabled = enabledList },
             };
         }, saveImmediately: true);
@@ -372,7 +396,13 @@ internal sealed class CustomizerViewModel
 
             return cfg with
             {
-                Layout = new LayoutConfig { Left = left, Center = center, Right = right },
+                Layout = cfg.Layout with
+                {
+                    Left = left,
+                    Center = center,
+                    Right = right,
+                    LayoutGroups = SyncLayoutGroups(cfg.Layout.LayoutGroups, left, center, right),
+                },
             };
         }, saveImmediately: true);
     }
@@ -418,6 +448,7 @@ internal sealed class CustomizerViewModel
                 Appearance = cfg.Appearance with
                 {
                     ThemePreset = "Dark",
+                    ThemePresetId = "dark",
                     FollowSystemTheme = false,
                     SurfaceTintHex = dark.Appearance.SurfaceTintHex,
                     SurfaceOpacity = dark.Appearance.SurfaceOpacity,
@@ -429,6 +460,302 @@ internal sealed class CustomizerViewModel
                 },
             };
         }, saveImmediately: true);
+    }
+
+    public void ApplyThemeDefinition(ThemeDefinition theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        UpdateDraft(cfg => cfg with
+        {
+            Appearance = cfg.Appearance with
+            {
+                ThemePreset = theme.IsDarkMode ? "Dark" : "Light",
+                ThemePresetId = theme.Id,
+                FollowSystemTheme = false,
+                SurfaceTintHex = theme.SurfaceTintHex,
+                SurfaceOpacity = theme.SurfaceOpacity,
+                BorderColorHex = theme.BorderColorHex,
+                BorderOpacity = theme.BorderOpacity,
+                BorderWidthDip = theme.BorderWidthDip,
+                PillCornerRadiusDip = theme.PillCornerRadiusDip,
+                TextPrimaryHex = theme.TextPrimaryHex,
+                TextSecondaryHex = theme.TextSecondaryHex,
+                AccentHex = theme.AccentHex,
+                AlertWarningHex = theme.AlertWarningHex,
+                AlertCriticalHex = theme.AlertCriticalHex,
+                BackdropMode = theme.BackdropMode,
+                SpecularSheenEnabled = theme.SpecularSheenEnabled,
+                ShadowOpacity = theme.ShadowOpacity,
+                SubPillTintHex = theme.SubPillTintHex,
+                SubPillOpacity = theme.SubPillOpacity,
+                SubPillRadiusDip = theme.SubPillRadiusDip,
+                SurfaceGradient = ToGradientConfig(theme.SurfaceGradient),
+                SubPillGradient = ToGradientConfig(theme.SubPillGradient),
+            },
+        }, saveImmediately: true);
+        StatusChanged?.Invoke($"Applied theme '{theme.Name}'.", false);
+    }
+
+    public void ApplyBuiltInLayoutPreset(LayoutPreset preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        UpdateDraft(cfg =>
+        {
+            List<string> enabled = [.. preset.Left, .. preset.Center, .. preset.Right];
+            return cfg with
+            {
+                General = cfg.General with
+                {
+                    AnchorMode = preset.ShapeMode == BarShapeMode.DockedBar
+                        ? BarAnchorMode.DockedAppBar
+                        : BarAnchorMode.FloatingPill,
+                    ShapeMode = preset.ShapeMode,
+                },
+                Layout = LayoutPresetCatalog.ApplyPreset(cfg.Layout, preset),
+                Modules = cfg.Modules with { Enabled = [.. enabled.Distinct(StringComparer.OrdinalIgnoreCase)] },
+            };
+        }, saveImmediately: true);
+        StatusChanged?.Invoke($"Applied layout preset '{preset.Name}'.", false);
+    }
+
+    public void SaveCustomLayoutPreset(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            StatusChanged?.Invoke("Enter a preset name first.", true);
+            return;
+        }
+
+        string trimmed = name.Trim();
+        UpdateDraft(cfg =>
+        {
+            SavedLayoutPreset saved = new()
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = trimmed,
+                ShapeMode = cfg.General.ShapeMode,
+                Left = [.. cfg.Layout.Left],
+                Center = [.. cfg.Layout.Center],
+                Right = [.. cfg.Layout.Right],
+                LayoutGroups = cfg.Layout.LayoutGroups,
+            };
+
+            List<SavedLayoutPreset> list = [.. cfg.Layout.SavedPresets.Where(p => !string.Equals(p.Name, trimmed, StringComparison.OrdinalIgnoreCase)), saved];
+            return cfg with { Layout = cfg.Layout with { SavedPresets = list } };
+        }, saveImmediately: true);
+        StatusChanged?.Invoke($"Saved custom preset '{trimmed}'.", false);
+    }
+
+    public void ApplySavedLayoutPreset(SavedLayoutPreset preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        UpdateDraft(cfg =>
+        {
+            List<string> enabled = [.. preset.Left, .. preset.Center, .. preset.Right];
+            return cfg with
+            {
+                General = cfg.General with
+                {
+                    AnchorMode = preset.ShapeMode == BarShapeMode.DockedBar
+                        ? BarAnchorMode.DockedAppBar
+                        : BarAnchorMode.FloatingPill,
+                    ShapeMode = preset.ShapeMode,
+                },
+                Layout = cfg.Layout with
+                {
+                    Left = [.. preset.Left],
+                    Center = [.. preset.Center],
+                    Right = [.. preset.Right],
+                    LayoutGroups = preset.LayoutGroups,
+                },
+                Modules = cfg.Modules with { Enabled = [.. enabled.Distinct(StringComparer.OrdinalIgnoreCase)] },
+            };
+        }, saveImmediately: true);
+        StatusChanged?.Invoke($"Applied saved preset '{preset.Name}'.", false);
+    }
+
+    public void DeleteSavedLayoutPreset(string presetId)
+    {
+        UpdateDraft(cfg => cfg with
+        {
+            Layout = cfg.Layout with
+            {
+                SavedPresets = [.. cfg.Layout.SavedPresets.Where(p => !string.Equals(p.Id, presetId, StringComparison.OrdinalIgnoreCase))],
+            },
+        }, saveImmediately: true);
+        StatusChanged?.Invoke("Deleted saved layout preset.", false);
+    }
+
+    public void SetZoneSubPills(LayoutZone zone, bool useSubPills)
+    {
+        UpdateDraft(cfg =>
+        {
+            IReadOnlyList<string> ids = zone switch
+            {
+                LayoutZone.Left => cfg.Layout.Left,
+                LayoutZone.Center => cfg.Layout.Center,
+                _ => cfg.Layout.Right,
+            };
+
+            LayoutGroupsConfig groups = cfg.Layout.LayoutGroups ?? new LayoutGroupsConfig();
+            string zoneKey = zone switch
+            {
+                LayoutZone.Left => "left.group",
+                LayoutZone.Center => "center.group",
+                _ => "right.group",
+            };
+
+            List<PillGroupConfig> existing = zone switch
+            {
+                LayoutZone.Left => [.. groups.Left],
+                LayoutZone.Center => [.. groups.Center],
+                _ => [.. groups.Right],
+            };
+
+            if (existing.Count == 0 && ids.Count > 0)
+            {
+                existing.Add(new PillGroupConfig
+                {
+                    Id = zoneKey,
+                    Label = $"{zone} Group",
+                    ModuleIds = [.. ids],
+                    UseSubPills = useSubPills,
+                });
+            }
+            else
+            {
+                for (int i = 0; i < existing.Count; i++)
+                {
+                    existing[i] = existing[i] with { UseSubPills = useSubPills };
+                }
+            }
+
+            LayoutGroupsConfig nextGroups = zone switch
+            {
+                LayoutZone.Left => groups with { Left = existing },
+                LayoutZone.Center => groups with { Center = existing },
+                _ => groups with { Right = existing },
+            };
+
+            return cfg with { Layout = cfg.Layout with { LayoutGroups = nextGroups } };
+        }, saveImmediately: true);
+    }
+
+    public bool IsZoneUsingSubPills(LayoutZone zone)
+    {
+        IReadOnlyList<PillGroup> resolved = LayoutPresetCatalog.ResolveZoneGroups(_draft.Layout, zone);
+        for (int i = 0; i < resolved.Count; i++)
+        {
+            if (resolved[i].UseSubPills)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public void RefreshAdaptiveAccent()
+    {
+        _wallpaperAccentService.Refresh();
+        StatusChanged?.Invoke("Refreshing wallpaper & Windows accent colors...", false);
+    }
+
+    public IReadOnlyList<FontEntry> GetAvailableFonts() => _fontLibraryService.GetAvailableFonts();
+
+    public void UploadCustomFont(string sourceFilePath)
+    {
+        FontEntry? imported = _fontLibraryService.ImportFont(sourceFilePath, out string? error);
+        if (imported is null)
+        {
+            StatusChanged?.Invoke(error ?? "Failed to import custom font.", true);
+            return;
+        }
+
+        UpdateDraft(cfg => cfg with
+        {
+            Typography = cfg.Typography with
+            {
+                FontFamily = imported.FamilyName,
+                CustomFontPath = imported.FilePath,
+            },
+        }, saveImmediately: true);
+        StatusChanged?.Invoke($"Loaded custom font '{imported.DisplayName}'.", false);
+    }
+
+    public void SelectFontEntry(FontEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        UpdateDraft(cfg => cfg with
+        {
+            Typography = cfg.Typography with
+            {
+                FontFamily = entry.FamilyName,
+                CustomFontPath = entry.IsCustom ? entry.FilePath : null,
+            },
+        }, saveImmediately: true);
+        StatusChanged?.Invoke($"Selected font '{entry.DisplayName}'.", false);
+    }
+
+    public void DeleteCustomFont(FontEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!entry.IsCustom || string.IsNullOrWhiteSpace(entry.FilePath))
+        {
+            return;
+        }
+
+        string fileName = Path.GetFileName(entry.FilePath);
+        if (_fontLibraryService.DeleteCustomFont(fileName))
+        {
+            if (string.Equals(_draft.Typography.CustomFontPath, entry.FilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                UpdateDraft(cfg => cfg with
+                {
+                    Typography = cfg.Typography with
+                    {
+                        FontFamily = "Segoe UI Variable Text",
+                        CustomFontPath = null,
+                    },
+                }, saveImmediately: true);
+            }
+
+            StatusChanged?.Invoke($"Deleted custom font '{fileName}'.", false);
+        }
+    }
+
+    private static GradientConfig ToGradientConfig(GradientSpec? spec)
+    {
+        if (spec is null || !spec.Enabled || spec.Stops is null || spec.Stops.Count < 2)
+        {
+            return new GradientConfig
+            {
+                Enabled = false,
+                AngleDegrees = 135f,
+                Stops =
+                [
+                    new GradientStopConfig { Offset = 0f, ColorHex = "#1A1F2C" },
+                    new GradientStopConfig { Offset = 1f, ColorHex = "#0F1219" },
+                ],
+            };
+        }
+
+        List<GradientStopConfig> stops = new(spec.Stops.Count);
+        for (int i = 0; i < spec.Stops.Count; i++)
+        {
+            stops.Add(new GradientStopConfig
+            {
+                Offset = spec.Stops[i].Offset,
+                ColorHex = spec.Stops[i].ColorHex,
+            });
+        }
+
+        return new GradientConfig
+        {
+            Enabled = true,
+            AngleDegrees = spec.AngleDegrees,
+            Stops = stops,
+        };
     }
 
     public async Task ResetToDefaultsAsync()
@@ -671,6 +998,80 @@ internal sealed class CustomizerViewModel
             {
                 result.Add(source[i]);
             }
+        }
+
+        return result;
+    }
+
+    private static LayoutGroupsConfig? SyncLayoutGroups(
+        LayoutGroupsConfig? existing,
+        IReadOnlyList<string> left,
+        IReadOnlyList<string> center,
+        IReadOnlyList<string> right)
+    {
+        if (existing is null)
+        {
+            return null;
+        }
+
+        List<PillGroupConfig> syncedLeft = SyncZoneGroups(existing.Left, left);
+        List<PillGroupConfig> syncedCenter = SyncZoneGroups(existing.Center, center);
+        List<PillGroupConfig> syncedRight = SyncZoneGroups(existing.Right, right);
+
+        if (syncedLeft.Count == 0 && syncedCenter.Count == 0 && syncedRight.Count == 0)
+        {
+            return null;
+        }
+
+        return new LayoutGroupsConfig
+        {
+            Left = syncedLeft,
+            Center = syncedCenter,
+            Right = syncedRight,
+        };
+    }
+
+    private static List<PillGroupConfig> SyncZoneGroups(IReadOnlyList<PillGroupConfig> groups, IReadOnlyList<string> zoneOrder)
+    {
+        if (groups.Count == 0 || zoneOrder.Count == 0)
+        {
+            return [];
+        }
+
+        List<(int FirstIndex, PillGroupConfig Group)> synced = new(groups.Count);
+        for (int g = 0; g < groups.Count; g++)
+        {
+            PillGroupConfig group = groups[g];
+            List<(int Index, string Id)> members = [];
+            for (int m = 0; m < group.ModuleIds.Count; m++)
+            {
+                int zoneIdx = FindIndex(zoneOrder, group.ModuleIds[m]);
+                if (zoneIdx >= 0)
+                {
+                    members.Add((zoneIdx, zoneOrder[zoneIdx]));
+                }
+            }
+
+            if (members.Count == 0)
+            {
+                continue;
+            }
+
+            members.Sort(static (a, b) => a.Index.CompareTo(b.Index));
+            List<string> reorderedIds = new(members.Count);
+            for (int i = 0; i < members.Count; i++)
+            {
+                reorderedIds.Add(members[i].Id);
+            }
+
+            synced.Add((members[0].Index, group with { ModuleIds = reorderedIds }));
+        }
+
+        synced.Sort(static (a, b) => a.FirstIndex.CompareTo(b.FirstIndex));
+        List<PillGroupConfig> result = new(synced.Count);
+        for (int i = 0; i < synced.Count; i++)
+        {
+            result.Add(synced[i].Group);
         }
 
         return result;

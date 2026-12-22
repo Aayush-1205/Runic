@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Runic.Config.Defaults;
 using Runic.Config.Schema;
@@ -354,6 +355,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 TopOffsetDip = Math.Clamp(cfg.General.TopOffsetDip, 0f, 64f),
                 HorizontalPaddingDip = Math.Clamp(cfg.General.HorizontalPaddingDip, 0f, 64f),
                 ZoneGapDip = Math.Clamp(cfg.General.ZoneGapDip, 0f, 48f),
+                IslandGapDip = Math.Clamp(cfg.General.IslandGapDip, 4f, 32f),
                 OledHoverOnly = cfg.General.OledHoverOnly with
                 {
                     TriggerHeightPx = Math.Clamp(cfg.General.OledHoverOnly.TriggerHeightPx, 2, 12),
@@ -363,8 +365,12 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             },
             Appearance = cfg.Appearance with
             {
+                ThemePresetId = string.IsNullOrWhiteSpace(cfg.Appearance.ThemePresetId)
+                    ? defaults.Appearance.ThemePresetId
+                    : cfg.Appearance.ThemePresetId.Trim(),
                 SurfaceTintHex = SanitizeHex(cfg.Appearance.SurfaceTintHex, defaults.Appearance.SurfaceTintHex),
                 BorderColorHex = SanitizeHex(cfg.Appearance.BorderColorHex, defaults.Appearance.BorderColorHex),
+                SubPillTintHex = SanitizeHex(cfg.Appearance.SubPillTintHex, defaults.Appearance.SubPillTintHex),
                 TextPrimaryHex = SanitizeHex(cfg.Appearance.TextPrimaryHex, defaults.Appearance.TextPrimaryHex),
                 TextSecondaryHex = SanitizeHex(cfg.Appearance.TextSecondaryHex, defaults.Appearance.TextSecondaryHex),
                 AccentHex = SanitizeHex(cfg.Appearance.AccentHex, defaults.Appearance.AccentHex),
@@ -373,13 +379,19 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 SurfaceOpacity = Math.Clamp(cfg.Appearance.SurfaceOpacity, 0.1f, 1.0f),
                 BorderOpacity = Math.Clamp(cfg.Appearance.BorderOpacity, 0f, 1.0f),
                 BorderWidthDip = Math.Clamp(cfg.Appearance.BorderWidthDip, 0f, 4f),
+                ShadowOpacity = Math.Clamp(cfg.Appearance.ShadowOpacity, 0f, 0.8f),
+                SubPillOpacity = Math.Clamp(cfg.Appearance.SubPillOpacity, 0f, 0.6f),
+                SubPillRadiusDip = Math.Clamp(cfg.Appearance.SubPillRadiusDip, 0f, 24f),
                 PillCornerRadiusDip = Math.Clamp(cfg.Appearance.PillCornerRadiusDip, 0f, 32f),
                 BlurSigma = Math.Clamp(cfg.Appearance.BlurSigma, 0f, 40f),
+                SurfaceGradient = SanitizeGradient(cfg.Appearance.SurfaceGradient, defaults.Appearance.SurfaceGradient),
+                SubPillGradient = SanitizeGradient(cfg.Appearance.SubPillGradient, defaults.Appearance.SubPillGradient),
             },
             Typography = cfg.Typography with
             {
                 BaseFontSizeDip = Math.Clamp(cfg.Typography.BaseFontSizeDip, 9f, 24f),
                 FontWeight = Math.Clamp(cfg.Typography.FontWeight, 100, 900),
+                CustomFontPath = string.IsNullOrWhiteSpace(cfg.Typography.CustomFontPath) ? null : cfg.Typography.CustomFontPath.Trim(),
             },
             Animation = cfg.Animation with
             {
@@ -387,13 +399,18 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 SpringStiffness = Math.Clamp(cfg.Animation.SpringStiffness, 50f, 1500f),
                 SpringDamping = Math.Clamp(cfg.Animation.SpringDamping, 5f, 120f),
                 SpringMass = Math.Clamp(cfg.Animation.SpringMass, 0.1f, 10f),
+                OpenDelayMs = Math.Clamp(cfg.Animation.OpenDelayMs, 0, 1000),
+                HideDelayMs = Math.Clamp(cfg.Animation.HideDelayMs, 0, 5000),
                 HoverExpandDurationMs = Math.Clamp(cfg.Animation.HoverExpandDurationMs, 0, 1000),
+                PopoverTransitionMs = Math.Clamp(cfg.Animation.PopoverTransitionMs, 0, 1000),
             },
             Layout = (cfg.Layout ?? new LayoutConfig()) with
             {
                 Left = cfg.Layout?.Left ?? [],
                 Center = cfg.Layout?.Center ?? [],
                 Right = cfg.Layout?.Right ?? [],
+                LayoutGroups = SanitizeLayoutGroups(cfg.Layout?.LayoutGroups),
+                SavedPresets = SanitizeSavedPresets(cfg.Layout?.SavedPresets),
             },
             Popover = (cfg.Popover ?? new PopoverConfig()) with
             {
@@ -421,6 +438,18 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     Media = (cfg.Modules.Settings?.Media ?? new MediaSettings()) with
                     {
                         MaxWidthDip = Math.Clamp(cfg.Modules.Settings?.Media.MaxWidthDip ?? 220f, 100f, 480f),
+                    },
+                    ActiveWindow = (cfg.Modules.Settings?.ActiveWindow ?? new ActiveWindowSettings()) with
+                    {
+                        MaxWidthDip = Math.Clamp(cfg.Modules.Settings?.ActiveWindow.MaxWidthDip ?? 240f, 80f, 600f),
+                    },
+                    Clipboard = (cfg.Modules.Settings?.Clipboard ?? new ClipboardSettings()) with
+                    {
+                        MaxItems = Math.Clamp(cfg.Modules.Settings?.Clipboard.MaxItems ?? 20, 5, 100),
+                    },
+                    FileShelf = (cfg.Modules.Settings?.FileShelf ?? new FileShelfSettings()) with
+                    {
+                        MaxItems = Math.Clamp(cfg.Modules.Settings?.FileShelf.MaxItems ?? 25, 5, 100),
                     },
                     Plugins = SanitizePluginSettings(cfg.Modules.Settings?.Plugins),
                 },
@@ -454,6 +483,123 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             }
 
             result[pluginEntry.Key] = settings;
+        }
+
+        return result;
+    }
+
+    private static GradientConfig SanitizeGradient(GradientConfig? source, GradientConfig fallback)
+    {
+        if (source is null)
+        {
+            return fallback;
+        }
+
+        List<GradientStopConfig> stops = [];
+        if (source.Stops is not null)
+        {
+            for (int i = 0; i < source.Stops.Count && stops.Count < 8; i++)
+            {
+                GradientStopConfig s = source.Stops[i];
+                if (s is null)
+                {
+                    continue;
+                }
+
+                stops.Add(new GradientStopConfig
+                {
+                    Offset = Math.Clamp(s.Offset, 0f, 1f),
+                    ColorHex = SanitizeHex(s.ColorHex, "#1A1F2C"),
+                });
+            }
+        }
+
+        if (stops.Count < 2)
+        {
+            stops = [.. fallback.Stops];
+        }
+
+        stops.Sort(static (a, b) => a.Offset.CompareTo(b.Offset));
+
+        return new GradientConfig
+        {
+            Enabled = source.Enabled,
+            AngleDegrees = Math.Clamp(source.AngleDegrees, 0f, 360f),
+            Stops = stops,
+        };
+    }
+
+    private static LayoutGroupsConfig? SanitizeLayoutGroups(LayoutGroupsConfig? source)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        List<PillGroupConfig> left = SanitizeGroupList(source.Left);
+        List<PillGroupConfig> center = SanitizeGroupList(source.Center);
+        List<PillGroupConfig> right = SanitizeGroupList(source.Right);
+        if (left.Count == 0 && center.Count == 0 && right.Count == 0)
+        {
+            return null;
+        }
+
+        return new LayoutGroupsConfig { Left = left, Center = center, Right = right };
+    }
+
+    private static List<PillGroupConfig> SanitizeGroupList(IReadOnlyList<PillGroupConfig>? groups)
+    {
+        if (groups is null || groups.Count == 0)
+        {
+            return [];
+        }
+
+        List<PillGroupConfig> result = new(groups.Count);
+        for (int i = 0; i < groups.Count; i++)
+        {
+            PillGroupConfig g = groups[i];
+            if (g is null || g.ModuleIds is null || g.ModuleIds.Count == 0)
+            {
+                continue;
+            }
+
+            result.Add(g with
+            {
+                Id = string.IsNullOrWhiteSpace(g.Id) ? string.Create(CultureInfo.InvariantCulture, $"group.{i}") : g.Id.Trim(),
+                Label = string.IsNullOrWhiteSpace(g.Label) ? "Group" : g.Label.Trim(),
+                ModuleIds = [.. g.ModuleIds.Where(m => !string.IsNullOrWhiteSpace(m))],
+                SubPillTintHex = string.IsNullOrWhiteSpace(g.SubPillTintHex) ? null : SanitizeHex(g.SubPillTintHex, "#FFFFFF"),
+            });
+        }
+
+        return result;
+    }
+
+    private static List<SavedLayoutPreset> SanitizeSavedPresets(IReadOnlyList<SavedLayoutPreset>? source)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return [];
+        }
+
+        List<SavedLayoutPreset> result = new(Math.Min(source.Count, 24));
+        for (int i = 0; i < source.Count && result.Count < 24; i++)
+        {
+            SavedLayoutPreset p = source[i];
+            if (p is null || string.IsNullOrWhiteSpace(p.Name))
+            {
+                continue;
+            }
+
+            result.Add(p with
+            {
+                Id = string.IsNullOrWhiteSpace(p.Id) ? Guid.NewGuid().ToString("N") : p.Id.Trim(),
+                Name = p.Name.Trim(),
+                Left = p.Left ?? [],
+                Center = p.Center ?? [],
+                Right = p.Right ?? [],
+                LayoutGroups = SanitizeLayoutGroups(p.LayoutGroups),
+            });
         }
 
         return result;

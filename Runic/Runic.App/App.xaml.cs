@@ -109,9 +109,17 @@ public partial class App : Application
         services.AddSingleton<IBatteryService, Win32BatteryService>();
         services.AddSingleton<INetworkService, Win32NetworkService>();
         services.AddSingleton<IPrivacyIndicatorService, Win32PrivacyIndicatorService>();
+        services.AddSingleton<IActiveWindowService, Win32ActiveWindowService>();
+        services.AddSingleton<IClipboardService, Win32ClipboardService>();
+        services.AddSingleton<FileShelfService>();
+        services.AddSingleton<IFileShelfService>(sp => sp.GetRequiredService<FileShelfService>());
+        services.AddSingleton<IWallpaperAccentService>(_ =>
+            new Win32WallpaperAccentService(WallpaperAccentExtractor.ExtractFromFile));
 
-        // Rendering
-        services.AddSingleton<ThemePainter>();
+        // Rendering & fonts
+        services.AddSingleton<CustomFontCache>();
+        services.AddSingleton<IFontLibraryService>(sp => sp.GetRequiredService<CustomFontCache>());
+        services.AddSingleton<ThemePainter>(sp => new ThemePainter(sp.GetRequiredService<CustomFontCache>()));
 
         // App orchestration, plugins & diagnostics
         services.AddSingleton<IPluginLoader, PluginLoaderService>();

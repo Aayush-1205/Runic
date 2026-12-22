@@ -11,11 +11,28 @@ public sealed class ThemePainter : IDisposable
 {
     private const int MaxCachedImages = 8;
 
+    private readonly CustomFontCache? _customFontCache;
+    private string? _activeCustomFontPath;
     private readonly Dictionary<(string Family, int Weight), SKTypeface> _typefaceCache = [];
     private readonly Dictionary<(string Family, int Weight, int SizeTenths), float> _digitAdvanceCache = [];
     private readonly Dictionary<string, SKImage> _imageCache = new(StringComparer.Ordinal);
     private readonly Queue<string> _imageCacheOrder = [];
     private bool _disposed;
+
+    public ThemePainter(CustomFontCache? customFontCache = null)
+    {
+        _customFontCache = customFontCache;
+    }
+
+    public void SetActiveCustomFontPath(string? customFontPath)
+    {
+        string? normalized = string.IsNullOrWhiteSpace(customFontPath) ? null : customFontPath.Trim();
+        if (!string.Equals(_activeCustomFontPath, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            _activeCustomFontPath = normalized;
+            _digitAdvanceCache.Clear();
+        }
+    }
 
     public SKImage? GetOrDecodeImage(string cacheKey, byte[] imageBytes)
     {
@@ -54,6 +71,15 @@ public sealed class ThemePainter : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        if (_customFontCache is not null && !string.IsNullOrWhiteSpace(_activeCustomFontPath))
+        {
+            SKTypeface? custom = _customFontCache.TryLoadFromFile(_activeCustomFontPath);
+            if (custom is not null)
+            {
+                return custom;
+            }
+        }
+
         string keyFamily = string.IsNullOrWhiteSpace(familyName) ? "Segoe UI Variable Text" : familyName;
         int clampedWeight = Math.Clamp(fontWeight, 100, 900);
         (string, int) key = (keyFamily, clampedWeight);
@@ -65,6 +91,7 @@ public sealed class ThemePainter : IDisposable
 
         SKFontStyle style = new(clampedWeight, (int)SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
         SKTypeface resolved = SKTypeface.FromFamilyName(keyFamily, style)
+                            ?? SKTypeface.FromFamilyName("Segoe UI Variable Text", style)
                             ?? SKTypeface.FromFamilyName("Segoe UI", style)
                             ?? SKTypeface.Default;
 

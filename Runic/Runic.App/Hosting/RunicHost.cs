@@ -3,13 +3,17 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using Microsoft.Extensions.Logging;
+using Microsoft.Win32;
 using Runic.App.Customizer;
 using Runic.Config;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Core.Plugins;
 using Runic.Core.State;
+using Runic.Modules.ClipboardModule;
 using Runic.Modules.DebugStatusModule;
+using Runic.Modules.FileShelfModule;
+using Runic.Platform.Win32.Services;
 
 namespace Runic.App.Hosting;
 
@@ -40,6 +44,11 @@ public sealed class RunicHost : IDisposable
     private readonly IBatteryService _batteryService;
     private readonly INetworkService _networkService;
     private readonly IPrivacyIndicatorService _privacyService;
+    private readonly IActiveWindowService _activeWindowService;
+    private readonly IClipboardService _clipboardService;
+    private readonly IFileShelfService _fileShelfService;
+    private readonly IWallpaperAccentService _wallpaperAccentService;
+    private readonly IFontLibraryService _fontLibraryService;
     private readonly IAudioSpectrumProvider _audioSpectrumProvider;
     private readonly IScreenCaptureProvider _screenCaptureProvider;
     private readonly IHardwareSensorProvider _hardwareSensorProvider;
@@ -69,6 +78,11 @@ public sealed class RunicHost : IDisposable
         IBatteryService batteryService,
         INetworkService networkService,
         IPrivacyIndicatorService privacyService,
+        IActiveWindowService activeWindowService,
+        IClipboardService clipboardService,
+        IFileShelfService fileShelfService,
+        IWallpaperAccentService wallpaperAccentService,
+        IFontLibraryService fontLibraryService,
         IAudioSpectrumProvider audioSpectrumProvider,
         IScreenCaptureProvider screenCaptureProvider,
         IHardwareSensorProvider hardwareSensorProvider,
@@ -91,6 +105,11 @@ public sealed class RunicHost : IDisposable
         _batteryService = batteryService;
         _networkService = networkService;
         _privacyService = privacyService;
+        _activeWindowService = activeWindowService;
+        _clipboardService = clipboardService;
+        _fileShelfService = fileShelfService;
+        _wallpaperAccentService = wallpaperAccentService;
+        _fontLibraryService = fontLibraryService;
         _audioSpectrumProvider = audioSpectrumProvider;
         _screenCaptureProvider = screenCaptureProvider;
         _hardwareSensorProvider = hardwareSensorProvider;
@@ -125,13 +144,19 @@ public sealed class RunicHost : IDisposable
 
         _lifecycleWatcher.PowerStateChanged += OnPowerStateChanged;
         _lifecycleWatcher.EnvironmentChanged += OnEnvironmentChanged;
+        _lifecycleWatcher.WallpaperChanged += OnWallpaperChanged;
         _lifecycleWatcher.Start();
+
+        _wallpaperAccentService.Changed += OnWallpaperAccentChanged;
+        _wallpaperAccentService.Start();
 
         _mediaService.Changed += OnMediaChanged;
         _audioService.Changed += OnAudioChanged;
         _batteryService.Changed += OnBatteryChanged;
         _networkService.Changed += OnNetworkChanged;
         _privacyService.Changed += OnPrivacyChanged;
+        _clipboardService.Changed += OnClipboardChanged;
+        _fileShelfService.Changed += OnFileShelfChanged;
 
         _batteryService.Start();
         _networkService.Start();
@@ -142,9 +167,18 @@ public sealed class RunicHost : IDisposable
         _overlayManager.DebugModuleClicked += OnDebugModuleClicked;
         _overlayManager.PopoverModuleRequested += OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested += OnMediaPopoverInvalidateRequested;
+        _overlayManager.RequestCloseActivePopover += OnRequestCloseActivePopover;
+        _overlayManager.FileShelfOpenRequested += OnFileShelfOpenRequested;
+        _overlayManager.FileShelfRevealRequested += OnFileShelfRevealRequested;
+        _overlayManager.FileShelfAddFileRequested += OnFileShelfAddFileRequested;
+        _overlayManager.FilesDropped += OnFilesDropped;
+        _popoverManager.FilesDropped += OnFilesDropped;
         _fullscreenDetector.FullscreenChanged += OnFullscreenChanged;
 
         ConfigSnapshotSummary summary = await _configService.ReloadAsync().ConfigureAwait(true);
+        SyncPhase9ServiceSettings();
+        _activeWindowService.Start();
+        _clipboardService.Start();
         _configService.Changed += OnConfigChanged;
         _configService.StartWatching();
 
@@ -185,8 +219,107 @@ public sealed class RunicHost : IDisposable
     private void OnPrivacyChanged(object? sender, PrivacySnapshot snapshot) =>
         InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
 
+    private void OnClipboardChanged(object? sender, IReadOnlyList<ClipboardEntry> entries) =>
+        InvalidatePopoverIfOpen(ClipboardModule.PopoverId);
+
+    private void OnFileShelfChanged(object? sender, IReadOnlyList<FileShelfItem> items) =>
+        InvalidatePopoverIfOpen(FileShelfModule.PopoverId);
+
     private void OnMediaPopoverInvalidateRequested() =>
         InvalidatePopoverIfOpen(MediaPopoverOwnerId);
+
+    private void OnRequestCloseActivePopover() =>
+        _popoverManager.Close();
+
+    private void OnFilesDropped(IReadOnlyList<string> paths)
+    {
+        int added = _fileShelfService.AddPaths(paths);
+        if (added > 0)
+        {
+            _logger.LogInformation("Added {Count} path(s) to File Shelf via WM_DROPFILES.", added);
+        }
+    }
+
+    private void OnFileShelfOpenRequested(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
+        {
+            _logger.LogWarning("Ignored File Shelf Open request for missing path: {Path}", fullPath);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(fullPath)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _logger.LogError(ex, "Failed to open File Shelf item: {Path}", fullPath);
+        }
+    }
+
+    private void OnFileShelfRevealRequested(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)
+            || fullPath.Contains('"', StringComparison.Ordinal)
+            || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
+        {
+            _logger.LogWarning("Ignored File Shelf Reveal request for invalid or missing path: {Path}", fullPath);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{fullPath}\"",
+                UseShellExecute = false,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _logger.LogError(ex, "Failed to reveal File Shelf item in Explorer: {Path}", fullPath);
+        }
+    }
+
+    private void OnFileShelfAddFileRequested()
+    {
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            OpenFileDialog dialog = new()
+            {
+                Title = "Add files to Runic File Shelf",
+                Multiselect = true,
+                CheckFileExists = true,
+            };
+
+            if (dialog.ShowDialog() == true && dialog.FileNames.Length > 0)
+            {
+                int added = _fileShelfService.AddPaths(dialog.FileNames);
+                _logger.LogInformation("Added {Count} file(s) to File Shelf via file dialog.", added);
+            }
+        });
+    }
+
+    private void SyncPhase9ServiceSettings()
+    {
+        Config.Schema.RunicConfig cfg = _configService.Current;
+        _clipboardService.MaxItems = cfg.Modules.Settings.Clipboard.MaxItems;
+        _clipboardService.PersistToDisk = cfg.Modules.Settings.Clipboard.PersistToDisk;
+        if (_fileShelfService is FileShelfService shelf)
+        {
+            shelf.MaxItems = cfg.Modules.Settings.FileShelf.MaxItems;
+        }
+    }
 
     private void InvalidatePopoverIfOpen(string primaryOwnerId, string? secondaryOwnerId = null)
     {
@@ -276,6 +409,20 @@ public sealed class RunicHost : IDisposable
         _overlayManager.ScheduleEnvironmentRefresh(kind);
     }
 
+    private void OnWallpaperChanged()
+    {
+        _logger.LogInformation("Desktop wallpaper change detected; refreshing adaptive accent colors.");
+        _wallpaperAccentService.Refresh();
+    }
+
+    private void OnWallpaperAccentChanged(object? sender, WallpaperAccentSnapshot snapshot)
+    {
+        if (_themeProvider is RunicThemeProvider provider)
+        {
+            provider.ApplyAdaptiveAccent(snapshot.AccentHex, snapshot.SurfaceTintHex, snapshot.WindowsAccentHex);
+        }
+    }
+
     private void OnConfigChanged(object? sender, ConfigReloadEventArgs e)
     {
         _ = _application.Dispatcher.BeginInvoke(() =>
@@ -296,6 +443,7 @@ public sealed class RunicHost : IDisposable
                 e.Summary.AnchorMode,
                 e.Summary.MonitorTarget,
                 e.Summary.HideInFullscreen);
+            SyncPhase9ServiceSettings();
             _trayIconService.SetAnchorMode(e.Summary.AnchorMode);
             _overlayManager.ApplyConfig();
             _popoverManager.ApplyConfig();
@@ -326,6 +474,8 @@ public sealed class RunicHost : IDisposable
                 _configService,
                 _themeProvider,
                 _pluginLoader,
+                _fontLibraryService,
+                _wallpaperAccentService,
                 _application.Dispatcher,
                 _audioSpectrumProvider,
                 _screenCaptureProvider,
@@ -472,15 +622,25 @@ public sealed class RunicHost : IDisposable
         _overlayManager.DebugModuleClicked -= OnDebugModuleClicked;
         _overlayManager.PopoverModuleRequested -= OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested -= OnMediaPopoverInvalidateRequested;
+        _overlayManager.RequestCloseActivePopover -= OnRequestCloseActivePopover;
+        _overlayManager.FileShelfOpenRequested -= OnFileShelfOpenRequested;
+        _overlayManager.FileShelfRevealRequested -= OnFileShelfRevealRequested;
+        _overlayManager.FileShelfAddFileRequested -= OnFileShelfAddFileRequested;
+        _overlayManager.FilesDropped -= OnFilesDropped;
+        _popoverManager.FilesDropped -= OnFilesDropped;
         _fullscreenDetector.FullscreenChanged -= OnFullscreenChanged;
         _lifecycleWatcher.PowerStateChanged -= OnPowerStateChanged;
         _lifecycleWatcher.EnvironmentChanged -= OnEnvironmentChanged;
+        _lifecycleWatcher.WallpaperChanged -= OnWallpaperChanged;
+        _wallpaperAccentService.Changed -= OnWallpaperAccentChanged;
 
         _mediaService.Changed -= OnMediaChanged;
         _audioService.Changed -= OnAudioChanged;
         _batteryService.Changed -= OnBatteryChanged;
         _networkService.Changed -= OnNetworkChanged;
         _privacyService.Changed -= OnPrivacyChanged;
+        _clipboardService.Changed -= OnClipboardChanged;
+        _fileShelfService.Changed -= OnFileShelfChanged;
 
         _trayIconService.CustomizeRequested -= OnCustomizeRequested;
         _trayIconService.TogglePauseRequested -= OnTogglePauseRequested;
@@ -501,11 +661,15 @@ public sealed class RunicHost : IDisposable
 
         _popoverManager.Dispose();
         _fullscreenDetector.Dispose();
+        _activeWindowService.Dispose();
+        _clipboardService.Dispose();
+        _fileShelfService.Dispose();
         _privacyService.Dispose();
         _mediaService.Dispose();
         _audioService.Dispose();
         _networkService.Dispose();
         _batteryService.Dispose();
+        _wallpaperAccentService.Dispose();
         _lifecycleWatcher.Dispose();
         _overlayManager.Dispose();
         _pluginLoader.Dispose();

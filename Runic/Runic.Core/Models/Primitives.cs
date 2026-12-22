@@ -72,6 +72,14 @@ public enum BarAnchorMode
     DockedAppBar = 1,
 }
 
+public enum BarShapeMode
+{
+    FloatingPill = 0,
+    TopNotch = 1,
+    DockedBar = 2,
+    SegmentedIslands = 3,
+}
+
 public enum MonitorTargetMode
 {
     Primary = 0,
@@ -81,9 +89,11 @@ public enum MonitorTargetMode
 
 public enum BackdropMode
 {
-    LayeredTint = 0,
-    DwmAcrylic = 1,
-    DwmMica = 2,
+    None = 0,
+    FrostedNoise = 1,
+    DwmAcrylic = 2,
+    DwmMica = 3,
+    LayeredTint = 4,
 }
 
 public enum RenderBackendMode
@@ -144,6 +154,35 @@ public enum OverlaySystemEventKind
     FullscreenChanged = 8,
 }
 
+public sealed record GradientStop(float Offset, string ColorHex);
+
+public sealed record GradientSpec(
+    bool Enabled,
+    float AngleDegrees,
+    IReadOnlyList<GradientStop> Stops)
+{
+    public static readonly GradientSpec Disabled = new(false, 90f, []);
+}
+
+public sealed record PillGroup(
+    string Id,
+    string Label,
+    IReadOnlyList<string> ModuleIds,
+    bool UseSubPills = false,
+    string? SubPillTintHex = null);
+
+public sealed record LayoutPreset(
+    string Id,
+    string Name,
+    BarShapeMode ShapeMode,
+    IReadOnlyList<string> Left,
+    IReadOnlyList<string> Center,
+    IReadOnlyList<string> Right,
+    IReadOnlyList<PillGroup>? LeftGroups = null,
+    IReadOnlyList<PillGroup>? CenterGroups = null,
+    IReadOnlyList<PillGroup>? RightGroups = null,
+    bool IsBuiltIn = false);
+
 public sealed record ThemeTokens(
     string SurfaceTintHex,
     float SurfaceOpacity,
@@ -162,4 +201,14 @@ public sealed record ThemeTokens(
     int FontWeight,
     bool UseTabularNumerals,
     bool IsDarkMode,
-    bool IsHighContrast);
+    bool IsHighContrast,
+    string ThemePresetId = "dark",
+    BackdropMode BackdropMode = BackdropMode.FrostedNoise,
+    GradientSpec? SurfaceGradient = null,
+    GradientSpec? SubPillGradient = null,
+    bool SpecularSheenEnabled = true,
+    float ShadowOpacity = 0.24f,
+    string SubPillTintHex = "#FFFFFF",
+    float SubPillOpacity = 0.08f,
+    float SubPillRadiusDip = 10f,
+    string? CustomFontPath = null);

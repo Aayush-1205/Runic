@@ -31,6 +31,7 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
     private const uint PbtPowerSettingChange = 0x8013;
 
     private const uint SpiSetWorkArea = 0x002F;
+    private const uint SpiSetDeskWallpaper = 0x0014;
 
     private static readonly Guid s_powerSavingStatusGuid = new("E00958C0-C213-4ACE-AC77-FECCED2EEEA5");
     private static readonly Guid s_acDcPowerSourceGuid = new("5D3E9A59-E9D5-4B00-A6BD-FF34FF516548");
@@ -52,6 +53,7 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
     public event EventHandler<SystemPowerState>? PowerStateChanged;
     public event Action<OverlaySystemEventKind>? EnvironmentChanged;
     public event Action? BatteryStatusChanged;
+    public event Action? WallpaperChanged;
 
     public SystemPowerState PowerState
     {
@@ -231,12 +233,30 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
                     break;
 
                 case PInvoke.WM_SETTINGCHANGE:
-                    if ((uint)wParam.Value == SpiSetWorkArea)
+                {
+                    uint settingCode = (uint)wParam.Value;
+                    if (settingCode == SpiSetWorkArea)
                     {
                         self.EnvironmentChanged?.Invoke(OverlaySystemEventKind.WorkAreaChanged);
                     }
+                    else if (settingCode == SpiSetDeskWallpaper)
+                    {
+                        self.WallpaperChanged?.Invoke();
+                    }
+                    else if (settingCode == 0 && lParam.Value != 0)
+                    {
+                        unsafe
+                        {
+                            string? area = Marshal.PtrToStringUni(lParam.Value);
+                            if (string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                            {
+                                self.WallpaperChanged?.Invoke();
+                            }
+                        }
+                    }
 
                     break;
+                }
             }
         }
 

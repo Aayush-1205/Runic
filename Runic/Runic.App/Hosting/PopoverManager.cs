@@ -44,6 +44,7 @@ public sealed class PopoverManager : IPopoverHost
     public string? ActiveOwnerId => _isOpen ? _activeOwnerId : null;
 
     public event EventHandler<string?>? ActivePopoverChanged;
+    public event Action<IReadOnlyList<string>>? FilesDropped;
 
     public PopoverManager(
         ILogger<PopoverManager> logger,
@@ -110,11 +111,14 @@ public sealed class PopoverManager : IPopoverHost
         _activeContent.OnOpened();
         ActivePopoverChanged?.Invoke(this, _activeOwnerId);
 
-        _openSpring.Configure(
-            config.Animation.SpringStiffness,
-            config.Animation.SpringDamping,
-            config.Animation.SpringMass,
-            ShouldReduceMotion(config));
+        ThemeTokens tokens = _themeProvider.ActiveTokens;
+        _ = DwmBackdropHelper.TryApplyBackdrop(
+            _window.Handle,
+            tokens.BackdropMode,
+            tokens.IsDarkMode,
+            isLayeredPerPixelAlpha: true);
+
+        ConfigurePopoverSpring(config);
         _ = _openSpring.SetTarget(1f);
         _needsPaint = true;
         _scheduler.SetSuspended(false);
@@ -229,11 +233,7 @@ public sealed class PopoverManager : IPopoverHost
 
         RunicConfig config = _configService.Current;
         _scheduler.SetMaxRefreshHz(config.Animation.MaxRefreshHz);
-        _openSpring.Configure(
-            config.Animation.SpringStiffness,
-            config.Animation.SpringDamping,
-            config.Animation.SpringMass,
-            ShouldReduceMotion(config));
+        ConfigurePopoverSpring(config);
 
         if (_isOpen && !_isClosing && _activeMonitor is not null && _activeContent is not null)
         {
@@ -251,6 +251,7 @@ public sealed class PopoverManager : IPopoverHost
             _window.OutsideClicked += OnWindowOutsideClicked;
             _window.EscapePressed += OnWindowEscapePressed;
             _window.PointerEvent += OnWindowPointerEvent;
+            _window.FilesDropped += OnWindowFilesDropped;
         }
         else
         {
@@ -374,6 +375,8 @@ public sealed class PopoverManager : IPopoverHost
 
     private void OnWindowEscapePressed() => Close();
 
+    private void OnWindowFilesDropped(IReadOnlyList<string> paths) => FilesDropped?.Invoke(paths);
+
     private void OnWindowPointerEvent(PointerInput input)
     {
         if (!_isOpen || _isClosing || _activeContent is null)
@@ -391,6 +394,19 @@ public sealed class PopoverManager : IPopoverHost
         {
             Invalidate();
         }
+    }
+
+    private void ConfigurePopoverSpring(RunicConfig config)
+    {
+        bool reduced = ShouldReduceMotion(config) || config.Animation.PopoverTransitionMs <= 0;
+        float speedScale = config.Animation.PopoverTransitionMs > 0
+            ? Math.Clamp(180f / config.Animation.PopoverTransitionMs, 0.35f, 3.0f)
+            : 1f;
+        _openSpring.Configure(
+            Math.Clamp(config.Animation.SpringStiffness * speedScale, 50f, 1800f),
+            config.Animation.SpringDamping,
+            config.Animation.SpringMass,
+            reduced);
     }
 
     private static bool ShouldReduceMotion(RunicConfig config) =>
@@ -419,6 +435,7 @@ public sealed class PopoverManager : IPopoverHost
             _window.OutsideClicked -= OnWindowOutsideClicked;
             _window.EscapePressed -= OnWindowEscapePressed;
             _window.PointerEvent -= OnWindowPointerEvent;
+            _window.FilesDropped -= OnWindowFilesDropped;
             _window.Dispose();
             _window = null;
         }

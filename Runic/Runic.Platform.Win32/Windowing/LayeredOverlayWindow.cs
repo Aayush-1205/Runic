@@ -6,6 +6,7 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
@@ -33,6 +34,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private const uint SpiSetWorkArea = 0x002F;
     private const uint WmMouseLeave = 0x02A3;
     private const uint WmMouseWheel = 0x020A;
+    private const uint WmDropFiles = 0x0233;
     private static readonly HWND HwndTopmost = new((nint)(-1));
 
     private static readonly Lock s_classGate = new();
@@ -71,6 +73,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
     public event Action<OverlaySystemEvent>? SystemEvent;
     public event Action<PointerInput>? PointerEvent;
+    public event Action<IReadOnlyList<string>>? FilesDropped;
 
     public LayeredOverlayWindow(MonitorSnapshot monitor, AppBarController appBarController)
     {
@@ -387,6 +390,8 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Runic native overlay window.");
             }
+
+            PInvoke.DragAcceptFiles(_hwnd, true);
         }
 
         lock (s_classGate)
@@ -576,6 +581,10 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
                     break;
 
+                case WmDropFiles:
+                    self.HandleDropFiles(wParam);
+                    return new LRESULT(0);
+
                 case PInvoke.WM_ENDSESSION:
                     self._appBarController.UnregisterAllSafe();
                     break;
@@ -614,6 +623,48 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         int x = GetXLParam(lParam);
         int y = GetYLParam(lParam);
         PointerEvent?.Invoke(new PointerInput(kind, x, y, button, 0f, false, false, false));
+    }
+
+    private unsafe void HandleDropFiles(WPARAM wParam)
+    {
+        HDROP hDrop = new((void*)wParam.Value);
+        try
+        {
+            uint count = PInvoke.DragQueryFile(hDrop, 0xFFFFFFFFu, default, 0);
+            if (count == 0)
+            {
+                return;
+            }
+
+            List<string> paths = new((int)Math.Min(count, 64u));
+            for (uint i = 0; i < count && paths.Count < 64; i++)
+            {
+                uint length = PInvoke.DragQueryFile(hDrop, i, default, 0);
+                if (length == 0)
+                {
+                    continue;
+                }
+
+                char[] buffer = new char[length + 1];
+                fixed (char* ptr = buffer)
+                {
+                    uint copied = PInvoke.DragQueryFile(hDrop, i, new PWSTR(ptr), (uint)buffer.Length);
+                    if (copied > 0)
+                    {
+                        paths.Add(new string(ptr, 0, (int)copied));
+                    }
+                }
+            }
+
+            if (paths.Count > 0)
+            {
+                FilesDropped?.Invoke(paths);
+            }
+        }
+        finally
+        {
+            PInvoke.DragFinish(hDrop);
+        }
     }
 
     private static int GetXLParam(LPARAM lParam) => unchecked((short)(lParam.Value & 0xFFFF));

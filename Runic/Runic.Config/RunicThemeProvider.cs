@@ -16,6 +16,9 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
     private ThemeTokens _activeTokens;
     private bool _isSystemDark = true;
     private bool _isHighContrast;
+    private string? _wallpaperAccentHex;
+    private string? _wallpaperSurfaceTintHex;
+    private string? _windowsAccentHex;
     private bool _disposed;
 
     public event EventHandler<ThemeTokens>? ThemeChanged;
@@ -35,7 +38,7 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
     {
         ArgumentNullException.ThrowIfNull(configService);
         _configService = configService;
-        _activeTokens = BuildTokens(_configService.Current, _isSystemDark, _isHighContrast);
+        _activeTokens = BuildTokens(_configService.Current, _isSystemDark, _isHighContrast, null, null, null);
         _configService.Changed += OnConfigChanged;
     }
 
@@ -48,7 +51,28 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
         {
             _isSystemDark = isDarkMode;
             _isHighContrast = isHighContrast;
-            next = BuildTokens(_configService.Current, _isSystemDark, _isHighContrast);
+            next = BuildTokens(_configService.Current, _isSystemDark, _isHighContrast, _wallpaperAccentHex, _wallpaperSurfaceTintHex, _windowsAccentHex);
+            changed = next != _activeTokens;
+            _activeTokens = next;
+        }
+
+        if (changed)
+        {
+            ThemeChanged?.Invoke(this, next);
+        }
+    }
+
+    public void ApplyAdaptiveAccent(string? wallpaperAccentHex, string? wallpaperSurfaceTintHex, string? windowsAccentHex)
+    {
+        ThemeTokens next;
+        bool changed;
+
+        lock (_gate)
+        {
+            _wallpaperAccentHex = wallpaperAccentHex;
+            _wallpaperSurfaceTintHex = wallpaperSurfaceTintHex;
+            _windowsAccentHex = windowsAccentHex;
+            next = BuildTokens(_configService.Current, _isSystemDark, _isHighContrast, _wallpaperAccentHex, _wallpaperSurfaceTintHex, _windowsAccentHex);
             changed = next != _activeTokens;
             _activeTokens = next;
         }
@@ -66,7 +90,7 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
 
         lock (_gate)
         {
-            next = BuildTokens(_configService.Current, _isSystemDark, _isHighContrast);
+            next = BuildTokens(_configService.Current, _isSystemDark, _isHighContrast, _wallpaperAccentHex, _wallpaperSurfaceTintHex, _windowsAccentHex);
             changed = next != _activeTokens;
             _activeTokens = next;
         }
@@ -77,16 +101,41 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
         }
     }
 
-    private static ThemeTokens BuildTokens(RunicConfig config, bool isSystemDark, bool isHighContrast)
+    private static ThemeTokens BuildTokens(
+        RunicConfig config,
+        bool isSystemDark,
+        bool isHighContrast,
+        string? wallpaperAccentHex,
+        string? wallpaperSurfaceTintHex,
+        string? windowsAccentHex)
     {
         AppearanceConfig a = config.Appearance;
         TypographyConfig t = config.Typography;
         bool isDark = a.FollowSystemTheme
             ? isSystemDark
-            : !string.Equals(a.ThemePreset, "Light", StringComparison.OrdinalIgnoreCase);
+            : !IsLightPreset(a.ThemePreset, a.ThemePresetId, a.SurfaceTintHex);
+
+        string resolvedAccent = a.AccentHex;
+        string resolvedSurfaceTint = a.SurfaceTintHex;
+
+        if (a.FollowWindowsAccent && !string.IsNullOrWhiteSpace(windowsAccentHex))
+        {
+            resolvedAccent = windowsAccentHex;
+        }
+        else if (a.FollowWallpaperAccent && !string.IsNullOrWhiteSpace(wallpaperAccentHex))
+        {
+            resolvedAccent = wallpaperAccentHex;
+            if (!string.IsNullOrWhiteSpace(wallpaperSurfaceTintHex))
+            {
+                resolvedSurfaceTint = wallpaperSurfaceTintHex;
+            }
+        }
+
+        GradientSpec? surfaceGrad = ToGradientSpec(a.SurfaceGradient);
+        GradientSpec? subPillGrad = ToGradientSpec(a.SubPillGradient);
 
         return new ThemeTokens(
-            a.SurfaceTintHex,
+            resolvedSurfaceTint,
             a.SurfaceOpacity,
             a.BorderColorHex,
             a.BorderOpacity,
@@ -94,7 +143,7 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
             a.PillCornerRadiusDip,
             a.TextPrimaryHex,
             a.TextSecondaryHex,
-            a.AccentHex,
+            resolvedAccent,
             a.AlertWarningHex,
             a.AlertCriticalHex,
             a.BlurSigma,
@@ -103,7 +152,57 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
             t.FontWeight,
             t.UseTabularNumerals,
             isDark,
-            isHighContrast);
+            isHighContrast,
+            a.ThemePresetId,
+            a.BackdropMode,
+            surfaceGrad,
+            subPillGrad,
+            a.SpecularSheenEnabled,
+            a.ShadowOpacity,
+            a.SubPillTintHex,
+            a.SubPillOpacity,
+            a.SubPillRadiusDip,
+            t.CustomFontPath);
+    }
+
+    private static GradientSpec? ToGradientSpec(GradientConfig? cfg)
+    {
+        if (cfg is null || !cfg.Enabled || cfg.Stops is null || cfg.Stops.Count < 2)
+        {
+            return null;
+        }
+
+        List<GradientStop> stops = new(cfg.Stops.Count);
+        for (int i = 0; i < cfg.Stops.Count; i++)
+        {
+            stops.Add(new GradientStop(cfg.Stops[i].Offset, cfg.Stops[i].ColorHex));
+        }
+
+        return new GradientSpec(true, cfg.AngleDegrees, stops);
+    }
+
+    private static bool IsLightPreset(string? presetName, string? presetId, string? surfaceTintHex)
+    {
+        if (string.Equals(presetName, "Light", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(presetId, "light", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(presetId, "acrylic-light", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(presetId, "catppuccin-latte", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Infer perceived luminance from hex surface tint when available.
+        if (!string.IsNullOrWhiteSpace(surfaceTintHex) && surfaceTintHex.Length == 7 && surfaceTintHex[0] == '#')
+        {
+            if (int.TryParse(surfaceTintHex.AsSpan(1, 2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int r)
+                && int.TryParse(surfaceTintHex.AsSpan(3, 2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int g)
+                && int.TryParse(surfaceTintHex.AsSpan(5, 2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int b))
+            {
+                return (0.299 * r) + (0.587 * g) + (0.114 * b) > 160.0;
+            }
+        }
+
+        return false;
     }
 
     public void Dispose()

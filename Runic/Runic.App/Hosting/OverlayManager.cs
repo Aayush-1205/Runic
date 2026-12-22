@@ -3,13 +3,17 @@ using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using Runic.Config;
+using Runic.Config.Defaults;
 using Runic.Config.Schema;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Core.Plugins;
 using Runic.Core.State;
+using Runic.Modules.ActiveWindowModule;
+using Runic.Modules.ClipboardModule;
 using Runic.Modules.ClockModule;
 using Runic.Modules.DebugStatusModule;
+using Runic.Modules.FileShelfModule;
 using Runic.Modules.MediaModule;
 using Runic.Modules.SystemModule;
 using Runic.Platform.Win32.AppBar;
@@ -48,6 +52,9 @@ public sealed class OverlayManager : IDisposable
     private readonly INetworkService _networkService;
     private readonly IBatteryService _batteryService;
     private readonly IPrivacyIndicatorService _privacyService;
+    private readonly IActiveWindowService _activeWindowService;
+    private readonly IClipboardService _clipboardService;
+    private readonly IFileShelfService _fileShelfService;
     private readonly IPluginLoader _pluginLoader;
     private readonly Dispatcher _dispatcher;
 
@@ -60,6 +67,11 @@ public sealed class OverlayManager : IDisposable
     public event Action<MonitorSnapshot, RectI>? DebugModuleClicked;
     public event Action<IPopoverModule, MonitorSnapshot, RectI>? PopoverModuleRequested;
     public event Action? MediaPopoverInvalidateRequested;
+    public event Action? RequestCloseActivePopover;
+    public event Action<string>? FileShelfOpenRequested;
+    public event Action<string>? FileShelfRevealRequested;
+    public event Action? FileShelfAddFileRequested;
+    public event Action<IReadOnlyList<string>>? FilesDropped;
 
     private BarAnchorMode _activeAnchorMode;
     private bool _isPaused;
@@ -85,6 +97,9 @@ public sealed class OverlayManager : IDisposable
         INetworkService networkService,
         IBatteryService batteryService,
         IPrivacyIndicatorService privacyService,
+        IActiveWindowService activeWindowService,
+        IClipboardService clipboardService,
+        IFileShelfService fileShelfService,
         IPluginLoader pluginLoader,
         Application application)
     {
@@ -100,6 +115,9 @@ public sealed class OverlayManager : IDisposable
         _networkService = networkService;
         _batteryService = batteryService;
         _privacyService = privacyService;
+        _activeWindowService = activeWindowService;
+        _clipboardService = clipboardService;
+        _fileShelfService = fileShelfService;
         _pluginLoader = pluginLoader;
         _dispatcher = application.Dispatcher;
 
@@ -428,6 +446,7 @@ public sealed class OverlayManager : IDisposable
 
                 existing.Monitor = monitor;
                 existing.Window.UpdateMonitor(monitor);
+                ConfigureInteractionSprings(existing.HoverSpring, existing.PressSpring, config, reducedMotion);
 
                 if (changed)
                 {
@@ -473,18 +492,19 @@ public sealed class OverlayManager : IDisposable
     {
         LayeredOverlayWindow window = new(monitor, _appBarController);
         SkiaOverlaySurfaceRenderer renderer = new(_themePainter);
+        (float stiffness, bool instant) = ComputeInteractionSpringParams(config, reducedMotion);
         SpringTrack hoverSpring = new(
             0f,
-            config.Animation.SpringStiffness,
+            stiffness,
             config.Animation.SpringDamping,
             config.Animation.SpringMass,
-            reducedMotion);
+            instant);
         SpringTrack pressSpring = new(
             0f,
-            config.Animation.SpringStiffness,
+            stiffness,
             config.Animation.SpringDamping,
             config.Animation.SpringMass,
-            reducedMotion);
+            instant);
 
         DispatcherTimer oledRevealTimer = new(DispatcherPriority.Background, _dispatcher);
         DispatcherTimer oledHideTimer = new(DispatcherPriority.Background, _dispatcher);
@@ -507,6 +527,7 @@ public sealed class OverlayManager : IDisposable
 
         window.PointerEvent += input => OnOverlayPointerEvent(instance, input);
         window.SystemEvent += OnOverlaySystemEvent;
+        window.FilesDropped += paths => FilesDropped?.Invoke(paths);
 
         ConfigureWindowBounds(instance, config);
         LoadModulesForInstance(instance, config);
@@ -591,6 +612,46 @@ public sealed class OverlayManager : IDisposable
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
+        else if (string.Equals(id, ActiveWindowModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            ActiveWindowSettings s = config.Modules.Settings.ActiveWindow;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["maxWidthDip"] = s.MaxWidthDip.ToString(CultureInfo.InvariantCulture),
+                ["showAppNameOnly"] = s.ShowAppNameOnly ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            ActiveWindowModule module = new(_activeWindowService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, ClipboardModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            ClipboardModule module = new(_clipboardService, OnRequestCloseActivePopover);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, FileShelfModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            FileShelfModule module = new(
+                _fileShelfService,
+                path => FileShelfOpenRequested?.Invoke(path),
+                path => FileShelfRevealRequested?.Invoke(path),
+                () => FileShelfAddFileRequested?.Invoke());
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
         else if (string.Equals(id, DebugStatusModule.ModuleId, StringComparison.OrdinalIgnoreCase))
         {
             DebugStatusSettings s = config.Modules.Settings.DebugStatus;
@@ -670,6 +731,14 @@ public sealed class OverlayManager : IDisposable
         }
     }
 
+    private void OnRequestCloseActivePopover()
+    {
+        if (!_disposed)
+        {
+            RequestCloseActivePopover?.Invoke();
+        }
+    }
+
     public (MonitorSnapshot Monitor, RectI AnchorScreenRect) GetPrimaryAnchor()
     {
         OverlayInstance? target = null;
@@ -697,7 +766,7 @@ public sealed class OverlayManager : IDisposable
             {
                 if (target.LastPlacements.TryGetValue(preferred[i], out RectF modRect) && !modRect.IsEmpty)
                 {
-                    return (target.Monitor, ToScreenRect(win, modRect));
+                    return (target.Monitor, BuildPopoverAnchor(target, modRect));
                 }
             }
 
@@ -705,12 +774,55 @@ public sealed class OverlayManager : IDisposable
             {
                 if (!kvp.Value.IsEmpty)
                 {
-                    return (target.Monitor, ToScreenRect(win, kvp.Value));
+                    return (target.Monitor, BuildPopoverAnchor(target, kvp.Value));
                 }
             }
         }
 
-        return (target.Monitor, target.IsVisible == true ? win : RectI.Empty);
+        RectI fallbackAnchor = target.IsVisible == true
+            ? (!target.LastPillHitRect.IsEmpty
+                ? new RectI(
+                    win.X + target.LastPillHitRect.X,
+                    win.Y + target.LastPillHitRect.Y,
+                    target.LastPillHitRect.Width,
+                    target.LastPillHitRect.Height)
+                : win)
+            : RectI.Empty;
+        return (target.Monitor, fallbackAnchor);
+    }
+
+    /// <summary>
+    /// Builds a screen-space anchor rectangle using the triggering module's horizontal span
+    /// and the pill's shadow-free physical top/bottom bounds so popovers never overlap the pill.
+    /// </summary>
+    private static RectI BuildPopoverAnchor(OverlayInstance instance, RectF moduleRectPx)
+    {
+        RectI win = instance.Window.WindowBounds;
+        RectI moduleScreen = ToScreenRect(win, moduleRectPx);
+
+        // Anchor strictly beneath the specific island containing the clicked module in SegmentedIslands mode.
+        int modCenterX = (int)MathF.Round(moduleRectPx.X + (moduleRectPx.Width * 0.5f));
+        int modCenterY = (int)MathF.Round(moduleRectPx.Y + (moduleRectPx.Height * 0.5f));
+        for (int i = 0; i < instance.LastIslandHitRects.Count; i++)
+        {
+            RectI island = instance.LastIslandHitRects[i];
+            if (!island.IsEmpty && island.Contains(modCenterX, modCenterY))
+            {
+                int islTop = win.Y + island.Y;
+                int islBottom = win.Y + island.Bottom;
+                return new RectI(moduleScreen.X, islTop, moduleScreen.Width, Math.Max(1, islBottom - islTop));
+            }
+        }
+
+        RectI pill = instance.LastPillHitRect;
+        if (pill.IsEmpty)
+        {
+            return moduleScreen;
+        }
+
+        int top = win.Y + pill.Y;
+        int bottom = win.Y + pill.Bottom;
+        return new RectI(moduleScreen.X, top, moduleScreen.Width, Math.Max(1, bottom - top));
     }
 
     private static RectI ToScreenRect(RectI windowBounds, RectF localRectPx) => new(
@@ -826,6 +938,8 @@ public sealed class OverlayManager : IDisposable
                 config.General.OledHoverOnly.TriggerHeightPx,
                 dpi);
             instance.LastPlacements.Clear();
+            instance.LastPillHitRect = RectI.Empty;
+            instance.LastIslandHitRects = [];
             return;
         }
 
@@ -876,13 +990,21 @@ public sealed class OverlayManager : IDisposable
             moduleMap[hosted.Module.Id] = hosted.Module;
         }
 
+        BarShapeMode shapeMode = _activeAnchorMode == BarAnchorMode.DockedAppBar
+            ? BarShapeMode.DockedBar
+            : config.General.ShapeMode;
+        IReadOnlyList<PillGroup> leftGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Left);
+        IReadOnlyList<PillGroup> centerGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Center);
+        IReadOnlyList<PillGroup> rightGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Right);
+
         float extraWidthDip = Math.Max(0f, hover * 16f);
 
-        _ = instance.Renderer.RenderAndPresent(
+        SurfaceFrameResult frameResult = instance.Renderer.RenderAndPresent(
             instance.Window,
             bounds.Width,
             bounds.Height,
-            _activeAnchorMode,
+            shapeMode,
+            config.General.IslandGapDip,
             tokens,
             config.General.BarHeightDip,
             config.General.HorizontalPaddingDip,
@@ -891,6 +1013,9 @@ public sealed class OverlayManager : IDisposable
             Math.Clamp(hover, 0f, 1f),
             Math.Clamp(press, 0f, 1f),
             [.. layoutItems],
+            leftGroups,
+            centerGroups,
+            rightGroups,
             (canvas, layout, scale) =>
             {
                 instance.LastPlacements.Clear();
@@ -953,6 +1078,9 @@ public sealed class OverlayManager : IDisposable
                     }
                 }
             });
+
+        instance.LastPillHitRect = frameResult.HitRectPx;
+        instance.LastIslandHitRects = frameResult.HitRectsPx ?? (frameResult.HitRectPx.IsEmpty ? [] : [frameResult.HitRectPx]);
     }
 
     private void OnOverlayPointerEvent(OverlayInstance instance, PointerInput input)
@@ -1033,7 +1161,7 @@ public sealed class OverlayManager : IDisposable
 
                 if (input.Button == 0 && _alertQueue.ActiveAlert is null)
                 {
-                    RectI anchor = ToScreenRect(instance.Window.WindowBounds, hitRect);
+                    RectI anchor = BuildPopoverAnchor(instance, hitRect);
                     if (hit.Module is IPopoverModule popoverModule)
                     {
                         PopoverModuleRequested?.Invoke(popoverModule, instance.Monitor, anchor);
@@ -1230,13 +1358,18 @@ public sealed class OverlayManager : IDisposable
     {
         MonitorSnapshot monitor = instance.Monitor;
         float dpi = monitor.DpiScale;
+        BarShapeMode shapeMode = _activeAnchorMode == BarAnchorMode.DockedAppBar
+            ? BarShapeMode.DockedBar
+            : config.General.ShapeMode;
         int barHeightPx = Math.Max(24, (int)Math.Round(config.General.BarHeightDip * dpi));
-        int topOffsetPx = Math.Max(0, (int)Math.Round(config.General.TopOffsetDip * dpi));
-        int shadowPadPx = _activeAnchorMode == BarAnchorMode.FloatingPill
+        int topOffsetPx = shapeMode == BarShapeMode.TopNotch
+            ? 0
+            : Math.Max(0, (int)Math.Round(config.General.TopOffsetDip * dpi));
+        int shadowPadPx = shapeMode is BarShapeMode.FloatingPill or BarShapeMode.SegmentedIslands
             ? Math.Max(4, (int)Math.Round(8f * dpi))
             : 0;
 
-        if (_activeAnchorMode == BarAnchorMode.DockedAppBar)
+        if (_activeAnchorMode == BarAnchorMode.DockedAppBar || shapeMode == BarShapeMode.DockedBar)
         {
             instance.Window.ConfigureMode(BarAnchorMode.DockedAppBar, barHeightPx);
         }
@@ -1244,8 +1377,8 @@ public sealed class OverlayManager : IDisposable
         {
             instance.Window.ConfigureMode(BarAnchorMode.FloatingPill, barHeightPx);
 
-            // When OLED hover-only is enabled, hug monitor top edge so the wake strip sits at Y=0.
-            bool hugTopEdge = config.General.OledHoverOnly.Enabled;
+            // TopNotch and OLED hover-only hug the monitor top edge so ears/wake strip sit at Y=0.
+            bool hugTopEdge = config.General.OledHoverOnly.Enabled || shapeMode == BarShapeMode.TopNotch;
             int winY = hugTopEdge ? monitor.MonitorBounds.Y : monitor.MonitorBounds.Y + topOffsetPx;
             int winHeight = hugTopEdge
                 ? barHeightPx + topOffsetPx + (shadowPadPx * 2)
@@ -1262,6 +1395,24 @@ public sealed class OverlayManager : IDisposable
 
     private static bool ShouldReduceMotion(RunicConfig config) =>
         config.Animation.RespectSystemReducedMotion && !SystemParameters.ClientAreaAnimation;
+
+    private static (float Stiffness, bool Instant) ComputeInteractionSpringParams(RunicConfig config, bool reducedMotion)
+    {
+        int durationMs = config.Animation.HoverExpandDurationMs;
+        bool instant = reducedMotion || durationMs <= 0;
+        float speedScale = durationMs > 0
+            ? Math.Clamp(180f / durationMs, 0.35f, 3.0f)
+            : 1f;
+        float stiffness = Math.Clamp(config.Animation.SpringStiffness * speedScale, 50f, 1500f);
+        return (stiffness, instant);
+    }
+
+    private static void ConfigureInteractionSprings(SpringTrack hoverSpring, SpringTrack pressSpring, RunicConfig config, bool reducedMotion)
+    {
+        (float stiffness, bool instant) = ComputeInteractionSpringParams(config, reducedMotion);
+        hoverSpring.Configure(stiffness, config.Animation.SpringDamping, config.Animation.SpringMass, instant);
+        pressSpring.Configure(stiffness, config.Animation.SpringDamping, config.Animation.SpringMass, instant);
+    }
 
     private OverlayInstance? FindByDeviceName(string deviceName)
     {
@@ -1367,6 +1518,8 @@ public sealed class OverlayManager : IDisposable
         public DispatcherTimer OledHideTimer { get; } = oledHideTimer;
         public List<HostedModule> Modules { get; } = [];
         public Dictionary<string, RectF> LastPlacements { get; } = new(StringComparer.Ordinal);
+        public RectI LastPillHitRect { get; set; } = RectI.Empty;
+        public IReadOnlyList<RectI> LastIslandHitRects { get; set; } = [];
         public bool IsOledRevealed { get; set; } = isOledRevealed;
         public bool IsPointerInside { get; set; }
         public bool? IsVisible { get; set; }

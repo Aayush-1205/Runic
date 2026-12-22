@@ -96,14 +96,21 @@ public sealed class Win32MonitorProvider : IMonitorProvider
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static unsafe BOOL EnumMonitorCallback(HMONITOR hMonitor, HDC hdcMonitor, RECT* lprcMonitor, LPARAM dwData)
     {
-        List<MonitorSnapshot>? results = s_enumResults;
-        if (results is not null)
+        try
         {
-            MonitorSnapshot? snapshot = ReadMonitorSnapshot(hMonitor);
-            if (snapshot is not null)
+            List<MonitorSnapshot>? results = s_enumResults;
+            if (results is not null)
             {
-                results.Add(snapshot);
+                MonitorSnapshot? snapshot = ReadMonitorSnapshot(hMonitor);
+                if (snapshot is not null)
+                {
+                    results.Add(snapshot);
+                }
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("Win32MonitorProvider.EnumMonitorCallback", "Unhandled exception enumerating monitor.", ex);
         }
 
         return true;

@@ -11,6 +11,7 @@ using Runic.Core.Events;
 using Runic.Core.Plugins;
 using Runic.Core.State;
 using Runic.Platform.Win32.AppBar;
+using Runic.Platform.Win32.Diagnostics;
 using Runic.Platform.Win32.Hooks;
 using Runic.Platform.Win32.Monitors;
 using Runic.Platform.Win32.NativeBridge;
@@ -37,13 +38,25 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        NativeFaultLog.RegisterSink(static (stage, message, ex) =>
+            RollingFileLoggerProvider.WriteImmediate("Error", stage, message, ex));
+        RollingFileLoggerProvider.WriteImmediate(
+            "Information",
+            "App",
+            $"Runic starting (PID={Environment.ProcessId}, Args='{string.Join(" ", e.Args)}', ShutdownMode={ShutdownMode}).");
+
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out _ownsMutex);
         if (!_ownsMutex)
         {
-            // Another Runic instance is already running for this user session.
+            RollingFileLoggerProvider.WriteImmediate(
+                "Warning",
+                "App",
+                "Another Runic instance already owns the single-instance mutex; exiting with code 0.");
             Shutdown(0);
             return;
         }
+
+        SessionEnding += OnAppSessionEnding;
 
         ServiceCollection services = new();
         ConfigureServices(services);
@@ -56,6 +69,15 @@ public partial class App : Application
         _ = StartHostSafeAsync(_host, _serviceProvider.GetRequiredService<ILogger<App>>());
     }
 
+    private static void OnAppSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        _ = sender;
+        RollingFileLoggerProvider.WriteImmediate(
+            "Warning",
+            "App",
+            $"Windows SessionEnding received (Reason={e.ReasonSessionEnding}).");
+    }
+
     private async Task StartHostSafeAsync(RunicHost host, ILogger<App> logger)
     {
         try
@@ -64,6 +86,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
+            RollingFileLoggerProvider.WriteImmediate("Critical", "App.StartHost", "Fatal error during Runic host startup.", ex);
             logger.LogCritical(ex, "Fatal error during Runic host startup.");
             _serviceProvider?.GetService<IAppBarCleanupGuard>()?.UnregisterAllSafe();
             Shutdown(1);
@@ -158,9 +181,16 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        RollingFileLoggerProvider.WriteImmediate(
+            "Information",
+            "App",
+            $"Runic OnExit invoked (ExitCode={e.ApplicationExitCode}, OwnsMutex={_ownsMutex}).");
+
+        SessionEnding -= OnAppSessionEnding;
         _host?.Dispose();
         _crashGuards?.Dispose();
         _serviceProvider?.Dispose();
+        NativeFaultLog.RegisterSink(null);
 
         if (_ownsMutex && _singleInstanceMutex is not null)
         {

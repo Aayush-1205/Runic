@@ -173,91 +173,98 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        SystemLifecycleWatcher? self = s_instance;
-        if (self is not null && !self._disposed)
+        try
         {
-            switch (msg)
+            SystemLifecycleWatcher? self = s_instance;
+            if (self is not null && !self._disposed)
             {
-                case WmWtsSessionChange:
+                switch (msg)
                 {
-                    uint reason = (uint)wParam.Value;
-                    if (reason == WtsSessionLock)
+                    case WmWtsSessionChange:
                     {
-                        self.UpdatePowerState(s => s with { IsSessionLocked = true });
-                    }
-                    else if (reason == WtsSessionUnlock)
-                    {
-                        self.UpdatePowerState(s => s with { IsSessionLocked = false });
-                    }
-
-                    return new LRESULT(0);
-                }
-
-                case WmPowerBroadcast:
-                {
-                    uint powerEvent = (uint)wParam.Value;
-                    if (powerEvent == PbtApmSuspend)
-                    {
-                        self.UpdatePowerState(s => s with { IsSystemSuspended = true });
-                    }
-                    else if (powerEvent is PbtApmResumeAutomatic or PbtApmResumeSuspend)
-                    {
-                        self.UpdatePowerState(s => s with { IsSystemSuspended = false });
-                    }
-                    else if (powerEvent == PbtPowerSettingChange && lParam.Value != 0)
-                    {
-                        unsafe
+                        uint reason = (uint)wParam.Value;
+                        if (reason == WtsSessionLock)
                         {
-                            POWERBROADCAST_SETTING* setting = (POWERBROADCAST_SETTING*)lParam.Value;
-                            if (setting->PowerSetting == s_powerSavingStatusGuid && setting->DataLength >= 1)
+                            self.UpdatePowerState(s => s with { IsSessionLocked = true });
+                        }
+                        else if (reason == WtsSessionUnlock)
+                        {
+                            self.UpdatePowerState(s => s with { IsSessionLocked = false });
+                        }
+
+                        return new LRESULT(0);
+                    }
+
+                    case WmPowerBroadcast:
+                    {
+                        uint powerEvent = (uint)wParam.Value;
+                        if (powerEvent == PbtApmSuspend)
+                        {
+                            self.UpdatePowerState(s => s with { IsSystemSuspended = true });
+                        }
+                        else if (powerEvent is PbtApmResumeAutomatic or PbtApmResumeSuspend)
+                        {
+                            self.UpdatePowerState(s => s with { IsSystemSuspended = false });
+                        }
+                        else if (powerEvent == PbtPowerSettingChange && lParam.Value != 0)
+                        {
+                            unsafe
                             {
-                                byte* dataPtr = (byte*)&setting->Data;
-                                bool active = setting->DataLength >= 4
-                                    ? (*(int*)dataPtr != 0)
-                                    : (*dataPtr != 0);
-                                self.UpdatePowerState(s => s with { IsBatterySaverActive = active });
-                            }
-                            else if (setting->PowerSetting == s_acDcPowerSourceGuid
-                                  || setting->PowerSetting == s_batteryPercentageGuid)
-                            {
-                                self.BatteryStatusChanged?.Invoke();
+                                POWERBROADCAST_SETTING* setting = (POWERBROADCAST_SETTING*)lParam.Value;
+                                if (setting->PowerSetting == s_powerSavingStatusGuid && setting->DataLength >= 1)
+                                {
+                                    byte* dataPtr = (byte*)&setting->Data;
+                                    bool active = setting->DataLength >= 4
+                                        ? (*(int*)dataPtr != 0)
+                                        : (*dataPtr != 0);
+                                    self.UpdatePowerState(s => s with { IsBatterySaverActive = active });
+                                }
+                                else if (setting->PowerSetting == s_acDcPowerSourceGuid
+                                      || setting->PowerSetting == s_batteryPercentageGuid)
+                                {
+                                    self.BatteryStatusChanged?.Invoke();
+                                }
                             }
                         }
+
+                        return new LRESULT(1);
                     }
 
-                    return new LRESULT(1);
-                }
+                    case PInvoke.WM_DISPLAYCHANGE:
+                        self.EnvironmentChanged?.Invoke(OverlaySystemEventKind.DisplayChanged);
+                        break;
 
-                case PInvoke.WM_DISPLAYCHANGE:
-                    self.EnvironmentChanged?.Invoke(OverlaySystemEventKind.DisplayChanged);
-                    break;
-
-                case PInvoke.WM_SETTINGCHANGE:
-                {
-                    uint settingCode = (uint)wParam.Value;
-                    if (settingCode == SpiSetWorkArea)
+                    case PInvoke.WM_SETTINGCHANGE:
                     {
-                        self.EnvironmentChanged?.Invoke(OverlaySystemEventKind.WorkAreaChanged);
-                    }
-                    else if (settingCode == SpiSetDeskWallpaper)
-                    {
-                        self.WallpaperChanged?.Invoke();
-                    }
-                    else if (settingCode == 0 && lParam.Value != 0)
-                    {
-                        unsafe
+                        uint settingCode = (uint)wParam.Value;
+                        if (settingCode == SpiSetWorkArea)
                         {
-                            string? area = Marshal.PtrToStringUni(lParam.Value);
-                            if (string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                            self.EnvironmentChanged?.Invoke(OverlaySystemEventKind.WorkAreaChanged);
+                        }
+                        else if (settingCode == SpiSetDeskWallpaper)
+                        {
+                            self.WallpaperChanged?.Invoke();
+                        }
+                        else if (settingCode == 0 && lParam.Value != 0)
+                        {
+                            unsafe
                             {
-                                self.WallpaperChanged?.Invoke();
+                                string? area = Marshal.PtrToStringUni(lParam.Value);
+                                if (string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    self.WallpaperChanged?.Invoke();
+                                }
                             }
                         }
-                    }
 
-                    break;
+                        break;
+                    }
                 }
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("SystemLifecycleWatcher.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

@@ -510,20 +510,27 @@ public sealed partial class Win32SearchService : ISearchService
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        Win32SearchService? self = s_instance;
-        if (self is not null && !self._disposed)
+        try
         {
-            if (msg == WmHotkey && (int)wParam.Value == HotkeyId)
+            Win32SearchService? self = s_instance;
+            if (self is not null && !self._disposed)
             {
-                self.SearchHotkeyPressed?.Invoke();
-                return new LRESULT(0);
-            }
+                if (msg == WmHotkey && (int)wParam.Value == HotkeyId)
+                {
+                    self.SearchHotkeyPressed?.Invoke();
+                    return new LRESULT(0);
+                }
 
-            if (msg == WmAppRebind)
-            {
-                self.RegisterCurrentHotkey();
-                return new LRESULT(0);
+                if (msg == WmAppRebind)
+                {
+                    self.RegisterCurrentHotkey();
+                    return new LRESULT(0);
+                }
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("Win32SearchService.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

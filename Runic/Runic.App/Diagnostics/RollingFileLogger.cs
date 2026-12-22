@@ -14,6 +14,13 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
     private const long MaxFileBytes = 2 * 1024 * 1024;
     private const int MaxBackupCount = 3;
 
+    private static readonly Lock s_syncWriteGate = new();
+    private static readonly string s_defaultLogFilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "Runic",
+        "logs",
+        "runic.log");
+
     private readonly string _logDirectory;
     private readonly string _logFilePath;
     private readonly LogLevel _minLevel;
@@ -44,6 +51,34 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
     public ILogger CreateLogger(string categoryName) =>
         new RollingFileLogger(this, categoryName, _minLevel);
 
+    public static void WriteImmediate(string level, string category, string message, Exception? exception = null)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(s_defaultLogFilePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            string timestamp = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            string line = $"{timestamp} [{level,-11}] [{category}] {message}";
+            if (exception is not null)
+            {
+                line = $"{line}{Environment.NewLine}{exception}";
+            }
+
+            lock (s_syncWriteGate)
+            {
+                File.AppendAllText(s_defaultLogFilePath, line + Environment.NewLine);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Never throw while recording a crash or exit diagnostic.
+        }
+    }
+
     internal void Enqueue(string line)
     {
         if (!_disposed)
@@ -60,14 +95,18 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
             {
                 try
                 {
-                    RotateIfNeeded();
-                    await File.AppendAllTextAsync(_logFilePath, line + Environment.NewLine).ConfigureAwait(false);
+                    lock (s_syncWriteGate)
+                    {
+                        RotateIfNeeded();
+                        File.AppendAllText(_logFilePath, line + Environment.NewLine);
+                    }
                 }
                 catch (IOException)
                 {
                     // Avoid cascading crashes if the log file is temporarily locked by another reader.
                 }
             }
+            await Task.CompletedTask.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

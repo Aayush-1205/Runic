@@ -8,6 +8,7 @@ using Windows.Win32.UI.Accessibility;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 using Runic.Core.Contracts;
+using Runic.Platform.Win32.Diagnostics;
 
 namespace Runic.Platform.Win32.Hooks;
 
@@ -19,6 +20,7 @@ namespace Runic.Platform.Win32.Hooks;
 public sealed class FullscreenDetectorService : IFullscreenDetector
 {
     private const uint EventSystemForeground = 0x0003;
+    private const uint EventSystemMoveSizeEnd = 0x000B;
     private const uint EventSystemMinimizeEnd = 0x0017;
     private const uint EventObjectLocationChange = 0x800B;
     private const uint WinEventOutOfContext = 0x0000;
@@ -91,6 +93,7 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
     {
         _hookThreadId = PInvoke.GetCurrentThreadId();
         HWINEVENTHOOK fgHook = default;
+        HWINEVENTHOOK moveSizeHook = default;
         HWINEVENTHOOK minEndHook = default;
         HWINEVENTHOOK locHook = default;
 
@@ -102,6 +105,15 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
                 fgHook = PInvoke.SetWinEventHook(
                     EventSystemForeground,
                     EventSystemForeground,
+                    HMODULE.Null,
+                    &WinEventCallback,
+                    0,
+                    0,
+                    flags);
+
+                moveSizeHook = PInvoke.SetWinEventHook(
+                    EventSystemMoveSizeEnd,
+                    EventSystemMoveSizeEnd,
                     HMODULE.Null,
                     &WinEventCallback,
                     0,
@@ -157,6 +169,11 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
                 _ = PInvoke.UnhookWinEvent(fgHook);
             }
 
+            if (!moveSizeHook.IsNull)
+            {
+                _ = PInvoke.UnhookWinEvent(moveSizeHook);
+            }
+
             if (!minEndHook.IsNull)
             {
                 _ = PInvoke.UnhookWinEvent(minEndHook);
@@ -181,35 +198,43 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        FullscreenDetectorService? self = s_instance;
-        if (self is null || self._disposed)
+        try
         {
-            return;
-        }
+            FullscreenDetectorService? self = s_instance;
+            if (self is null || self._disposed)
+            {
+                return;
+            }
 
-        if (eventType == EventSystemForeground)
-        {
-            self._currentForeground = hwnd;
-            self._pendingForegroundActivity = true;
-            self.ScheduleDebounceEvaluation();
-            return;
-        }
+            if (eventType == EventSystemForeground)
+            {
+                self._currentForeground = hwnd;
+                self._pendingForegroundActivity = true;
+                self.ScheduleDebounceEvaluation();
+                return;
+            }
 
-        if (eventType == EventSystemMinimizeEnd)
-        {
-            self._currentForeground = PInvoke.GetForegroundWindow();
-            self._pendingForegroundActivity = true;
-            self.ScheduleDebounceEvaluation();
-            return;
-        }
+            if (eventType is EventSystemMinimizeEnd or EventSystemMoveSizeEnd)
+            {
+                self._currentForeground = PInvoke.GetForegroundWindow();
+                self._pendingForegroundActivity = true;
+                self.ScheduleDebounceEvaluation();
+                return;
+            }
 
-        if (eventType == EventObjectLocationChange
-            && idObject == ObjIdWindow
-            && idChild == 0
-            && !hwnd.IsNull
-            && hwnd == self._currentForeground)
+            if (eventType == EventObjectLocationChange
+                && idObject == ObjIdWindow
+                && idChild == 0
+                && !hwnd.IsNull
+                && hwnd == self._currentForeground)
+            {
+                self._pendingForegroundActivity = true;
+                self.ScheduleDebounceEvaluation();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
-            self.ScheduleDebounceEvaluation();
+            NativeFaultLog.Report("FullscreenDetectorService.WinEventCallback", $"WinEvent callback failed (eventType=0x{eventType:X4}).", ex);
         }
     }
 
@@ -308,7 +333,8 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
             && Math.Abs(winRect.bottom - rcMon.bottom) <= BoundsTolerancePx;
 
         uint style = (uint)PInvoke.GetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
-        bool isFramedMaximized = PInvoke.IsZoomed(hwnd) && (style & (WsCaption | WsThickFrame)) != 0;
+        bool isZoomed = PInvoke.IsZoomed(hwnd);
+        bool isFramedMaximized = isZoomed && ((style & (WsCaption | WsThickFrame)) != 0);
 
         int qunsValue = -1;
         QUERY_USER_NOTIFICATION_STATE quns = default;
@@ -322,7 +348,8 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
             return new FullscreenState(true, (nint)hMonitor.Value, (nint)hwnd.Value, "D3DFullscreen");
         }
 
-        if (coversMonitor && !isFramedMaximized)
+        // Do not misclassify maximized borderless apps (Chrome, VS Code, Electron) on auto-hide taskbar setups as fullscreen.
+        if (coversMonitor && !isZoomed && !isFramedMaximized)
         {
             string reason = qunsValue is QunsBusy or QunsPresentationMode
                 ? "BorderlessFullscreenQuns"
@@ -330,7 +357,7 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
             return new FullscreenState(true, (nint)hMonitor.Value, (nint)hwnd.Value, reason);
         }
 
-        return new FullscreenState(false, (nint)hMonitor.Value, (nint)hwnd.Value, isFramedMaximized ? "MaximizedWindow" : "Normal");
+        return new FullscreenState(false, (nint)hMonitor.Value, (nint)hwnd.Value, isZoomed ? "MaximizedWindow" : "Normal");
     }
 
     private static unsafe bool IsShellOrDesktopWindow(HWND hwnd)
@@ -346,7 +373,13 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         return className.Equals("Shell_TrayWnd", StringComparison.Ordinal)
             || className.Equals("Shell_SecondaryTrayWnd", StringComparison.Ordinal)
             || className.Equals("Progman", StringComparison.Ordinal)
-            || className.Equals("WorkerW", StringComparison.Ordinal);
+            || className.Equals("WorkerW", StringComparison.Ordinal)
+            || className.Equals("Windows.UI.Core.CoreWindow", StringComparison.Ordinal)
+            || className.Equals("XamlExplorerHostIslandWindow", StringComparison.Ordinal)
+            || className.Equals("ForegroundStaging", StringComparison.Ordinal)
+            || className.Equals("MultitaskingViewFrame", StringComparison.Ordinal)
+            || className.Equals("NotifyIconOverflowWindow", StringComparison.Ordinal)
+            || className.Equals("TaskListThumbnailWnd", StringComparison.Ordinal);
     }
 
     public void Dispose()

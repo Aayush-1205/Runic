@@ -516,25 +516,32 @@ public sealed partial class Win32MicService : IMicService
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        Win32MicService? self = s_instance;
-        if (self is not null && !self._disposed)
+        try
         {
-            if (msg == WmHotkey && (int)wParam.Value == HotkeyId)
+            Win32MicService? self = s_instance;
+            if (self is not null && !self._disposed)
             {
-                bool? muted = self.ToggleMuteInternal();
-                if (muted.HasValue)
+                if (msg == WmHotkey && (int)wParam.Value == HotkeyId)
                 {
-                    self.HotkeyToggled?.Invoke(muted.Value);
+                    bool? muted = self.ToggleMuteInternal();
+                    if (muted.HasValue)
+                    {
+                        self.HotkeyToggled?.Invoke(muted.Value);
+                    }
+
+                    return new LRESULT(0);
                 }
 
-                return new LRESULT(0);
+                if (msg == WmAppRebind)
+                {
+                    self.RegisterCurrentHotkey();
+                    return new LRESULT(0);
+                }
             }
-
-            if (msg == WmAppRebind)
-            {
-                self.RegisterCurrentHotkey();
-                return new LRESULT(0);
-            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("Win32MicService.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

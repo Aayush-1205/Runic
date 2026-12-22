@@ -10,6 +10,7 @@ using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Platform.Win32.Diagnostics;
 
 namespace Runic.Platform.Win32.Windowing;
 
@@ -550,31 +551,38 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT MouseHookProc(int nCode, WPARAM wParam, LPARAM lParam)
     {
-        if (nCode >= 0)
+        try
         {
-            LayeredPopoverWindow? owner = s_hookOwner;
-            if (owner is not null && owner._visible && !owner._disposed)
+            if (nCode >= 0)
             {
-                uint msg = (uint)wParam.Value;
-                if (msg is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or WmMButtonDown or WmNcLButtonDown)
+                LayeredPopoverWindow? owner = s_hookOwner;
+                if (owner is not null && owner._visible && !owner._disposed)
                 {
-                    unsafe
+                    uint msg = (uint)wParam.Value;
+                    if (msg is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or WmMButtonDown or WmNcLButtonDown)
                     {
-                        MSLLHOOKSTRUCT* hookData = (MSLLHOOKSTRUCT*)lParam.Value;
-                        if (hookData is not null)
+                        unsafe
                         {
-                            int sx = hookData->pt.X;
-                            int sy = hookData->pt.Y;
-                            bool insidePopover = owner._windowBounds.Contains(sx, sy);
-                            bool insideAnchor = !owner._anchorScreenRect.IsEmpty && owner._anchorScreenRect.Contains(sx, sy);
-                            if (!insidePopover && !insideAnchor)
+                            MSLLHOOKSTRUCT* hookData = (MSLLHOOKSTRUCT*)lParam.Value;
+                            if (hookData is not null)
                             {
-                                owner.OutsideClicked?.Invoke();
+                                int sx = hookData->pt.X;
+                                int sy = hookData->pt.Y;
+                                bool insidePopover = owner._windowBounds.Contains(sx, sy);
+                                bool insideAnchor = !owner._anchorScreenRect.IsEmpty && owner._anchorScreenRect.Contains(sx, sy);
+                                if (!insidePopover && !insideAnchor)
+                                {
+                                    owner.OutsideClicked?.Invoke();
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            NativeFaultLog.Report("LayeredPopoverWindow.MouseHookProc", "Unhandled exception in WH_MOUSE_LL callback.", ex);
         }
 
         return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
@@ -583,97 +591,104 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        LayeredPopoverWindow? self;
-        lock (s_classGate)
+        try
         {
-            _ = s_windows.TryGetValue(ToNint(hWnd), out self);
-        }
-
-        if (self is not null && !self._disposed)
-        {
-            switch (msg)
+            LayeredPopoverWindow? self;
+            lock (s_classGate)
             {
-                case PInvoke.WM_NCHITTEST:
-                {
-                    int localX = GetXLParam(lParam) - self._windowBounds.X;
-                    int localY = GetYLParam(lParam) - self._windowBounds.Y;
-                    return new LRESULT(self.IsInsideInteractiveRegion(localX, localY) ? HtClient : HtTransparent);
-                }
+                _ = s_windows.TryGetValue(ToNint(hWnd), out self);
+            }
 
-                case PInvoke.WM_MOUSEACTIVATE:
-                    return self._hasTemporaryFocus
-                        ? PInvoke.DefWindowProc(hWnd, msg, wParam, lParam)
-                        : new LRESULT(MaNoActivate);
-
-                case WmKeyDown:
+            if (self is not null && !self._disposed)
+            {
+                switch (msg)
                 {
-                    int vk = (int)(uint)wParam.Value;
-                    if (self.KeyDown?.Invoke(vk) == true)
+                    case PInvoke.WM_NCHITTEST:
                     {
-                        return new LRESULT(0);
+                        int localX = GetXLParam(lParam) - self._windowBounds.X;
+                        int localY = GetYLParam(lParam) - self._windowBounds.Y;
+                        return new LRESULT(self.IsInsideInteractiveRegion(localX, localY) ? HtClient : HtTransparent);
                     }
 
-                    if ((uint)vk == VkEscape)
+                    case PInvoke.WM_MOUSEACTIVATE:
+                        return self._hasTemporaryFocus
+                            ? PInvoke.DefWindowProc(hWnd, msg, wParam, lParam)
+                            : new LRESULT(MaNoActivate);
+
+                    case WmKeyDown:
                     {
+                        int vk = (int)(uint)wParam.Value;
+                        if (self.KeyDown?.Invoke(vk) == true)
+                        {
+                            return new LRESULT(0);
+                        }
+
+                        if ((uint)vk == VkEscape)
+                        {
+                            self.EscapePressed?.Invoke();
+                            return new LRESULT(0);
+                        }
+
+                        break;
+                    }
+
+                    case WmChar:
+                        self.TextInput?.Invoke((char)(uint)wParam.Value);
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_LBUTTONDOWN:
+                        self.RaisePointer(PointerEventKind.Down, lParam, button: 0);
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_LBUTTONUP:
+                        self.RaisePointer(PointerEventKind.Up, lParam, button: 0);
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_RBUTTONDOWN:
+                        self.RaisePointer(PointerEventKind.Down, lParam, button: 1);
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_RBUTTONUP:
+                        self.RaisePointer(PointerEventKind.Up, lParam, button: 1);
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_MOUSEMOVE:
+                        if (!self._isMouseInside)
+                        {
+                            self._isMouseInside = true;
+                            self.EnsureMouseLeaveTracking();
+                            self.RaisePointer(PointerEventKind.Enter, lParam, button: -1);
+                        }
+
+                        self.RaisePointer(PointerEventKind.Move, lParam, button: -1);
+                        return new LRESULT(0);
+
+                    case WmMouseLeave:
+                        if (self._isMouseInside)
+                        {
+                            self._isMouseInside = false;
+                            self.RaisePointer(PointerEventKind.Leave, default, button: -1);
+                        }
+
+                        return new LRESULT(0);
+
+                    case WmDropFiles:
+                        self.HandleDropFiles(wParam);
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_DISPLAYCHANGE:
+                        self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, ToNint(hWnd)));
+                        break;
+
+                    case PInvoke.WM_CLOSE:
                         self.EscapePressed?.Invoke();
                         return new LRESULT(0);
-                    }
-
-                    break;
                 }
-
-                case WmChar:
-                    self.TextInput?.Invoke((char)(uint)wParam.Value);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_LBUTTONDOWN:
-                    self.RaisePointer(PointerEventKind.Down, lParam, button: 0);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_LBUTTONUP:
-                    self.RaisePointer(PointerEventKind.Up, lParam, button: 0);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_RBUTTONDOWN:
-                    self.RaisePointer(PointerEventKind.Down, lParam, button: 1);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_RBUTTONUP:
-                    self.RaisePointer(PointerEventKind.Up, lParam, button: 1);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_MOUSEMOVE:
-                    if (!self._isMouseInside)
-                    {
-                        self._isMouseInside = true;
-                        self.EnsureMouseLeaveTracking();
-                        self.RaisePointer(PointerEventKind.Enter, lParam, button: -1);
-                    }
-
-                    self.RaisePointer(PointerEventKind.Move, lParam, button: -1);
-                    return new LRESULT(0);
-
-                case WmMouseLeave:
-                    if (self._isMouseInside)
-                    {
-                        self._isMouseInside = false;
-                        self.RaisePointer(PointerEventKind.Leave, default, button: -1);
-                    }
-
-                    return new LRESULT(0);
-
-                case WmDropFiles:
-                    self.HandleDropFiles(wParam);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_DISPLAYCHANGE:
-                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, ToNint(hWnd)));
-                    break;
-
-                case PInvoke.WM_CLOSE:
-                    self.EscapePressed?.Invoke();
-                    return new LRESULT(0);
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            NativeFaultLog.Report("LayeredPopoverWindow.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

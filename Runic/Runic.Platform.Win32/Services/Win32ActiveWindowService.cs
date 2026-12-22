@@ -142,26 +142,33 @@ public sealed class Win32ActiveWindowService : IActiveWindowService
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        Win32ActiveWindowService? self = s_instance;
-        if (self is null || self._disposed)
+        try
         {
-            return;
-        }
+            Win32ActiveWindowService? self = s_instance;
+            if (self is null || self._disposed)
+            {
+                return;
+            }
 
-        if (eventType == EventSystemForeground)
-        {
-            self._currentForeground = hwnd;
-            self.EvaluateAndPublish(hwnd);
-            return;
-        }
+            if (eventType == EventSystemForeground)
+            {
+                self._currentForeground = hwnd;
+                self.EvaluateAndPublish(hwnd);
+                return;
+            }
 
-        if (eventType == EventObjectNameChange
-            && idObject == ObjIdWindow
-            && idChild == 0
-            && !hwnd.IsNull
-            && hwnd == self._currentForeground)
+            if (eventType == EventObjectNameChange
+                && idObject == ObjIdWindow
+                && idChild == 0
+                && !hwnd.IsNull
+                && hwnd == self._currentForeground)
+            {
+                self.EvaluateAndPublish(hwnd);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
-            self.EvaluateAndPublish(hwnd);
+            Diagnostics.NativeFaultLog.Report("Win32ActiveWindowService.WinEventCallback", $"Unhandled exception (eventType=0x{eventType:X4}).", ex);
         }
     }
 

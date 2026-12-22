@@ -323,25 +323,32 @@ public sealed class NativeTrayIconService : ITrayIconService
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        NativeTrayIconService? self = s_instance;
-        if (self is not null && !self._disposed)
+        try
         {
-            if (self._wmTaskbarCreated != 0 && msg == self._wmTaskbarCreated)
+            NativeTrayIconService? self = s_instance;
+            if (self is not null && !self._disposed)
             {
-                self._iconAdded = false;
-                self.TryAddOrUpdateIcon(add: true);
-                return new LRESULT(0);
-            }
-
-            if (msg == CallbackMessage)
-            {
-                uint mouseEvent = (uint)(lParam.Value & 0xFFFF);
-                if (mouseEvent is PInvoke.WM_RBUTTONUP or PInvoke.WM_CONTEXTMENU or PInvoke.WM_LBUTTONUP)
+                if (self._wmTaskbarCreated != 0 && msg == self._wmTaskbarCreated)
                 {
-                    self.ShowContextMenu();
+                    self._iconAdded = false;
+                    self.TryAddOrUpdateIcon(add: true);
                     return new LRESULT(0);
                 }
+
+                if (msg == CallbackMessage)
+                {
+                    uint mouseEvent = (uint)(lParam.Value & 0xFFFF);
+                    if (mouseEvent is PInvoke.WM_RBUTTONUP or PInvoke.WM_CONTEXTMENU or PInvoke.WM_LBUTTONUP)
+                    {
+                        self.ShowContextMenu();
+                        return new LRESULT(0);
+                    }
+                }
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("NativeTrayIconService.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

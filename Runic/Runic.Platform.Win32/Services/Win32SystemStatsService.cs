@@ -177,44 +177,51 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
             return;
         }
 
-        float cpuPct = SampleCpuPercent();
-        (float ramPct, float ramUsedGb, float ramTotalGb) = SampleMemory();
-        (float diskUsedPct, float diskFreeGb) = SampleSystemDisk();
-        (float netDownBps, float netUpBps) = SampleNetworkBps();
-
-        HardwareMetricsSnapshot extra = _sensorProvider.IsAvailable
-            ? _sensorProvider.GetLatestSnapshot()
-            : default;
-
-        SystemStatsSnapshot next = new(
-            cpuPct,
-            ramPct,
-            ramUsedGb,
-            ramTotalGb,
-            diskUsedPct,
-            diskFreeGb,
-            netDownBps,
-            netUpBps,
-            _sensorProvider.IsAvailable ? extra.GpuUsagePercent : null,
-            _sensorProvider.IsAvailable ? extra.CpuTempCelsius : null,
-            _sensorProvider.IsAvailable ? extra.GpuTempCelsius : null,
-            DateTimeOffset.UtcNow);
-
-        lock (_gate)
+        try
         {
-            if (_disposed)
+            float cpuPct = SampleCpuPercent();
+            (float ramPct, float ramUsedGb, float ramTotalGb) = SampleMemory();
+            (float diskUsedPct, float diskFreeGb) = SampleSystemDisk();
+            (float netDownBps, float netUpBps) = SampleNetworkBps();
+
+            HardwareMetricsSnapshot extra = _sensorProvider.IsAvailable
+                ? _sensorProvider.GetLatestSnapshot()
+                : default;
+
+            SystemStatsSnapshot next = new(
+                cpuPct,
+                ramPct,
+                ramUsedGb,
+                ramTotalGb,
+                diskUsedPct,
+                diskFreeGb,
+                netDownBps,
+                netUpBps,
+                _sensorProvider.IsAvailable ? extra.GpuUsagePercent : null,
+                _sensorProvider.IsAvailable ? extra.CpuTempCelsius : null,
+                _sensorProvider.IsAvailable ? extra.GpuTempCelsius : null,
+                DateTimeOffset.UtcNow);
+
+            lock (_gate)
             {
-                return;
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _current = next;
+                PushHistory(_cpuHistory, cpuPct);
+                PushHistory(_ramHistory, ramPct);
+                PushHistory(_netDownHistory, netDownBps);
+                PushHistory(_netUpHistory, netUpBps);
             }
 
-            _current = next;
-            PushHistory(_cpuHistory, cpuPct);
-            PushHistory(_ramHistory, ramPct);
-            PushHistory(_netDownHistory, netDownBps);
-            PushHistory(_netUpHistory, netUpBps);
+            Changed?.Invoke(this, next);
         }
-
-        Changed?.Invoke(this, next);
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("Win32SystemStatsService.SampleNow", "System stats sampling failed on timer thread.", ex);
+        }
     }
 
     private float SampleCpuPercent()
@@ -333,7 +340,7 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                 // MIB_IF_TABLE2 starts with ULONG NumEntries + 4 bytes padding on 64-bit, then MIB_IF_ROW2 array.
                 int rowSize = 1352;
                 int arrayOffset = 8;
-                // Offsets in MIB_IF_ROW2 (Windows 10/11 x64): Type @ 1128, OperStatus @ 1176, InOctets @ 1216, OutOctets @ 1272.
+                // Offsets in MIB_IF_ROW2 (Windows 10/11 x64): Type @ 1128, OperStatus @ 1152, InOctets @ 1200, OutOctets @ 1256.
                 for (uint i = 0; i < numEntries && i < 128; i++)
                 {
                     nint rowPtr = tablePtr + arrayOffset + (int)(i * rowSize);
@@ -344,14 +351,14 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                         continue;
                     }
 
-                    int operStatus = Marshal.ReadInt32(rowPtr, 1176);
+                    int operStatus = Marshal.ReadInt32(rowPtr, 1152);
                     if (operStatus != 1) // IfOperStatusUp
                     {
                         continue;
                     }
 
-                    ulong rx = unchecked((ulong)Marshal.ReadInt64(rowPtr, 1216));
-                    ulong tx = unchecked((ulong)Marshal.ReadInt64(rowPtr, 1272));
+                    ulong rx = unchecked((ulong)Marshal.ReadInt64(rowPtr, 1200));
+                    ulong tx = unchecked((ulong)Marshal.ReadInt64(rowPtr, 1256));
                     totalRx += rx;
                     totalTx += tx;
                 }

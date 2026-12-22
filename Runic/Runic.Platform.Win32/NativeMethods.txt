@@ -121,3 +121,6 @@ DragFinish
 // Track A: Wallpaper path reading & safe DWM backdrop attributes
 DwmSetWindowAttribute
 SystemParametersInfoW
+
+// Topmost z-order guard
+GetWindow

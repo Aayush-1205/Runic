@@ -5,6 +5,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using Runic.App.Diagnostics;
 using Runic.Config.Defaults;
 using Runic.Config.Schema;
 using Runic.Core.Models;
@@ -216,7 +218,14 @@ public sealed partial class CustomizerWindow
         if (shape == BarShapeMode.SegmentedIslands)
         {
             double gap = Math.Clamp(d.General.IslandGapDip, 6, 22);
-            WrapPanel islandsRow = new() { Orientation = Orientation.Horizontal };
+            Grid islandsGrid = new();
+            islandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            islandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(gap) });
+            islandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+            islandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(gap) });
+            islandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            islandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(gap) });
+            islandsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
 
             (string Label, LayoutZone Zone, IReadOnlyList<string> Ids)[] zones =
             [
@@ -227,41 +236,30 @@ public sealed partial class CustomizerWindow
 
             for (int z = 0; z < zones.Length; z++)
             {
-                Border islandBox = BuildHorizontalIslandSurface(zones[z].Label, zones[z].Zone, zones[z].Ids, shape, gap);
-                islandsRow.Children.Add(islandBox);
+                Border islandBox = BuildHorizontalIslandSurface(zones[z].Label, zones[z].Zone, zones[z].Ids, shape);
+                Grid.SetColumn(islandBox, z * 2);
+                islandsGrid.Children.Add(islandBox);
             }
 
-            // Inline "+ Drop here for new island" drop card right beside the horizontal islands
+            // Inline "+ New island" drop card aligned cleanly beside the horizontal islands
             Border newIslandDrop = new()
             {
-                MinWidth = 148,
                 MinHeight = 84,
-                Margin = new Thickness(0, 0, 0, 8),
                 CornerRadius = new CornerRadius(14),
                 Background = new SolidColorBrush(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF)),
                 BorderBrush = (Brush)FindResource("BorderBrushStrong"),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 10, 12, 10),
                 AllowDrop = true,
                 Tag = "NewIsland",
             };
-            newIslandDrop.DragEnter += (_, _) =>
-            {
-                newIslandDrop.Background = (Brush)FindResource("AccentSoftBrush");
-                newIslandDrop.BorderBrush = (Brush)FindResource("AccentBrush");
-            };
-            newIslandDrop.DragLeave += (_, _) =>
-            {
-                newIslandDrop.Background = new SolidColorBrush(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF));
-                newIslandDrop.BorderBrush = (Brush)FindResource("BorderBrushStrong");
-            };
-            newIslandDrop.DragOver += OnZoneDragOver;
-            newIslandDrop.Drop += OnNewIslandDrop;
+            Grid newIslandRoot = new();
+            Border newIslandGlow = CreateDropGlowOverlay(new CornerRadius(13));
             StackPanel dropLabel = new()
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 8, 10, 8),
             };
             FrameworkElement plusIco = CustomizerIcons.Create(CustomizerIcons.Plus, 13, (Brush)FindResource("AccentBrush"), 1.8);
             plusIco.Margin = new Thickness(0, 0, 6, 0);
@@ -273,10 +271,17 @@ public sealed partial class CustomizerWindow
                 FontWeight = FontWeights.Medium,
                 Foreground = (Brush)FindResource("TextSecondaryBrush"),
             });
-            newIslandDrop.Child = dropLabel;
-            islandsRow.Children.Add(newIslandDrop);
+            newIslandRoot.Children.Add(newIslandGlow);
+            newIslandRoot.Children.Add(dropLabel);
+            newIslandDrop.Child = newIslandRoot;
 
-            canvasBody.Children.Add(islandsRow);
+            AttachZoneDropHighlight(newIslandDrop, newIslandGlow);
+            newIslandDrop.DragOver += OnZoneDragOver;
+            newIslandDrop.Drop += OnNewIslandDrop;
+            Grid.SetColumn(newIslandDrop, 6);
+            islandsGrid.Children.Add(newIslandDrop);
+
+            canvasBody.Children.Add(islandsGrid);
         }
         else
         {
@@ -400,6 +405,9 @@ public sealed partial class CustomizerWindow
             {
                 Style = (Style)FindResource("GhostButtonStyle"),
                 Content = p.Name,
+                Height = 28,
+                Padding = new Thickness(10, 0, 10, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 6),
             };
             pb.Click += (_, _) =>
@@ -415,14 +423,15 @@ public sealed partial class CustomizerWindow
             SavedLayoutPreset sp = d.Layout.SavedPresets[i];
             Border chip = new()
             {
+                Height = 28,
                 CornerRadius = new CornerRadius(8),
                 Background = (Brush)FindResource("InputBgBrush"),
                 BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 4, 4, 4),
+                Padding = new Thickness(8, 0, 4, 0),
                 Margin = new Thickness(0, 0, 6, 6),
             };
-            StackPanel spRow = new() { Orientation = Orientation.Horizontal };
+            StackPanel spRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             Button loadBtn = new()
             {
                 Background = Brushes.Transparent,
@@ -537,7 +546,7 @@ public sealed partial class CustomizerWindow
         return canvas;
     }
 
-    private Border BuildHorizontalIslandSurface(string title, LayoutZone zone, IReadOnlyList<string> runeIds, BarShapeMode shape, double gapRight)
+    private Border BuildHorizontalIslandSurface(string title, LayoutZone zone, IReadOnlyList<string> runeIds, BarShapeMode shape)
     {
         bool useSubPills = _vm.IsZoneUsingSubPills(zone);
         Border container = new()
@@ -546,19 +555,14 @@ public sealed partial class CustomizerWindow
             Background = (Brush)FindResource("InputBgBrush"),
             BorderBrush = (Brush)FindResource("BorderBrushStrong"),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 8, 10, 8),
-            Margin = new Thickness(0, 0, gapRight, 8),
-            MinWidth = 210,
-            MaxWidth = 340,
             MinHeight = 84,
             AllowDrop = true,
             Tag = zone.ToString(),
         };
-        AttachZoneDropHighlight(container, (Brush)FindResource("InputBgBrush"), (Brush)FindResource("BorderBrushStrong"));
-        container.DragOver += OnZoneDragOver;
-        container.Drop += OnZoneDrop;
 
-        StackPanel body = new();
+        Grid root = new();
+        Border glowOverlay = CreateDropGlowOverlay(new CornerRadius(13));
+        StackPanel body = new() { Margin = new Thickness(10, 8, 10, 8) };
         DockPanel hdr = new() { Margin = new Thickness(0, 0, 0, 7) };
         Button subBtn = new()
         {
@@ -583,33 +587,35 @@ public sealed partial class CustomizerWindow
             VerticalAlignment = VerticalAlignment.Center,
         });
         body.Children.Add(hdr);
-
         body.Children.Add(BuildHorizontalChipWrap(runeIds, zone, shape));
-        container.Child = body;
+
+        root.Children.Add(glowOverlay);
+        root.Children.Add(body);
+        container.Child = root;
+
+        AttachZoneDropHighlight(container, glowOverlay);
+        container.DragOver += OnZoneDragOver;
+        container.Drop += OnZoneDrop;
         return container;
     }
 
     private Border BuildHorizontalZoneSurface(string title, LayoutZone zone, IReadOnlyList<string> runeIds, BarShapeMode shape)
     {
         bool useSubPills = _vm.IsZoneUsingSubPills(zone);
-        Brush normalBg = Brushes.Transparent;
-        Brush normalBorder = (Brush)FindResource("BorderBrushSubtle");
         Border container = new()
         {
             CornerRadius = new CornerRadius(10),
-            Background = normalBg,
-            BorderBrush = normalBorder,
+            Background = Brushes.Transparent,
+            BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 6, 8, 6),
             MinHeight = 76,
             AllowDrop = true,
             Tag = zone.ToString(),
         };
-        AttachZoneDropHighlight(container, normalBg, normalBorder);
-        container.DragOver += OnZoneDragOver;
-        container.Drop += OnZoneDrop;
 
-        StackPanel body = new();
+        Grid root = new();
+        Border glowOverlay = CreateDropGlowOverlay(new CornerRadius(9));
+        StackPanel body = new() { Margin = new Thickness(8, 6, 8, 6) };
         DockPanel hdr = new() { Margin = new Thickness(0, 0, 0, 6) };
         Button subBtn = new()
         {
@@ -634,23 +640,52 @@ public sealed partial class CustomizerWindow
             VerticalAlignment = VerticalAlignment.Center,
         });
         body.Children.Add(hdr);
-
         body.Children.Add(BuildHorizontalChipWrap(runeIds, zone, shape));
-        container.Child = body;
+
+        root.Children.Add(glowOverlay);
+        root.Children.Add(body);
+        container.Child = root;
+
+        AttachZoneDropHighlight(container, glowOverlay);
+        container.DragOver += OnZoneDragOver;
+        container.Drop += OnZoneDrop;
         return container;
     }
 
-    private void AttachZoneDropHighlight(Border surface, Brush normalBg, Brush normalBorder)
+    private Border CreateDropGlowOverlay(CornerRadius radius) => new()
     {
-        surface.DragEnter += (_, _) =>
+        CornerRadius = radius,
+        Background = (Brush)FindResource("AccentSoftBrush"),
+        BorderBrush = (Brush)FindResource("AccentBrush"),
+        BorderThickness = new Thickness(1),
+        Opacity = 0,
+        IsHitTestVisible = false,
+    };
+
+    private void AttachZoneDropHighlight(Border surface, Border glowOverlay)
+    {
+        CubicEase easeOut = new() { EasingMode = EasingMode.EaseOut };
+        CubicEase easeIn = new() { EasingMode = EasingMode.EaseIn };
+
+        surface.DragEnter += (_, e) =>
         {
-            surface.Background = (Brush)FindResource("AccentSoftBrush");
-            surface.BorderBrush = (Brush)FindResource("AccentBrush");
+            if (!e.Data.GetDataPresent(RuneDragFormat))
+            {
+                return;
+            }
+
+            DoubleAnimation fadeIn = new(1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeOut };
+            glowOverlay.BeginAnimation(OpacityProperty, fadeIn);
         };
         surface.DragLeave += (_, _) =>
         {
-            surface.Background = normalBg;
-            surface.BorderBrush = normalBorder;
+            DoubleAnimation fadeOut = new(0.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = easeIn };
+            glowOverlay.BeginAnimation(OpacityProperty, fadeOut);
+        };
+        surface.Drop += (_, _) =>
+        {
+            DoubleAnimation fadeOut = new(0.0, TimeSpan.FromMilliseconds(100)) { EasingFunction = easeIn };
+            glowOverlay.BeginAnimation(OpacityProperty, fadeOut);
         };
     }
 
@@ -680,20 +715,44 @@ public sealed partial class CustomizerWindow
     private Border BuildDraggableRuneChip(string runeId, LayoutZone zone, int index, int count, BarShapeMode shape)
     {
         RuneDescriptor desc = _vm.GetDescriptor(runeId);
+        bool showPopOut = shape == BarShapeMode.SegmentedIslands && count > 1;
+        TranslateTransform cardLift = new(0, 0);
+
         Border card = new()
         {
             CornerRadius = new CornerRadius(9),
             Background = (Brush)FindResource("CardBgBrush"),
             BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(6, 4, 6, 4),
             Margin = new Thickness(0, 0, 6, 6),
+            MinWidth = showPopOut ? 92 : 76,
+            ClipToBounds = true,
             Cursor = Cursors.Hand,
             AllowDrop = true,
+            RenderTransform = cardLift,
             Tag = Tuple.Create(runeId, zone, index),
         };
 
-        StackPanel row = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Grid chipGrid = new();
+
+        // Subtle hover highlight overlay (never alters chip size)
+        Border hoverSurface = new()
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("CardHoverBgBrush"),
+            BorderBrush = (Brush)FindResource("AccentBrush"),
+            BorderThickness = new Thickness(1),
+            Opacity = 0,
+            IsHitTestVisible = false,
+        };
+
+        // Base content defines the chip's fixed layout size
+        StackPanel baseRow = new()
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 4, 9, 4),
+        };
         Border dot = new()
         {
             Width = 17,
@@ -703,8 +762,8 @@ public sealed partial class CustomizerWindow
             Margin = new Thickness(0, 0, 6, 0),
             Child = CustomizerIcons.Create(CustomizerIcons.ForRune(runeId), 10.5, CreateFrozenBrush(ParseColorOr(desc.BadgeHex, Colors.White)), 1.7),
         };
-        row.Children.Add(dot);
-        row.Children.Add(new TextBlock
+        baseRow.Children.Add(dot);
+        baseRow.Children.Add(new TextBlock
         {
             Text = desc.DisplayName,
             FontSize = 11.5,
@@ -713,46 +772,71 @@ public sealed partial class CustomizerWindow
             VerticalAlignment = VerticalAlignment.Center,
         });
 
-        StackPanel hoverActions = new()
+        // Floating action capsule pinned right (fades & slides in over chip with zero layout shift)
+        TranslateTransform actionsShift = new(10, 0);
+        StackPanel actionButtons = new()
         {
             Orientation = Orientation.Horizontal,
-            Visibility = Visibility.Collapsed,
-            Margin = new Thickness(4, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
-
         if (index > 0)
         {
-            hoverActions.Children.Add(BuildMiniActionBtn("←", "Move left", () => { _vm.MoveRuneOrder(runeId, -1); RebuildLayoutTab(); }));
+            actionButtons.Children.Add(BuildMiniActionBtn("←", "Move left", () => { _vm.MoveRuneOrder(runeId, -1); RebuildLayoutTab(); }));
         }
 
         if (index < count - 1)
         {
-            hoverActions.Children.Add(BuildMiniActionBtn("→", "Move right", () => { _vm.MoveRuneOrder(runeId, 1); RebuildLayoutTab(); }));
+            actionButtons.Children.Add(BuildMiniActionBtn("→", "Move right", () => { _vm.MoveRuneOrder(runeId, 1); RebuildLayoutTab(); }));
         }
 
-        if (shape == BarShapeMode.SegmentedIslands && count > 1)
+        if (showPopOut)
         {
-            hoverActions.Children.Add(BuildMiniActionBtn("↗", "Pop out to new island", () => { _vm.MoveRuneToNewIsland(runeId, zone); RebuildLayoutTab(); }));
+            actionButtons.Children.Add(BuildMiniActionBtn("↗", "Pop out to new island", () => { _vm.MoveRuneToNewIsland(runeId, zone); RebuildLayoutTab(); }));
         }
 
-        hoverActions.Children.Add(BuildMiniActionBtn("×", "Remove from bar", () => { _vm.SetRuneEnabled(runeId, false); RebuildLayoutTab(); }));
-        row.Children.Add(hoverActions);
+        actionButtons.Children.Add(BuildMiniActionBtn("×", "Remove from bar", () => { _vm.SetRuneEnabled(runeId, false); RebuildLayoutTab(); }));
+
+        Border hoverActionsCapsule = new()
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(0, 2, 2, 2),
+            Padding = new Thickness(3, 0, 2, 0),
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Color.FromArgb(0xEC, 0x14, 0x18, 0x21)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Opacity = 0,
+            IsHitTestVisible = false,
+            RenderTransform = actionsShift,
+            Child = actionButtons,
+        };
+
+        CubicEase easeOut = new() { EasingMode = EasingMode.EaseOut };
+        CubicEase easeIn = new() { EasingMode = EasingMode.EaseIn };
 
         card.MouseEnter += (_, _) =>
         {
-            hoverActions.Visibility = Visibility.Visible;
-            card.Background = (Brush)FindResource("CardHoverBgBrush");
-            card.BorderBrush = (Brush)FindResource("AccentBrush");
+            hoverActionsCapsule.IsHitTestVisible = true;
+            cardLift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeOut });
+            hoverSurface.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = easeOut });
+            hoverActionsCapsule.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = easeOut });
+            actionsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = easeOut });
         };
         card.MouseLeave += (_, _) =>
         {
-            hoverActions.Visibility = Visibility.Collapsed;
-            card.Background = (Brush)FindResource("CardBgBrush");
-            card.BorderBrush = (Brush)FindResource("BorderBrushSubtle");
+            hoverActionsCapsule.IsHitTestVisible = false;
+            cardLift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = easeIn });
+            hoverSurface.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = easeIn });
+            hoverActionsCapsule.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = easeIn });
+            actionsShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(10.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = easeIn });
         };
 
-        card.Child = row;
+        chipGrid.Children.Add(hoverSurface);
+        chipGrid.Children.Add(baseRow);
+        chipGrid.Children.Add(hoverActionsCapsule);
+        card.Child = chipGrid;
+
         card.PreviewMouseLeftButtonDown += OnRuneCardMouseDown;
         card.PreviewMouseMove += OnRuneCardMouseMove;
         card.DragOver += OnZoneDragOver;
@@ -1117,6 +1201,16 @@ public sealed partial class CustomizerWindow
         }
     }
 
-    private async void OnRescanPluginsClick(object sender, RoutedEventArgs e) =>
-        await _vm.RescanPluginsAsync().ConfigureAwait(true);
+    private async void OnRescanPluginsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _vm.RescanPluginsAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            RollingFileLoggerProvider.WriteImmediate("Error", "CustomizerWindow.OnRescanPluginsClick", "Plugin rescan failed.", ex);
+            ShowToast($"Plugin rescan failed: {ex.Message}", true);
+        }
+    }
 }

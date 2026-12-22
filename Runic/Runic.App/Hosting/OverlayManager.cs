@@ -94,6 +94,7 @@ public sealed class OverlayManager : IDisposable
     private readonly DispatcherTimer _wakeSettleTimer;
     private readonly DispatcherTimer _alertExpiryTimer;
     private readonly DispatcherTimer _fileShelfPeekTimer;
+    private readonly DispatcherTimer _topmostGuardTimer;
     private readonly ZeroIdleRenderScheduler _scheduler;
     private readonly List<OverlayInstance> _instances = [];
 
@@ -224,6 +225,12 @@ public sealed class OverlayManager : IDisposable
         };
         _fileShelfPeekTimer.Tick += OnFileShelfPeekTick;
 
+        _topmostGuardTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(2),
+        };
+        _topmostGuardTimer.Tick += OnTopmostGuardTick;
+
         _themeProvider.ThemeChanged += OnThemeChanged;
         _alertQueue.ActiveAlertChanged += OnActiveAlertChanged;
 
@@ -276,7 +283,11 @@ public sealed class OverlayManager : IDisposable
         }
     }
 
-    public void AssertTopmostIfVisible()
+    public void AssertTopmostIfVisible() => AssertTopmostIfVisibleInternal(force: false);
+
+    private void OnTopmostGuardTick(object? sender, EventArgs e) => AssertTopmostIfVisibleInternal(force: false);
+
+    private void AssertTopmostIfVisibleInternal(bool force)
     {
         if (_disposed)
         {
@@ -285,7 +296,7 @@ public sealed class OverlayManager : IDisposable
 
         if (!_dispatcher.CheckAccess())
         {
-            _ = _dispatcher.BeginInvoke(AssertTopmostIfVisible);
+            _ = _dispatcher.BeginInvoke(() => AssertTopmostIfVisibleInternal(force));
             return;
         }
 
@@ -310,7 +321,7 @@ public sealed class OverlayManager : IDisposable
 
             if (instance.IsVisible == true && !hiddenByFullscreen)
             {
-                instance.Window.AssertAlwaysOnTop();
+                instance.Window.AssertAlwaysOnTop(force);
             }
         }
     }
@@ -633,7 +644,7 @@ public sealed class OverlayManager : IDisposable
         }
 
         ApplyVisibilityAndSuspension();
-        AssertTopmostIfVisible();
+        AssertTopmostIfVisibleInternal(force: true);
         _scheduler.InvalidateRect(RectI.Empty);
     }
 
@@ -1337,6 +1348,7 @@ public sealed class OverlayManager : IDisposable
                         instance.Modules[i].Module.OnResumed();
                     }
 
+                    instance.Window.AssertAlwaysOnTop(force: true);
                     instance.NeedsPaint = true;
                 }
                 else
@@ -1352,6 +1364,18 @@ public sealed class OverlayManager : IDisposable
         }
 
         bool suspended = globallyHidden || !anyVisible;
+        if (!suspended && config.General.AlwaysOnTop && !_disposed)
+        {
+            if (!_topmostGuardTimer.IsEnabled)
+            {
+                _topmostGuardTimer.Start();
+            }
+        }
+        else if (_topmostGuardTimer.IsEnabled)
+        {
+            _topmostGuardTimer.Stop();
+        }
+
         _privacyService.SetSuspended(suspended);
         _scheduler.SetSuspended(suspended);
     }
@@ -2077,6 +2101,7 @@ public sealed class OverlayManager : IDisposable
         _wakeSettleTimer.Stop();
         _alertExpiryTimer.Stop();
         _fileShelfPeekTimer.Stop();
+        _topmostGuardTimer.Stop();
 
         _scheduler.StateChanged -= OnSchedulerStateChanged;
         _scheduler.Dispose();

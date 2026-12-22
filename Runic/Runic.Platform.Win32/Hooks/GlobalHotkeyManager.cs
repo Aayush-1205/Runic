@@ -336,31 +336,38 @@ public sealed partial class GlobalHotkeyManager : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        GlobalHotkeyManager? self = s_instance;
-        if (self is not null && !self._disposed)
+        try
         {
-            if (msg == WmHotkey)
+            GlobalHotkeyManager? self = s_instance;
+            if (self is not null && !self._disposed)
             {
-                int id = (int)wParam.Value;
-                string? moduleId;
-                lock (self._gate)
+                if (msg == WmHotkey)
                 {
-                    _ = self._activeIds.TryGetValue(id, out moduleId);
+                    int id = (int)wParam.Value;
+                    string? moduleId;
+                    lock (self._gate)
+                    {
+                        _ = self._activeIds.TryGetValue(id, out moduleId);
+                    }
+
+                    if (!string.IsNullOrEmpty(moduleId))
+                    {
+                        self.HotkeyPressed?.Invoke(moduleId);
+                    }
+
+                    return new LRESULT(0);
                 }
 
-                if (!string.IsNullOrEmpty(moduleId))
+                if (msg == WmAppSync)
                 {
-                    self.HotkeyPressed?.Invoke(moduleId);
+                    self.SyncRegistrations();
+                    return new LRESULT(0);
                 }
-
-                return new LRESULT(0);
             }
-
-            if (msg == WmAppSync)
-            {
-                self.SyncRegistrations();
-                return new LRESULT(0);
-            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("GlobalHotkeyManager.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

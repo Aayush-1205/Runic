@@ -11,6 +11,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Platform.Win32.AppBar;
+using Runic.Platform.Win32.Diagnostics;
 
 namespace Runic.Platform.Win32.Windowing;
 
@@ -175,18 +176,20 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
             | SET_WINDOW_POS_FLAGS.SWP_NOMOVE
             | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
             | SET_WINDOW_POS_FLAGS.SWP_NOOWNERZORDER;
-        if (_visible)
-        {
-            flags |= SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW;
-        }
 
-        _ = PInvoke.SetWindowPos(_hwnd, TargetZOrder, 0, 0, 0, 0, flags);
+        BOOL ok = PInvoke.SetWindowPos(_hwnd, TargetZOrder, 0, 0, 0, 0, flags);
+        if (!ok)
+        {
+            NativeFaultLog.Report("LayeredOverlayWindow.SetAlwaysOnTop", $"SetWindowPos failed (AlwaysOnTop={alwaysOnTop}, Err={Marshal.GetLastWin32Error()}).");
+        }
     }
 
     /// <summary>
     /// Re-asserts HWND_TOPMOST without stealing keyboard focus when visible (YASB-style z-order guard).
+    /// When force is false, only invokes SetWindowPos if WS_EX_TOPMOST was dropped or another visible
+    /// non-shell window actually sits above this overlay in the z-order chain.
     /// </summary>
-    public void AssertAlwaysOnTop()
+    public void AssertAlwaysOnTop(bool force = false)
     {
         if (_disposed || !_alwaysOnTop || !_visible || _hwnd.IsNull)
         {
@@ -194,7 +197,8 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         }
 
         int exStyle = PInvoke.GetWindowLong(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
-        if ((exStyle & (int)WINDOW_EX_STYLE.WS_EX_TOPMOST) == 0)
+        bool lostTopmostFlag = (exStyle & (int)WINDOW_EX_STYLE.WS_EX_TOPMOST) == 0;
+        if (lostTopmostFlag)
         {
             _ = PInvoke.SetWindowLong(
                 _hwnd,
@@ -202,7 +206,12 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                 exStyle | (int)WINDOW_EX_STYLE.WS_EX_TOPMOST);
         }
 
-        _ = PInvoke.SetWindowPos(
+        if (!force && !lostTopmostFlag && !IsOccludedByHigherWindow())
+        {
+            return;
+        }
+
+        BOOL ok = PInvoke.SetWindowPos(
             _hwnd,
             HwndTopmost,
             0,
@@ -212,8 +221,61 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
             SET_WINDOW_POS_FLAGS.SWP_NOMOVE
             | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
             | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
-            | SET_WINDOW_POS_FLAGS.SWP_NOOWNERZORDER
-            | SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW);
+            | SET_WINDOW_POS_FLAGS.SWP_NOOWNERZORDER);
+
+        if (!ok)
+        {
+            NativeFaultLog.Report("LayeredOverlayWindow.AssertAlwaysOnTop", $"SetWindowPos(HWND_TOPMOST) failed (Err={Marshal.GetLastWin32Error()}).");
+        }
+    }
+
+    private unsafe bool IsOccludedByHigherWindow()
+    {
+        uint ownPid = (uint)Environment.ProcessId;
+        HWND current = PInvoke.GetWindow(_hwnd, GET_WINDOW_CMD.GW_HWNDPREV);
+        int inspected = 0;
+        while (!current.IsNull && inspected < 48)
+        {
+            inspected++;
+            if (PInvoke.IsWindowVisible(current))
+            {
+                uint pid = 0;
+                _ = PInvoke.GetWindowThreadProcessId(current, &pid);
+                if (pid != ownPid)
+                {
+                    RECT otherRect = default;
+                    if (PInvoke.GetWindowRect(current, &otherRect))
+                    {
+                        bool overlaps =
+                            otherRect.left < _windowBounds.Right
+                            && otherRect.right > _windowBounds.X
+                            && otherRect.top < _windowBounds.Bottom
+                            && otherRect.bottom > _windowBounds.Y;
+                        if (overlaps)
+                        {
+                            char* cls = stackalloc char[64];
+                            int len = PInvoke.GetClassName(current, new PWSTR(cls), 64);
+                            ReadOnlySpan<char> className = len > 0 ? new(cls, len) : ReadOnlySpan<char>.Empty;
+                            bool isShellChrome =
+                                className.Equals("Shell_TrayWnd", StringComparison.Ordinal)
+                                || className.Equals("Shell_SecondaryTrayWnd", StringComparison.Ordinal)
+                                || className.Equals("Windows.UI.Core.CoreWindow", StringComparison.Ordinal)
+                                || className.Equals("XamlExplorerHostIslandWindow", StringComparison.Ordinal)
+                                || className.Equals("NotifyIconOverflowWindow", StringComparison.Ordinal)
+                                || className.Equals("TaskListThumbnailWnd", StringComparison.Ordinal);
+                            if (!isShellChrome)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            current = PInvoke.GetWindow(current, GET_WINDOW_CMD.GW_HWNDPREV);
+        }
+
+        return false;
     }
 
     public void SetInteractiveRegions(ReadOnlySpan<RectI> hitRects)
@@ -555,137 +617,144 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        LayeredOverlayWindow? self;
-        lock (s_classGate)
+        try
         {
-            _ = s_windows.TryGetValue(ToNint(hWnd), out self);
-        }
-
-        if (self is not null && !self._disposed)
-        {
-            switch (msg)
+            LayeredOverlayWindow? self;
+            lock (s_classGate)
             {
-                case PInvoke.WM_NCHITTEST:
+                _ = s_windows.TryGetValue(ToNint(hWnd), out self);
+            }
+
+            if (self is not null && !self._disposed)
+            {
+                switch (msg)
                 {
-                    int screenX = GetXLParam(lParam);
-                    int screenY = GetYLParam(lParam);
-                    int localX = screenX - self._windowBounds.X;
-                    int localY = screenY - self._windowBounds.Y;
-                    return new LRESULT(self.IsInsideInteractiveRegion(localX, localY) ? HtClient : HtTransparent);
-                }
-
-                case PInvoke.WM_MOUSEACTIVATE:
-                    return self._allowFocus
-                        ? PInvoke.DefWindowProc(hWnd, msg, wParam, lParam)
-                        : new LRESULT(MaNoActivate);
-
-                case PInvoke.WM_LBUTTONDOWN:
-                    self.RaisePointer(PointerEventKind.Down, lParam, button: 0);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_LBUTTONUP:
-                    self.RaisePointer(PointerEventKind.Up, lParam, button: 0);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_RBUTTONDOWN:
-                    self.RaisePointer(PointerEventKind.Down, lParam, button: 1);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_RBUTTONUP:
-                    self.RaisePointer(PointerEventKind.Up, lParam, button: 1);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_MOUSEMOVE:
-                    if (!self._isMouseInside)
+                    case PInvoke.WM_NCHITTEST:
                     {
-                        self._isMouseInside = true;
-                        self.EnsureMouseLeaveTracking();
-                        self.RaisePointer(PointerEventKind.Enter, lParam, button: -1);
+                        int screenX = GetXLParam(lParam);
+                        int screenY = GetYLParam(lParam);
+                        int localX = screenX - self._windowBounds.X;
+                        int localY = screenY - self._windowBounds.Y;
+                        return new LRESULT(self.IsInsideInteractiveRegion(localX, localY) ? HtClient : HtTransparent);
                     }
 
-                    self.RaisePointer(PointerEventKind.Move, lParam, button: -1);
-                    return new LRESULT(0);
+                    case PInvoke.WM_MOUSEACTIVATE:
+                        return self._allowFocus
+                            ? PInvoke.DefWindowProc(hWnd, msg, wParam, lParam)
+                            : new LRESULT(MaNoActivate);
 
-                case WmMouseLeave:
-                    if (self._isMouseInside)
-                    {
-                        self._isMouseInside = false;
-                        self.RaisePointer(PointerEventKind.Leave, default, button: -1);
-                    }
+                    case PInvoke.WM_LBUTTONDOWN:
+                        self.RaisePointer(PointerEventKind.Down, lParam, button: 0);
+                        return new LRESULT(0);
 
-                    return new LRESULT(0);
+                    case PInvoke.WM_LBUTTONUP:
+                        self.RaisePointer(PointerEventKind.Up, lParam, button: 0);
+                        return new LRESULT(0);
 
-                case WmMouseWheel:
-                {
-                    if (self._visible)
-                    {
-                        int delta = unchecked((short)((wParam.Value >> 16) & 0xFFFF));
-                        int localX = GetXLParam(lParam) - self._windowBounds.X;
-                        int localY = GetYLParam(lParam) - self._windowBounds.Y;
-                        self.PointerEvent?.Invoke(new PointerInput(PointerEventKind.Wheel, localX, localY, -1, delta, false, false, false));
-                    }
+                    case PInvoke.WM_RBUTTONDOWN:
+                        self.RaisePointer(PointerEventKind.Down, lParam, button: 1);
+                        return new LRESULT(0);
 
-                    return new LRESULT(0);
-                }
+                    case PInvoke.WM_RBUTTONUP:
+                        self.RaisePointer(PointerEventKind.Up, lParam, button: 1);
+                        return new LRESULT(0);
 
-                case AppBarController.AppBarCallbackMessage:
-                    if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)
-                    {
-                        RectI? updated = self._appBarController.HandlePositionChanged(ToNint(self._hwnd), self._monitor);
-                        if (updated.HasValue)
+                    case PInvoke.WM_MOUSEMOVE:
+                        if (!self._isMouseInside)
                         {
-                            self.SetWindowBounds(updated.Value);
-                            self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
+                            self._isMouseInside = true;
+                            self.EnsureMouseLeaveTracking();
+                            self.RaisePointer(PointerEventKind.Enter, lParam, button: -1);
                         }
-                    }
 
-                    return new LRESULT(0);
+                        self.RaisePointer(PointerEventKind.Move, lParam, button: -1);
+                        return new LRESULT(0);
 
-                case PInvoke.WM_DISPLAYCHANGE:
-                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, ToNint(hWnd)));
-                    break;
-
-                case PInvoke.WM_DPICHANGED:
-                    self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DpiChanged, ToNint(hWnd)));
-                    return new LRESULT(0);
-
-                case PInvoke.WM_SETTINGCHANGE:
-                    if ((uint)wParam.Value == SpiSetWorkArea)
-                    {
-                        self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
-                    }
-
-                    break;
-
-                case WmDropFiles:
-                    self.HandleDropFiles(wParam);
-                    return new LRESULT(0);
-
-                case PInvoke.WM_ENDSESSION:
-                    self._appBarController.UnregisterAllSafe();
-                    break;
-
-                case WmWindowPosChanging:
-                {
-                    if (self._alwaysOnTop && self._visible)
-                    {
-                        unsafe
+                    case WmMouseLeave:
+                        if (self._isMouseInside)
                         {
-                            NativeWindowPos* wp = (NativeWindowPos*)lParam.Value;
-                            if (wp is not null && (wp->Flags & SwpHideWindow) == 0)
+                            self._isMouseInside = false;
+                            self.RaisePointer(PointerEventKind.Leave, default, button: -1);
+                        }
+
+                        return new LRESULT(0);
+
+                    case WmMouseWheel:
+                    {
+                        if (self._visible)
+                        {
+                            int delta = unchecked((short)((wParam.Value >> 16) & 0xFFFF));
+                            int localX = GetXLParam(lParam) - self._windowBounds.X;
+                            int localY = GetYLParam(lParam) - self._windowBounds.Y;
+                            self.PointerEvent?.Invoke(new PointerInput(PointerEventKind.Wheel, localX, localY, -1, delta, false, false, false));
+                        }
+
+                        return new LRESULT(0);
+                    }
+
+                    case AppBarController.AppBarCallbackMessage:
+                        if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)
+                        {
+                            RectI? updated = self._appBarController.HandlePositionChanged(ToNint(self._hwnd), self._monitor);
+                            if (updated.HasValue)
                             {
-                                wp->HwndInsertAfter = HwndTopmost.Value;
-                                wp->Flags &= ~SwpNoZOrder;
+                                self.SetWindowBounds(updated.Value);
+                                self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
                             }
                         }
+
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_DISPLAYCHANGE:
+                        self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, ToNint(hWnd)));
+                        break;
+
+                    case PInvoke.WM_DPICHANGED:
+                        self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DpiChanged, ToNint(hWnd)));
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_SETTINGCHANGE:
+                        if ((uint)wParam.Value == SpiSetWorkArea)
+                        {
+                            self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
+                        }
+
+                        break;
+
+                    case WmDropFiles:
+                        self.HandleDropFiles(wParam);
+                        return new LRESULT(0);
+
+                    case PInvoke.WM_ENDSESSION:
+                        self._appBarController.UnregisterAllSafe();
+                        break;
+
+                    case WmWindowPosChanging:
+                    {
+                        if (self._alwaysOnTop && self._visible)
+                        {
+                            unsafe
+                            {
+                                NativeWindowPos* wp = (NativeWindowPos*)lParam.Value;
+                                if (wp is not null && (wp->Flags & SwpHideWindow) == 0)
+                                {
+                                    wp->HwndInsertAfter = HwndTopmost.Value;
+                                    wp->Flags &= ~SwpNoZOrder;
+                                }
+                            }
+                        }
+
+                        break;
                     }
 
-                    break;
+                    case PInvoke.WM_CLOSE:
+                        return new LRESULT(0);
                 }
-
-                case PInvoke.WM_CLOSE:
-                    return new LRESULT(0);
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            NativeFaultLog.Report("LayeredOverlayWindow.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

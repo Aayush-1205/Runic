@@ -567,11 +567,18 @@ public sealed partial class Win32ClipboardService : IClipboardService
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hWnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        Win32ClipboardService? self = s_instance;
-        if (msg == WmClipboardUpdate && self is not null && !self._disposed)
+        try
         {
-            self.HandleClipboardUpdate();
-            return new LRESULT(0);
+            Win32ClipboardService? self = s_instance;
+            if (msg == WmClipboardUpdate && self is not null && !self._disposed)
+            {
+                self.HandleClipboardUpdate();
+                return new LRESULT(0);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            Diagnostics.NativeFaultLog.Report("Win32ClipboardService.WndProc", $"Unhandled exception processing msg=0x{msg:X4}.", ex);
         }
 
         return PInvoke.DefWindowProc(hWnd, msg, wParam, lParam);

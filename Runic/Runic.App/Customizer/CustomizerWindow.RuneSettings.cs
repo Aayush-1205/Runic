@@ -66,6 +66,8 @@ public sealed partial class CustomizerWindow
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { EnableLyrics = on } } } })));
                 target.Children.Add(BuildToggleRow("Audio visualizer", null, s.Media.EnableVisualizer,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { EnableVisualizer = on } } } })));
+                target.Children.Add(BuildToggleRow("Artwork popover tint", "Tint only the Media popover background from album art.", s.Media.EnableArtworkTint,
+                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Media = c.Modules.Settings.Media with { EnableArtworkTint = on } } } })));
                 break;
 
             case "runic.activewindow":
@@ -84,6 +86,8 @@ public sealed partial class CustomizerWindow
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { CaptureImages = on } } } })));
                 target.Children.Add(BuildToggleRow("Capture file drops", null, s.Clipboard.CaptureFiles,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { CaptureFiles = on } } } })));
+                target.Children.Add(BuildToggleRow("Show preview pane", "Display the side-by-side detail preview pane.", s.Clipboard.ShowPreviewPane,
+                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { ShowPreviewPane = on } } } })));
                 break;
 
             case "runic.fileshelf":

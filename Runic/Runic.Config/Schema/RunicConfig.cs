@@ -291,6 +291,7 @@ public sealed record MediaSettings
     public bool ShowProgressHairline { get; init; } = true;
     public bool EnableLyrics { get; init; } = true;
     public bool EnableVisualizer { get; init; } = true;
+    public bool EnableArtworkTint { get; init; } = true;
     public bool ShowCallTimer { get; init; } = true;
     public string AudioEffectPreset { get; init; } = "Flat";
 }
@@ -308,6 +309,7 @@ public sealed record ClipboardSettings
     public bool PersistToDisk { get; init; }
     public bool CaptureImages { get; init; } = true;
     public bool CaptureFiles { get; init; } = true;
+    public bool ShowPreviewPane { get; init; } = true;
     public int MaxImageEntries { get; init; } = 5;
     public int MaxImageBytes { get; init; } = 2_097_152;
 }

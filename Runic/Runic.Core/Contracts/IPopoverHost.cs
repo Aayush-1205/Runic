@@ -10,6 +10,9 @@ public interface IPopoverContent
 {
     string Id { get; }
     bool RequestTemporaryFocusOnOpen => false;
+    float? PreferredMaxWidthDip => null;
+    string? PopoverTintHex => null;
+    float PopoverTintOpacity => 0f;
 
     ModuleSize Measure(float maxWidthDip, float maxHeightDip, float dpiScale);
     void Render(IRenderContext context, RectF contentBoundsPx);

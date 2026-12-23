@@ -6,7 +6,8 @@ namespace Runic.Modules.ClipboardModule;
 
 /// <summary>
 /// Compact Clipboard History Rune displaying a crisp geometric clipboard icon and item count pill badge.
-/// Clicking opens the upgraded ClipboardPopoverContent with search, category filters, pin, thumbnails, and drag-out.
+/// Clicking opens the wide split ClipboardPopoverContent with category filter chips, live search,
+/// rich right-pane previews, pin/remove actions, live system sync, and OLE drag-out.
 /// </summary>
 public sealed class ClipboardModule : IRunicModule, IPopoverModule
 {
@@ -17,8 +18,14 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
     private readonly Action _closePopover;
     private readonly Action<string>? _beginTextDrag;
     private readonly Action<string[]>? _beginFileDrag;
+    private readonly Action<string>? _openUrl;
+    private readonly Action<string>? _openFile;
+    private readonly Action<string>? _revealFile;
+    private readonly Action? _onPopoverRelayout;
+    private readonly Action? _onPopoverInvalidate;
     private IModuleContext? _context;
     private int _count;
+    private bool _showPreviewPane = true;
     private bool _hovered;
     private bool _suspended;
 
@@ -31,7 +38,12 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
         IClipboardService clipboardService,
         Action closePopover,
         Action<string>? beginTextDrag = null,
-        Action<string[]>? beginFileDrag = null)
+        Action<string[]>? beginFileDrag = null,
+        Action<string>? openUrl = null,
+        Action<string>? openFile = null,
+        Action<string>? revealFile = null,
+        Action? onPopoverRelayout = null,
+        Action? onPopoverInvalidate = null)
     {
         ArgumentNullException.ThrowIfNull(clipboardService);
         ArgumentNullException.ThrowIfNull(closePopover);
@@ -39,15 +51,33 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
         _closePopover = closePopover;
         _beginTextDrag = beginTextDrag;
         _beginFileDrag = beginFileDrag;
+        _openUrl = openUrl;
+        _openFile = openFile;
+        _revealFile = revealFile;
+        _onPopoverRelayout = onPopoverRelayout;
+        _onPopoverInvalidate = onPopoverInvalidate;
     }
 
     public IPopoverContent CreatePopoverContent() =>
-        new ClipboardPopoverContent(_clipboardService, _closePopover, _beginTextDrag, _beginFileDrag);
+        new ClipboardPopoverContent(
+            _clipboardService,
+            _closePopover,
+            _showPreviewPane,
+            _beginTextDrag,
+            _beginFileDrag,
+            _openUrl,
+            _openFile,
+            _revealFile,
+            _onPopoverRelayout,
+            _onPopoverInvalidate ?? (() => _context?.RequestInvalidate()));
 
     public void Initialize(IModuleContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         _context = context;
+        _showPreviewPane = !context.Settings.TryGetValue("showPreviewPane", out string? raw)
+            || !bool.TryParse(raw, out bool parsed)
+            || parsed;
         _count = _clipboardService.History.Count;
         _clipboardService.Changed += OnClipboardChanged;
     }

@@ -29,6 +29,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
     private readonly IPrivacyIndicatorService? _privacyService;
     private readonly IMicService? _micService;
     private readonly Func<byte[], (string AccentHex, string SurfaceTintHex)?>? _extractArtAccent;
+    private readonly Action? _onPopoverRelayout;
     private readonly Lock _gate = new();
 
     private IModuleContext? _context;
@@ -40,6 +41,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
     private bool _showProgressHairline = true;
     private bool _enableLyrics = true;
     private bool _enableVisualizer = true;
+    private bool _enableArtworkTint = true;
     private bool _showCallTimer = true;
     private bool _suspended;
 
@@ -47,6 +49,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
     private string? _cachedArtKey;
     private byte[]? _cachedArtBytes;
     private string? _cachedCoverAccentHex;
+    private string? _cachedSurfaceTintHex;
     private string? _inFlightArtKey;
     private TimeSpan _lastSyncPosition;
     private DateTimeOffset _lastSyncUtc;
@@ -67,7 +70,8 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
         ILyricsService? lyricsService = null,
         IPrivacyIndicatorService? privacyService = null,
         IMicService? micService = null,
-        Func<byte[], (string AccentHex, string SurfaceTintHex)?>? extractArtAccent = null)
+        Func<byte[], (string AccentHex, string SurfaceTintHex)?>? extractArtAccent = null,
+        Action? onPopoverRelayout = null)
     {
         ArgumentNullException.ThrowIfNull(mediaService);
         _mediaService = mediaService;
@@ -79,6 +83,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
         _privacyService = privacyService;
         _micService = micService;
         _extractArtAccent = extractArtAccent;
+        _onPopoverRelayout = onPopoverRelayout;
     }
 
     public void Initialize(IModuleContext context)
@@ -95,6 +100,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
             _showProgressHairline = ParseBool(context.Settings, "showProgressHairline", true);
             _enableLyrics = ParseBool(context.Settings, "enableLyrics", true);
             _enableVisualizer = ParseBool(context.Settings, "enableVisualizer", true);
+            _enableArtworkTint = ParseBool(context.Settings, "enableArtworkTint", true);
             _showCallTimer = ParseBool(context.Settings, "showCallTimer", true);
             _fontSizeDip = Math.Clamp(ParseFloat(context.Settings, "baseFontSizeDip", context.Theme.ActiveTokens.BaseFontSizeDip), 9f, 22f);
 
@@ -122,7 +128,9 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
             _mediaService,
             GetCachedArtBytes,
             GetCachedCoverAccent,
+            GetCachedSurfaceTint,
             _requestPopoverInvalidate,
+            _onPopoverRelayout,
             _audioService,
             _spectrumProvider,
             _audioEffectsService,
@@ -133,6 +141,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
             _enableCoverGlow,
             _enableLyrics,
             _enableVisualizer,
+            _enableArtworkTint,
             _showCallTimer);
 
     public void OnSuspended()
@@ -379,6 +388,21 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
         }
     }
 
+    private string? GetCachedSurfaceTint(string trackKey)
+    {
+        if (string.IsNullOrEmpty(trackKey))
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            return string.Equals(_cachedArtKey, trackKey, StringComparison.Ordinal)
+                ? _cachedSurfaceTintHex
+                : null;
+        }
+    }
+
     private DateTimeOffset? GetCallStartedUtc()
     {
         lock (_gate)
@@ -445,6 +469,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
                 _cachedArtKey = null;
                 _cachedArtBytes = null;
                 _cachedCoverAccentHex = null;
+                _cachedSurfaceTintHex = null;
                 _inFlightArtKey = null;
             }
 
@@ -571,12 +596,14 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
         }
 
         string? accentHex = null;
+        string? surfaceTintHex = null;
         if (bytes is { Length: > 0 } && _extractArtAccent is not null)
         {
             (string AccentHex, string SurfaceTintHex)? extracted = _extractArtAccent(bytes);
             if (extracted.HasValue)
             {
                 accentHex = extracted.Value.AccentHex;
+                surfaceTintHex = extracted.Value.SurfaceTintHex;
             }
         }
 
@@ -598,6 +625,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
             _cachedArtKey = trackKey;
             _cachedArtBytes = bytes;
             _cachedCoverAccentHex = accentHex;
+            _cachedSurfaceTintHex = surfaceTintHex;
             updated = bytes is { Length: > 0 };
             ctx = _context;
         }
@@ -685,6 +713,7 @@ public sealed class MediaPillModule : IRunicModule, IPopoverModule
             _cachedArtKey = null;
             _cachedArtBytes = null;
             _cachedCoverAccentHex = null;
+            _cachedSurfaceTintHex = null;
             _inFlightArtKey = null;
             timer = _tickTimer;
             _tickTimer = null;

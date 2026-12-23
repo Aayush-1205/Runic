@@ -103,10 +103,12 @@ public sealed class OverlayManager : IDisposable
     public event Action? MediaPopoverInvalidateRequested;
     public event Action? FileShelfPopoverInvalidateRequested;
     public event Action? ClockPopoverInvalidateRequested;
+    public event Action? ClipboardPopoverInvalidateRequested;
     public event Action? PopoverRelayoutRequested;
     public event Action<bool, bool, bool>? ClockPreferencesChanged;
     public event Action<IReadOnlyList<(string Label, string TimeZoneId)>>? WorldClocksChanged;
     public event Action? RequestCloseActivePopover;
+    public event Action<string>? OpenUrlRequested;
     public event Action<string>? FileShelfOpenRequested;
     public event Action<string>? FileShelfRevealRequested;
     public event Action? FileShelfAddFileRequested;
@@ -810,6 +812,7 @@ public sealed class OverlayManager : IDisposable
                 ["showProgressHairline"] = s.ShowProgressHairline ? "true" : "false",
                 ["enableLyrics"] = s.EnableLyrics ? "true" : "false",
                 ["enableVisualizer"] = s.EnableVisualizer ? "true" : "false",
+                ["enableArtworkTint"] = s.EnableArtworkTint ? "true" : "false",
                 ["showCallTimer"] = s.ShowCallTimer ? "true" : "false",
                 ["baseFontSizeDip"] = baseFont,
             };
@@ -823,7 +826,8 @@ public sealed class OverlayManager : IDisposable
                 _lyricsService,
                 _privacyService,
                 _micService,
-                WallpaperAccentExtractor.ExtractFromBytes);
+                WallpaperAccentExtractor.ExtractFromBytes,
+                OnPopoverRelayoutRequested);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -843,8 +847,10 @@ public sealed class OverlayManager : IDisposable
         }
         else if (string.Equals(id, ClipboardModule.ModuleId, StringComparison.OrdinalIgnoreCase))
         {
+            ClipboardSettings s = config.Modules.Settings.Clipboard;
             Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
             {
+                ["showPreviewPane"] = s.ShowPreviewPane ? "true" : "false",
                 ["baseFontSizeDip"] = baseFont,
             };
 
@@ -852,7 +858,12 @@ public sealed class OverlayManager : IDisposable
                 _clipboardService,
                 OnRequestCloseActivePopover,
                 text => BeginTextDragRequested?.Invoke(text),
-                paths => BeginFileDragRequested?.Invoke(paths));
+                paths => BeginFileDragRequested?.Invoke(paths),
+                url => OpenUrlRequested?.Invoke(url),
+                path => FileShelfOpenRequested?.Invoke(path),
+                path => FileShelfRevealRequested?.Invoke(path),
+                OnPopoverRelayoutRequested,
+                () => ClipboardPopoverInvalidateRequested?.Invoke());
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }

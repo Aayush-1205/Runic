@@ -72,7 +72,15 @@ public sealed class PopoverRenderer : IDisposable
                 : null;
             int saveCount = layerPaint is not null ? canvas.SaveLayer(layerPaint) : canvas.Save();
 
-            BarShapePainter.DrawCardSurface(canvas, cardRect, radiusPx, apronPx, dpi, tokens);
+            BarShapePainter.DrawCardSurface(
+                canvas,
+                cardRect,
+                radiusPx,
+                apronPx,
+                dpi,
+                tokens,
+                content.PopoverTintHex,
+                content.PopoverTintOpacity);
 
             float padPx = paddingDip * dpi;
             RectF contentBounds = new(

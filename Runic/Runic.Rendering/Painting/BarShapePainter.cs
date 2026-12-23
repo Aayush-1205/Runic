@@ -150,7 +150,9 @@ public static class BarShapePainter
         float radiusPx,
         float apronPx,
         float dpiScale,
-        ThemeTokens tokens)
+        ThemeTokens tokens,
+        string? surfaceTintHex = null,
+        float surfaceTintOpacity = 0f)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tokens);
@@ -188,13 +190,73 @@ public static class BarShapePainter
             canvas.DrawRoundRect(cardRect, radiusPx, radiusPx, fillPaint);
         }
 
+        SKColor? accentTint = null;
+        float clampedArtOpacity = Math.Clamp(surfaceTintOpacity, 0f, 0.85f);
+        if (!string.IsNullOrWhiteSpace(surfaceTintHex) && clampedArtOpacity > 0.01f)
+        {
+            SKColor parsedTint = ThemePainter.ParseColor(surfaceTintHex, tint);
+            accentTint = parsedTint;
+            int save = canvas.Save();
+            canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true);
+
+            // Soft full-card wash tinted by the popover's active artwork color.
+            byte washAlpha = (byte)Math.Clamp((int)Math.Round(clampedArtOpacity * 0.65f * 255f), 0, 210);
+            using (SKPaint washPaint = new()
+            {
+                IsAntialias = true,
+                Style = SKPaintStyle.Fill,
+                Color = parsedTint.WithAlpha(washAlpha),
+            })
+            {
+                canvas.DrawRect(cardRect, washPaint);
+            }
+
+            // Luminous radial bloom anchored behind the artwork area.
+            SKPoint bloomCenter = new(cardRect.Left + (cardRect.Width * 0.20f), cardRect.Top + (cardRect.Height * 0.30f));
+            float bloomRadius = Math.Max(cardRect.Width, cardRect.Height) * 0.82f;
+            byte bloomPeakAlpha = (byte)Math.Clamp((int)Math.Round(clampedArtOpacity * 0.95f * 255f), 0, 225);
+            byte bloomMidAlpha = (byte)Math.Clamp((int)Math.Round(clampedArtOpacity * 0.38f * 255f), 0, 140);
+            using (SKShader radial = SKShader.CreateRadialGradient(
+                bloomCenter,
+                bloomRadius,
+                [parsedTint.WithAlpha(bloomPeakAlpha), parsedTint.WithAlpha(bloomMidAlpha), parsedTint.WithAlpha(0)],
+                [0f, 0.55f, 1f],
+                SKShaderTileMode.Clamp))
+            using (SKPaint bloomPaint = new()
+            {
+                IsAntialias = true,
+                Shader = radial,
+            })
+            {
+                canvas.DrawRect(cardRect, bloomPaint);
+            }
+
+            // Translucent contrast scrim so text & lyrics stay crisp over vivid album covers.
+            SKColor scrimBase = tokens.IsDarkMode
+                ? new SKColor(0x0B, 0x0D, 0x13, 118)
+                : new SKColor(0xF6, 0xF7, 0xFA, 138);
+            using (SKPaint scrimPaint = new()
+            {
+                IsAntialias = true,
+                Style = SKPaintStyle.Fill,
+                Color = scrimBase,
+            })
+            {
+                canvas.DrawRect(cardRect, scrimPaint);
+            }
+
+            canvas.RestoreToCount(save);
+        }
+
         DrawFrostedAndSheenOverlays(canvas, path, cardRect, dpiScale, tokens);
 
         float borderWidthPx = Math.Max(1f, tokens.BorderWidthDip * dpiScale);
         byte borderAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.BorderOpacity + 0.06f, 0f, 1f) * 255f), 0, 255);
         if (borderAlpha > 0)
         {
-            SKColor borderColor = ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(borderAlpha);
+            SKColor borderColor = accentTint.HasValue
+                ? accentTint.Value.WithAlpha((byte)Math.Clamp((int)borderAlpha + 26, 0, 170))
+                : ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(borderAlpha);
             SKRect strokeRect = new(
                 cardRect.Left + (borderWidthPx * 0.5f),
                 cardRect.Top + (borderWidthPx * 0.5f),

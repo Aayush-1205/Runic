@@ -259,10 +259,12 @@ public sealed class RunicHost : IDisposable
         _overlayManager.MediaPopoverInvalidateRequested += OnMediaPopoverInvalidateRequested;
         _overlayManager.FileShelfPopoverInvalidateRequested += OnFileShelfPopoverInvalidateRequested;
         _overlayManager.ClockPopoverInvalidateRequested += OnClockPopoverInvalidateRequested;
+        _overlayManager.ClipboardPopoverInvalidateRequested += OnClipboardPopoverInvalidateRequested;
         _overlayManager.PopoverRelayoutRequested += OnPopoverRelayoutRequested;
         _overlayManager.ClockPreferencesChanged += OnClockPreferencesChanged;
         _overlayManager.WorldClocksChanged += OnWorldClocksChanged;
         _overlayManager.RequestCloseActivePopover += OnRequestCloseActivePopover;
+        _overlayManager.OpenUrlRequested += OnOpenUrlRequested;
         _overlayManager.FileShelfOpenRequested += OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested += OnFileShelfRevealRequested;
         _overlayManager.FileShelfAddFileRequested += OnFileShelfAddFileRequested;
@@ -538,6 +540,32 @@ public sealed class RunicHost : IDisposable
 
     private void OnClockPopoverInvalidateRequested() =>
         InvalidatePopoverIfOpen(ClockModule.PopoverId);
+
+    private void OnClipboardPopoverInvalidateRequested() =>
+        InvalidatePopoverIfOpen(ClipboardModule.PopoverId);
+
+    private void OnOpenUrlRequested(string rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl)
+            || !Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            _logger.LogWarning("Ignored OpenUrl request for non-http(s) URL: {Url}", rawUrl);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _logger.LogError(ex, "Failed to open URL in browser: {Url}", uri.AbsoluteUri);
+        }
+    }
 
     private void OnPopoverRelayoutRequested() =>
         _popoverManager.RefreshLayout();
@@ -1356,10 +1384,12 @@ public sealed class RunicHost : IDisposable
         _overlayManager.MediaPopoverInvalidateRequested -= OnMediaPopoverInvalidateRequested;
         _overlayManager.FileShelfPopoverInvalidateRequested -= OnFileShelfPopoverInvalidateRequested;
         _overlayManager.ClockPopoverInvalidateRequested -= OnClockPopoverInvalidateRequested;
+        _overlayManager.ClipboardPopoverInvalidateRequested -= OnClipboardPopoverInvalidateRequested;
         _overlayManager.PopoverRelayoutRequested -= OnPopoverRelayoutRequested;
         _overlayManager.ClockPreferencesChanged -= OnClockPreferencesChanged;
         _overlayManager.WorldClocksChanged -= OnWorldClocksChanged;
         _overlayManager.RequestCloseActivePopover -= OnRequestCloseActivePopover;
+        _overlayManager.OpenUrlRequested -= OnOpenUrlRequested;
         _overlayManager.FileShelfOpenRequested -= OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested -= OnFileShelfRevealRequested;
         _overlayManager.FileShelfAddFileRequested -= OnFileShelfAddFileRequested;

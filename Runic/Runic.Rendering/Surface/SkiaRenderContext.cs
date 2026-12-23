@@ -188,6 +188,54 @@ public sealed class SkiaRenderContext : IRenderContext
         _canvas.RestoreToCount(save);
     }
 
+    public void DrawImageFitRounded(string cacheKey, byte[] imageBytes, RectF bounds, float radius, float opacity)
+    {
+        if (bounds.IsEmpty || opacity <= 0f || imageBytes is null || imageBytes.Length == 0)
+        {
+            return;
+        }
+
+        SKImage? image = _painter.GetOrDecodeImage(cacheKey, imageBytes);
+        if (image is null)
+        {
+            return;
+        }
+
+        float srcAspect = (float)image.Width / Math.Max(1, image.Height);
+        float dstAspect = bounds.Width / Math.Max(1f, bounds.Height);
+        float fitW;
+        float fitH;
+        if (srcAspect > dstAspect)
+        {
+            fitW = bounds.Width;
+            fitH = Math.Max(1f, bounds.Width / srcAspect);
+        }
+        else
+        {
+            fitH = bounds.Height;
+            fitW = Math.Max(1f, bounds.Height * srcAspect);
+        }
+
+        float left = bounds.X + ((bounds.Width - fitW) * 0.5f);
+        float top = bounds.Y + ((bounds.Height - fitH) * 0.5f);
+        SKRect dest = new(left, top, left + fitW, top + fitH);
+        SKRect src = new(0f, 0f, image.Width, image.Height);
+
+        using SKRoundRect clipRect = new(dest, Math.Min(radius, Math.Min(fitW, fitH) * 0.5f), Math.Min(radius, Math.Min(fitW, fitH) * 0.5f));
+        int save = _canvas.Save();
+        _canvas.ClipRoundRect(clipRect, SKClipOperation.Intersect, antialias: true);
+
+        byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255f), 0, 255);
+        using SKPaint paint = new()
+        {
+            IsAntialias = true,
+            Color = SKColors.White.WithAlpha(alpha),
+        };
+
+        _canvas.DrawImage(image, src, dest, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+        _canvas.RestoreToCount(save);
+    }
+
     public float MeasureTextWidth(string text, float fontSizeDip, int fontWeight, bool tabularNumerals)
     {
         if (string.IsNullOrEmpty(text))

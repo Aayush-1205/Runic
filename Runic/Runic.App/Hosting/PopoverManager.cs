@@ -291,7 +291,11 @@ public sealed class PopoverManager : IPopoverHost
         PopoverConfig popoverConfig)
     {
         float dpi = Math.Max(0.5f, monitor.DpiScale);
-        float maxContentW = Math.Max(120f, popoverConfig.MaxWidthDip - (popoverConfig.PaddingDip * 2f));
+        float workMaxWidthDip = Math.Max(180f, (monitor.WorkAreaBounds.Width / dpi) - 24f);
+        float effectiveMaxWidthDip = content.PreferredMaxWidthDip.HasValue
+            ? Math.Min(workMaxWidthDip, Math.Max(popoverConfig.MaxWidthDip, content.PreferredMaxWidthDip.Value))
+            : Math.Min(workMaxWidthDip, popoverConfig.MaxWidthDip);
+        float maxContentW = Math.Max(120f, effectiveMaxWidthDip - (popoverConfig.PaddingDip * 2f));
         float maxContentH = Math.Max(60f, popoverConfig.MaxHeightDip - (popoverConfig.PaddingDip * 2f));
         ModuleSize contentSizeDip = content.Measure(maxContentW, maxContentH, dpi);
 

@@ -96,7 +96,7 @@ public sealed partial class CustomizerWindow
                 target.Children.Add(BuildToggleRow("Show thumbnails", null, s.FileShelf.ShowThumbnails,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { ShowThumbnails = on } } } })));
                 target.Children.Add(BuildOptionChipsRow(
-                    hostTarget,
+                    target,
                     "runic.fileshelf",
                     "Default filter",
                     ["All", "Images", "Docs", "Media", "Archives"],
@@ -127,7 +127,7 @@ public sealed partial class CustomizerWindow
 
             case "runic.webdrawer":
                 target.Children.Add(BuildOptionChipsRow(
-                    hostTarget,
+                    target,
                     "runic.webdrawer",
                     "Card tint intensity",
                     ["Auto", "Muted", "Vibrant"],

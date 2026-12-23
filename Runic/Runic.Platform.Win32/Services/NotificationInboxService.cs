@@ -103,7 +103,7 @@ public sealed class NotificationInboxService : INotificationInboxService
     public void Start()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        IReadOnlyList<InboxNotification>? loaded = LoadFromDisk();
+        List<InboxNotification>? loaded = LoadFromDisk();
         if (loaded is not null && loaded.Count > 0)
         {
             IReadOnlyList<InboxNotification> snapshot;

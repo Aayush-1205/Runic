@@ -26,6 +26,7 @@ using Runic.Modules.StatsModule;
 using Runic.Modules.SystemModule;
 using Runic.Modules.TasksModule;
 using Runic.Modules.WeatherModule;
+using Runic.Modules.WebDrawerModule;
 using Runic.Platform.Win32.Hooks;
 using Runic.Platform.Win32.Services;
 
@@ -395,7 +396,7 @@ public sealed class RunicHost : IDisposable
             return;
         }
 
-        _ = _dispatcher.BeginInvoke(() =>
+        _ = _application.Dispatcher.BeginInvoke(() =>
         {
             try
             {
@@ -1112,18 +1113,26 @@ public sealed class RunicHost : IDisposable
         }
     }
 
-    private void InvalidatePopoverIfOpen(string primaryOwnerId, string? secondaryOwnerId = null)
+    private void InvalidatePopoverIfOpen(params string[] ownerIds)
     {
-        if (_disposed || !_popoverManager.IsOpen)
+        if (_disposed || !_popoverManager.IsOpen || ownerIds.Length == 0)
         {
             return;
         }
 
         string? active = _popoverManager.ActiveOwnerId;
-        if (string.Equals(active, primaryOwnerId, StringComparison.Ordinal)
-            || (secondaryOwnerId is not null && string.Equals(active, secondaryOwnerId, StringComparison.Ordinal)))
+        if (active is null)
         {
-            _popoverManager.Invalidate();
+            return;
+        }
+
+        for (int i = 0; i < ownerIds.Length; i++)
+        {
+            if (string.Equals(active, ownerIds[i], StringComparison.Ordinal))
+            {
+                _popoverManager.Invalidate();
+                return;
+            }
         }
     }
 

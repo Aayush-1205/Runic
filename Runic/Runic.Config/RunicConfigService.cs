@@ -109,6 +109,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
 
         string? warning = null;
         RunicConfig? parsed = null;
+        bool migratedSchema = false;
 
         try
         {
@@ -120,6 +121,16 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             }
             else
             {
+                if (parsed.SchemaVersion < 2)
+                {
+                    parsed = parsed with
+                    {
+                        SchemaVersion = 2,
+                        General = parsed.General with { AnchorMode = Runic.Core.Models.BarAnchorMode.DockedAppBar },
+                    };
+                    migratedSchema = true;
+                }
+
                 parsed = ClampAndValidate(parsed);
             }
         }
@@ -130,6 +141,22 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         catch (IOException ex)
         {
             warning = $"Failed reading config.json after {MaxReadRetries} retries ({ex.Message}); retaining previous valid configuration.";
+        }
+
+        if (migratedSchema && parsed is not null)
+        {
+            try
+            {
+                return await SaveAsync(parsed, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                // Keep migrated config in memory even if disk write fails transiently.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Keep migrated config in memory even if disk write fails transiently.
+            }
         }
 
         ConfigSnapshotSummary nextSummary;

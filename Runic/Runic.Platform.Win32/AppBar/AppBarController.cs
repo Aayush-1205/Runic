@@ -31,6 +31,7 @@ public sealed class AppBarController : IAppBarCleanupGuard
     private readonly Lock _gate = new();
     private readonly Dictionary<nint, AppBarEntry> _entries = [];
     private readonly string _stateFilePath;
+    private bool _inPositionChange;
 
     /// <summary>
     /// Gets the unique Win32 callback message registered via RegisterWindowMessageW
@@ -83,23 +84,32 @@ public sealed class AppBarController : IAppBarCleanupGuard
 
         lock (_gate)
         {
-            if (!_entries.ContainsKey(hwndHandle))
+            bool existed = _entries.TryGetValue(hwndHandle, out AppBarEntry existing);
+            if (existed
+                && existing.MonitorBounds == monitor.MonitorBounds
+                && existing.ThicknessPx == clampedThickness
+                && !existing.LastReserved.IsEmpty)
+            {
+                return existing.LastReserved;
+            }
+
+            if (!existed)
             {
                 bool registered = SendNewSafe(hwnd);
                 if (!registered)
                 {
                     return fallback;
                 }
+            }
 
-                _entries[hwndHandle] = new AppBarEntry(hwndHandle, monitor.MonitorBounds, clampedThickness);
+            RectI reserved = ApplyTopPosition(hwnd, monitor.MonitorBounds, clampedThickness);
+            _entries[hwndHandle] = new AppBarEntry(hwndHandle, monitor.MonitorBounds, clampedThickness, reserved);
+            if (!existed)
+            {
                 PersistStateMarkerLocked();
             }
-            else
-            {
-                _entries[hwndHandle] = new AppBarEntry(hwndHandle, monitor.MonitorBounds, clampedThickness);
-            }
 
-            return ApplyTopPosition(hwnd, monitor.MonitorBounds, clampedThickness);
+            return reserved;
         }
     }
 
@@ -109,7 +119,7 @@ public sealed class AppBarController : IAppBarCleanupGuard
 
         lock (_gate)
         {
-            if (!_entries.TryGetValue(hwndHandle, out AppBarEntry entry))
+            if (_inPositionChange || !_entries.TryGetValue(hwndHandle, out AppBarEntry entry))
             {
                 return null;
             }
@@ -122,9 +132,22 @@ public sealed class AppBarController : IAppBarCleanupGuard
                 return null;
             }
 
-            AppBarEntry updated = entry with { MonitorBounds = monitor.MonitorBounds };
-            _entries[hwndHandle] = updated;
-            return ApplyTopPosition(hwnd, updated.MonitorBounds, updated.ThicknessPx);
+            _inPositionChange = true;
+            try
+            {
+                RectI reserved = ApplyTopPosition(hwnd, monitor.MonitorBounds, entry.ThicknessPx);
+                bool changed = reserved != entry.LastReserved || monitor.MonitorBounds != entry.MonitorBounds;
+                _entries[hwndHandle] = entry with
+                {
+                    MonitorBounds = monitor.MonitorBounds,
+                    LastReserved = reserved,
+                };
+                return changed ? reserved : null;
+            }
+            finally
+            {
+                _inPositionChange = false;
+            }
         }
     }
 
@@ -368,5 +391,5 @@ public sealed class AppBarController : IAppBarCleanupGuard
         }
     }
 
-    private readonly record struct AppBarEntry(nint Hwnd, RectI MonitorBounds, int ThicknessPx);
+    private readonly record struct AppBarEntry(nint Hwnd, RectI MonitorBounds, int ThicknessPx, RectI LastReserved);
 }

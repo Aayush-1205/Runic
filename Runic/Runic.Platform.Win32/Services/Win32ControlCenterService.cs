@@ -332,15 +332,15 @@ public sealed class Win32ControlCenterService : IControlCenterService
 
     public bool SetNightLightEnabled(bool enabled, out string? errorMessage)
     {
+        bool ok = LaunchUri("ms-settings:nightlight", out errorMessage);
         lock (_gate)
         {
             _nightLightEnabled = enabled;
-            _statusMessage = "Night Light state updated";
+            _statusMessage = ok ? "Manage Night Light in Display settings" : errorMessage;
         }
 
-        errorMessage = null;
         PublishSnapshot();
-        return true;
+        return ok;
     }
 
     public void SetNightLightWarmth(int warmthPercent)

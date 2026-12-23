@@ -748,7 +748,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                     if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)
                     {
                         RectI? updated = self._appBarController.HandlePositionChanged(ToNint(self._hwnd), self._monitor);
-                        if (updated.HasValue)
+                        if (updated.HasValue && updated.Value != self._windowBounds)
                         {
                             self.SetWindowBounds(updated.Value);
                             self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));

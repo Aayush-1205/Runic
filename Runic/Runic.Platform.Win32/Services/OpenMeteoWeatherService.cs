@@ -65,7 +65,16 @@ public sealed class OpenMeteoWeatherService : IWeatherService
 
         LoadCacheSafe();
         ScheduleTimer();
-        _ = RefreshAsync(force: false);
+        bool suspendedNow;
+        lock (_gate)
+        {
+            suspendedNow = _suspended;
+        }
+
+        if (!suspendedNow)
+        {
+            _ = RefreshAsync(force: false);
+        }
     }
 
     public void SetSuspended(bool suspended)
@@ -93,23 +102,37 @@ public sealed class OpenMeteoWeatherService : IWeatherService
 
         lock (_gate)
         {
-            changed = !string.Equals(_locationName, nextName, StringComparison.Ordinal)
+            bool locationOrUnitChanged = !string.Equals(_locationName, nextName, StringComparison.Ordinal)
                 || Math.Abs(_latitude - nextLat) > 0.001
                 || Math.Abs(_longitude - nextLon) > 0.001
-                || _useCelsius != useCelsius
-                || _refreshMinutes != nextRefresh;
+                || _useCelsius != useCelsius;
+            changed = locationOrUnitChanged || _refreshMinutes != nextRefresh;
 
             _locationName = nextName;
             _latitude = nextLat;
             _longitude = nextLon;
             _useCelsius = useCelsius;
             _refreshMinutes = nextRefresh;
+
+            if (locationOrUnitChanged)
+            {
+                _current = WeatherSnapshot.Empty;
+            }
         }
 
         if (changed && _started)
         {
             ScheduleTimer();
-            _ = RefreshAsync(force: true);
+            bool suspendedNow;
+            lock (_gate)
+            {
+                suspendedNow = _suspended;
+            }
+
+            if (!suspendedNow)
+            {
+                _ = RefreshAsync(force: true);
+            }
         }
     }
 
@@ -175,7 +198,7 @@ public sealed class OpenMeteoWeatherService : IWeatherService
         {
             // Ignore explicit cancellation.
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or UriFormatException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException or UriFormatException)
         {
             PublishError(existing, locationName, useCelsius, "Offline");
         }
@@ -201,35 +224,41 @@ public sealed class OpenMeteoWeatherService : IWeatherService
         JsonElement root = doc.RootElement;
         JsonElement cur = root.GetProperty("current");
 
-        float temp = cur.TryGetProperty("temperature_2m", out JsonElement tEl) ? tEl.GetSingle() : 0f;
-        float feels = cur.TryGetProperty("apparent_temperature", out JsonElement fEl) ? fEl.GetSingle() : temp;
-        int humidity = cur.TryGetProperty("relative_humidity_2m", out JsonElement hEl) ? hEl.GetInt32() : 0;
-        float wind = cur.TryGetProperty("wind_speed_10m", out JsonElement wEl) ? wEl.GetSingle() : 0f;
-        int code = cur.TryGetProperty("weather_code", out JsonElement cEl) ? cEl.GetInt32() : 0;
+        float temp = ReadSingle(cur, "temperature_2m", 0f);
+        float feels = ReadSingle(cur, "apparent_temperature", temp);
+        int humidity = ReadInt32(cur, "relative_humidity_2m", 0);
+        float wind = ReadSingle(cur, "wind_speed_10m", 0f);
+        int code = ReadInt32(cur, "weather_code", 0);
 
         List<WeatherForecastDay> days = [];
         if (root.TryGetProperty("daily", out JsonElement daily)
-            && daily.TryGetProperty("time", out JsonElement times)
-            && daily.TryGetProperty("weather_code", out JsonElement codes)
-            && daily.TryGetProperty("temperature_2m_min", out JsonElement mins)
-            && daily.TryGetProperty("temperature_2m_max", out JsonElement maxs))
+            && daily.TryGetProperty("time", out JsonElement times) && times.ValueKind == JsonValueKind.Array
+            && daily.TryGetProperty("weather_code", out JsonElement codes) && codes.ValueKind == JsonValueKind.Array
+            && daily.TryGetProperty("temperature_2m_min", out JsonElement mins) && mins.ValueKind == JsonValueKind.Array
+            && daily.TryGetProperty("temperature_2m_max", out JsonElement maxs) && maxs.ValueKind == JsonValueKind.Array)
         {
             int count = Math.Min(3, times.GetArrayLength());
             for (int i = 0; i < count; i++)
             {
-                string? rawDate = times[i].GetString();
+                string? rawDate = times[i].ValueKind == JsonValueKind.String ? times[i].GetString() : null;
                 DateOnly date = DateOnly.TryParse(rawDate, CultureInfo.InvariantCulture, out DateOnly parsedDate)
                     ? parsedDate
                     : DateOnly.FromDateTime(DateTime.Today.AddDays(i));
-                int dCode = i < codes.GetArrayLength() ? codes[i].GetInt32() : code;
-                float dMin = i < mins.GetArrayLength() ? mins[i].GetSingle() : temp;
-                float dMax = i < maxs.GetArrayLength() ? maxs[i].GetSingle() : temp;
+                int dCode = i < codes.GetArrayLength() && codes[i].ValueKind == JsonValueKind.Number ? codes[i].GetInt32() : code;
+                float dMin = i < mins.GetArrayLength() && mins[i].ValueKind == JsonValueKind.Number ? mins[i].GetSingle() : temp;
+                float dMax = i < maxs.GetArrayLength() && maxs[i].ValueKind == JsonValueKind.Number ? maxs[i].GetSingle() : temp;
                 days.Add(new WeatherForecastDay(date, dCode, dMin, dMax));
             }
         }
 
         return new WeatherSnapshot(true, locationName, temp, feels, humidity, wind, code, useCelsius, days, DateTimeOffset.UtcNow, null);
     }
+
+    private static float ReadSingle(JsonElement obj, string propertyName, float fallback) =>
+        obj.TryGetProperty(propertyName, out JsonElement el) && el.ValueKind == JsonValueKind.Number ? el.GetSingle() : fallback;
+
+    private static int ReadInt32(JsonElement obj, string propertyName, int fallback) =>
+        obj.TryGetProperty(propertyName, out JsonElement el) && el.ValueKind == JsonValueKind.Number ? el.GetInt32() : fallback;
 
     private void ScheduleTimer()
     {

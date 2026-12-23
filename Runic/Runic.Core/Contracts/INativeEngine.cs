@@ -50,7 +50,9 @@ public readonly record struct HardwareMetricsSnapshot(
     float? GpuUsagePercent,
     float? GpuTempCelsius,
     float? BatteryWatts,
-    DateTimeOffset SampledAtUtc);
+    DateTimeOffset SampledAtUtc,
+    float? GpuVramUsedGb = null,
+    float? GpuSharedUsedGb = null);
 
 public interface IHardwareSensorProvider : INativeEngine
 {

@@ -90,7 +90,9 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
     private readonly IWebDrawerService _service;
     private readonly string _tintMode;
     private readonly Action<IReadOnlyList<BookmarkEntry>>? _onBookmarksPersisted;
+    private const int MaxFaviconCacheEntries = 64;
     private readonly Dictionary<string, byte[]> _faviconBytesCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _faviconCacheOrder = new();
 
     private readonly List<(string Category, RectF Bounds)> _filterHits = [];
     private readonly List<TileHit> _tileHits = [];
@@ -368,6 +370,16 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
             byte[] bytes = File.ReadAllBytes(diskPath);
             if (bytes.Length > 0 && bytes.Length <= 65_536)
             {
+                if (!_faviconBytesCache.ContainsKey(diskPath))
+                {
+                    while (_faviconBytesCache.Count >= MaxFaviconCacheEntries && _faviconCacheOrder.TryDequeue(out string? evicted))
+                    {
+                        _ = _faviconBytesCache.Remove(evicted);
+                    }
+
+                    _faviconCacheOrder.Enqueue(diskPath);
+                }
+
                 _faviconBytesCache[diskPath] = bytes;
                 return bytes;
             }

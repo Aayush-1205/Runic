@@ -10,7 +10,7 @@ namespace Runic.Platform.Win32.Services;
 
 /// <summary>
 /// Low-overhead hardware telemetry sampler using GetSystemTimes, GlobalMemoryStatusEx,
-/// GetPerformanceInfo (cached RAM), GetIfTable2 (network throughput &amp; persistent totals),
+/// GetPerformanceInfo (cached RAM), NetworkInterface IPStatistics (network throughput &amp; persistent totals),
 /// DriveInfo (system disk), and the IHardwareSensorProvider seam for optional GPU / Temps.
 /// Timer runs strictly while unsuspended and visible.
 /// </summary>
@@ -216,6 +216,9 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                 }
                 else
                 {
+                    // Reset delta baselines on wake/resume so sleep intervals never cause throughput or CPU spikes.
+                    _hasCpuBaseline = false;
+                    _hasNetBaseline = false;
                     _ = _timer.Change(0, _sampleIntervalMs);
                 }
             }
@@ -258,7 +261,7 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
 
     public void SampleNow()
     {
-        if (_disposed)
+        if (_disposed || _suspended)
         {
             return;
         }
@@ -312,9 +315,9 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                     RamAvailableGb: mem.AvailableGb,
                     SwapUsedGb: mem.SwapUsedGb,
                     SwapTotalGb: mem.SwapTotalGb,
-                    GpuVramUsedGb: null,
+                    GpuVramUsedGb: _sensorProvider.IsAvailable ? extra.GpuVramUsedGb : null,
                     GpuVramTotalGb: gpuVramTotal,
-                    GpuSharedUsedGb: null,
+                    GpuSharedUsedGb: _sensorProvider.IsAvailable ? extra.GpuSharedUsedGb : null,
                     GpuSharedTotalGb: gpuSharedTotal,
                     NetworkInterfaceName: net.InterfaceName,
                     IsInternetConnected: net.IsConnected,
@@ -513,47 +516,39 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
 
         try
         {
-            nint tablePtr = 0;
-            uint err = NativeMethods.GetIfTable2(out tablePtr);
-            if (err != 0 || tablePtr == 0)
-            {
-                return new NetworkSample(0f, 0f, ifaceName, connected);
-            }
-
             ulong totalRx = 0;
             ulong totalTx = 0;
-            try
+            NetworkInterface[] nics = NetworkInterface.GetAllNetworkInterfaces();
+            for (int i = 0; i < nics.Length; i++)
             {
-                uint numEntries = (uint)Marshal.ReadInt32(tablePtr, 0);
-                // MIB_IF_TABLE2 starts with ULONG NumEntries + 4 bytes padding on 64-bit, then MIB_IF_ROW2 array.
-                int rowSize = 1352;
-                int arrayOffset = 8;
-                // Offsets in MIB_IF_ROW2 (Windows 10/11 x64): Type @ 1128, OperStatus @ 1152, InOctets @ 1200, OutOctets @ 1256.
-                for (uint i = 0; i < numEntries && i < 128; i++)
+                NetworkInterface nic = nics[i];
+                if (nic.OperationalStatus != OperationalStatus.Up
+                    || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
                 {
-                    nint rowPtr = tablePtr + arrayOffset + (int)(i * rowSize);
-                    uint ifType = (uint)Marshal.ReadInt32(rowPtr, 1128);
-                    // Skip loopback (24) and tunnel (131).
-                    if (ifType is 24 or 131)
-                    {
-                        continue;
-                    }
-
-                    int operStatus = Marshal.ReadInt32(rowPtr, 1152);
-                    if (operStatus != 1) // IfOperStatusUp
-                    {
-                        continue;
-                    }
-
-                    ulong rx = unchecked((ulong)Marshal.ReadInt64(rowPtr, 1200));
-                    ulong tx = unchecked((ulong)Marshal.ReadInt64(rowPtr, 1256));
-                    totalRx += rx;
-                    totalTx += tx;
+                    continue;
                 }
-            }
-            finally
-            {
-                NativeMethods.FreeMibTable(tablePtr);
+
+                try
+                {
+                    IPInterfaceStatistics stats = nic.GetIPStatistics();
+                    if (stats.BytesReceived > 0)
+                    {
+                        totalRx += (ulong)stats.BytesReceived;
+                    }
+
+                    if (stats.BytesSent > 0)
+                    {
+                        totalTx += (ulong)stats.BytesSent;
+                    }
+                }
+                catch (NetworkInformationException)
+                {
+                    // Skip adapters whose IP stats are transiently unavailable.
+                }
+                catch (PlatformNotSupportedException)
+                {
+                    // Skip unsupported virtual adapters.
+                }
             }
 
             lock (_gate)
@@ -600,11 +595,7 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                 return new NetworkSample(Math.Max(0f, downBps), Math.Max(0f, upBps), ifaceName, connected);
             }
         }
-        catch (DllNotFoundException)
-        {
-            return new NetworkSample(0f, 0f, ifaceName, connected);
-        }
-        catch (EntryPointNotFoundException)
+        catch (NetworkInformationException)
         {
             return new NetworkSample(0f, 0f, ifaceName, connected);
         }
@@ -961,11 +952,5 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         [LibraryImport("psapi.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static partial bool GetPerformanceInfo(out PERFORMANCE_INFORMATION pPerformanceInformation, uint cb);
-
-        [LibraryImport("iphlpapi.dll")]
-        internal static partial uint GetIfTable2(out nint table);
-
-        [LibraryImport("iphlpapi.dll")]
-        internal static partial void FreeMibTable(nint memory);
     }
 }

@@ -17,7 +17,9 @@ namespace Runic.Platform.Win32.Services;
 public sealed partial class Win32LocalServerService : ILocalServerService
 {
     private const int AfInet = 2;
+    private const int AfInet6 = 23;
     private const int TcpTableOwnerPidListener = 3;
+    private const int Tcp6RowOwnerPidSize = 56;
     private static readonly int[] DefaultPorts = [3000, 3001, 4200, 5000, 5173, 5174, 8000, 8080, 8443];
 
     private readonly Lock _gate = new();
@@ -170,7 +172,8 @@ public sealed partial class Win32LocalServerService : ILocalServerService
     private async Task<LocalServerInfo> ProbeSingleAsync(LocalServerInfo server)
     {
         string scheme = server.Port is 443 or 8443 ? "https" : "http";
-        string url = string.Create(CultureInfo.InvariantCulture, $"{scheme}://127.0.0.1:{server.Port}/");
+        string host = server.Address.Contains(':', StringComparison.Ordinal) ? "[::1]" : "127.0.0.1";
+        string url = string.Create(CultureInfo.InvariantCulture, $"{scheme}://{host}:{server.Port}/");
         try
         {
             using HttpRequestMessage headReq = new(HttpMethod.Head, url);
@@ -192,6 +195,10 @@ public sealed partial class Win32LocalServerService : ILocalServerService
             return server with { HttpStatusCode = null, StatusLabel = "Listening", ErrorDetail = ex.Message };
         }
         catch (TaskCanceledException)
+        {
+            return server with { HttpStatusCode = null, StatusLabel = "Listening", ErrorDetail = null };
+        }
+        catch (ObjectDisposedException)
         {
             return server with { HttpStatusCode = null, StatusLabel = "Listening", ErrorDetail = null };
         }
@@ -293,10 +300,17 @@ public sealed partial class Win32LocalServerService : ILocalServerService
 
     private static bool TryScanWithExtendedTcpTable(HashSet<int> allowed, Dictionary<int, (string Address, int Pid)> byPort)
     {
+        bool v4Ok = TryScanFamily(AfInet, allowed, byPort);
+        bool v6Ok = TryScanFamily(AfInet6, allowed, byPort);
+        return v4Ok || v6Ok;
+    }
+
+    private static bool TryScanFamily(int addressFamily, HashSet<int> allowed, Dictionary<int, (string Address, int Pid)> byPort)
+    {
         try
         {
             int size = 0;
-            _ = NativeMethods.GetExtendedTcpTable(0, ref size, true, AfInet, TcpTableOwnerPidListener, 0);
+            _ = NativeMethods.GetExtendedTcpTable(0, ref size, true, addressFamily, TcpTableOwnerPidListener, 0);
             if (size <= 0 || size > 4_194_304)
             {
                 return false;
@@ -305,7 +319,7 @@ public sealed partial class Win32LocalServerService : ILocalServerService
             nint buffer = Marshal.AllocHGlobal(size);
             try
             {
-                uint err = NativeMethods.GetExtendedTcpTable(buffer, ref size, true, AfInet, TcpTableOwnerPidListener, 0);
+                uint err = NativeMethods.GetExtendedTcpTable(buffer, ref size, true, addressFamily, TcpTableOwnerPidListener, 0);
                 if (err != 0)
                 {
                     return false;
@@ -313,18 +327,42 @@ public sealed partial class Win32LocalServerService : ILocalServerService
 
                 int count = Marshal.ReadInt32(buffer, 0);
                 int rowOffset = 4;
-                int rowSize = Marshal.SizeOf<TcpRowOwnerPid>();
-                for (int i = 0; i < count; i++)
-                {
-                    TcpRowOwnerPid row = Marshal.PtrToStructure<TcpRowOwnerPid>(buffer + rowOffset + (i * rowSize));
-                    int port = ((row.LocalPort & 0xFF) << 8) | ((row.LocalPort >> 8) & 0xFF);
-                    if (!allowed.Contains(port) || byPort.ContainsKey(port))
-                    {
-                        continue;
-                    }
 
-                    string addr = new IPAddress(row.LocalAddr).ToString();
-                    byPort[port] = (addr, (int)row.OwningPid);
+                if (addressFamily == AfInet)
+                {
+                    int rowSize = Marshal.SizeOf<TcpRowOwnerPid>();
+                    for (int i = 0; i < count; i++)
+                    {
+                        TcpRowOwnerPid row = Marshal.PtrToStructure<TcpRowOwnerPid>(buffer + rowOffset + (i * rowSize));
+                        int port = ((row.LocalPort & 0xFF) << 8) | ((row.LocalPort >> 8) & 0xFF);
+                        if (!allowed.Contains(port) || byPort.ContainsKey(port))
+                        {
+                            continue;
+                        }
+
+                        string addr = new IPAddress(row.LocalAddr).ToString();
+                        byPort[port] = (addr, (int)row.OwningPid);
+                    }
+                }
+                else
+                {
+                    // MIB_TCP6ROW_OWNER_PID: LocalAddr[16]@0, ScopeId@16, LocalPort@20, RemoteAddr[16]@24, RemoteScopeId@40, RemotePort@44, State@48, OwningPid@52.
+                    byte[] addrBytes = new byte[16];
+                    for (int i = 0; i < count; i++)
+                    {
+                        nint rowPtr = buffer + rowOffset + (i * Tcp6RowOwnerPidSize);
+                        int rawPort = Marshal.ReadInt32(rowPtr, 20);
+                        int port = ((rawPort & 0xFF) << 8) | ((rawPort >> 8) & 0xFF);
+                        if (!allowed.Contains(port) || byPort.ContainsKey(port))
+                        {
+                            continue;
+                        }
+
+                        Marshal.Copy(rowPtr, addrBytes, 0, 16);
+                        int pid = Marshal.ReadInt32(rowPtr, 52);
+                        string addr = new IPAddress(addrBytes).ToString();
+                        byPort[port] = (addr, pid);
+                    }
                 }
 
                 return true;

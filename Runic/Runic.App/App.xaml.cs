@@ -124,7 +124,7 @@ public partial class App : Application
         services.AddSingleton<GlobalHotkeyManager>();
         services.AddSingleton<IAudioSpectrumProvider, StubAudioSpectrumProvider>();
         services.AddSingleton<IScreenCaptureProvider, StubScreenCaptureProvider>();
-        services.AddSingleton<IHardwareSensorProvider, StubHardwareSensorProvider>();
+        services.AddSingleton<IHardwareSensorProvider, Win32HardwareSensorProvider>();
         services.AddSingleton<IFileConversionProvider, StubFileConversionProvider>();
 
         // Shared event-driven OS services

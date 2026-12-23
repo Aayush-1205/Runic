@@ -22,6 +22,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
     private const float CardGapDip = 8f;
     private const float EmptyHeightDip = 86f;
     private const long MaxThumbnailBytes = 524_288;
+    private const int MaxThumbnailCacheEntries = 32;
     private const int VkBack = 0x08;
     private const int VkEscape = 0x1B;
 
@@ -36,6 +37,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
     private readonly FileShelfSortMode _sortMode;
     private readonly Lock _thumbGate = new();
     private readonly Dictionary<string, byte[]?> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _thumbOrder = new();
     private readonly HashSet<string> _thumbInFlight = new(StringComparer.OrdinalIgnoreCase);
 
     private FileShelfFilterKind _activeFilter;
@@ -713,6 +715,16 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             lock (_thumbGate)
             {
                 _thumbInFlight.Remove(fullPath);
+                if (!_thumbCache.ContainsKey(fullPath))
+                {
+                    while (_thumbCache.Count >= MaxThumbnailCacheEntries && _thumbOrder.TryDequeue(out string? evicted))
+                    {
+                        _ = _thumbCache.Remove(evicted);
+                    }
+
+                    _thumbOrder.Enqueue(fullPath);
+                }
+
                 _thumbCache[fullPath] = loaded;
             }
 

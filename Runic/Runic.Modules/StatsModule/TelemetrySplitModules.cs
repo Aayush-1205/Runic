@@ -37,7 +37,6 @@ public sealed class CpuModule : IRunicModule, IPopoverModule
     {
         _context = context;
         _statsService.Changed += OnStatsChanged;
-        _statsService.SetSuspended(false);
     }
 
     public void OnSuspended() => _suspended = true;
@@ -168,7 +167,6 @@ public sealed class RamModule : IRunicModule, IPopoverModule
     {
         _context = context;
         _statsService.Changed += OnStatsChanged;
-        _statsService.SetSuspended(false);
     }
 
     public void OnSuspended() => _suspended = true;
@@ -301,7 +299,6 @@ public sealed class GpuModule : IRunicModule, IPopoverModule
     {
         _context = context;
         _statsService.Changed += OnStatsChanged;
-        _statsService.SetSuspended(false);
     }
 
     public void OnSuspended() => _suspended = true;
@@ -437,7 +434,6 @@ public sealed class TrafficModule : IRunicModule, IPopoverModule
     {
         _context = context;
         _statsService.Changed += OnStatsChanged;
-        _statsService.SetSuspended(false);
     }
 
     public void OnSuspended() => _suspended = true;

@@ -6,7 +6,7 @@ namespace Runic.Config.Schema;
 
 public sealed record RunicConfig
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
     public GeneralConfig General { get; init; } = new();
     public AppearanceConfig Appearance { get; init; } = new();
     public TypographyConfig Typography { get; init; } = new();

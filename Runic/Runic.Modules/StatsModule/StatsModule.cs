@@ -49,19 +49,16 @@ public sealed class StatsModule : IRunicModule, IPopoverModule
         _showGpu = ParseBool(context.Settings, "showGpu", true);
         _showNetwork = ParseBool(context.Settings, "showNetwork", true);
         _statsService.Changed += OnStatsChanged;
-        _statsService.SetSuspended(false);
     }
 
     public void OnSuspended()
     {
         _suspended = true;
-        _statsService.SetSuspended(true);
     }
 
     public void OnResumed()
     {
         _suspended = false;
-        _statsService.SetSuspended(false);
         _context?.RequestInvalidate();
     }
 

@@ -408,7 +408,7 @@ public sealed class FileWatchAiAgentStatusService : IAiAgentStatusService
         {
             try
             {
-                string json = File.ReadAllText(path);
+                string json = File.ReadAllText(path).TrimStart('\uFEFF');
                 using JsonDocument doc = JsonDocument.Parse(json);
                 JsonElement root = doc.RootElement;
                 DateTimeOffset now = DateTimeOffset.UtcNow;

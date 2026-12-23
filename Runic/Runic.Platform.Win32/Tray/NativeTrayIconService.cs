@@ -41,7 +41,7 @@ public sealed class NativeTrayIconService : ITrayIconService
     private uint _wmTaskbarCreated;
     private string _tooltip = "Runic";
     private bool _isPaused;
-    private BarAnchorMode _anchorMode = BarAnchorMode.FloatingPill;
+    private BarAnchorMode _anchorMode = BarAnchorMode.DockedAppBar;
     private bool _iconAdded;
     private bool _classRegistered;
     private bool _disposed;
@@ -223,7 +223,7 @@ public sealed class NativeTrayIconService : ITrayIconService
                 _isPaused ? MENU_ITEM_FLAGS.MF_CHECKED : MENU_ITEM_FLAGS.MF_UNCHECKED);
             AppendMenuString(
                 menu,
-                _anchorMode == BarAnchorMode.FloatingPill ? "Switch to Docked AppBar" : "Switch to Floating Pill",
+                _anchorMode == BarAnchorMode.FloatingPill ? "Reserve Top Space (Push Windows)" : "Float Over Windows",
                 MenuIdSwitchAnchorMode);
             AppendMenuString(menu, "Trigger Test Alert", MenuIdTriggerTestAlert);
             AppendMenuString(menu, "Test Popover", MenuIdTestPopover);

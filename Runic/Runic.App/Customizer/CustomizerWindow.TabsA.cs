@@ -158,7 +158,7 @@ public sealed partial class CustomizerWindow
         [
             (BarShapeMode.FloatingPill, "Floating Pill", "Centered glass capsule"),
             (BarShapeMode.TopNotch, "Top Notch", "Flush bezel ears"),
-            (BarShapeMode.DockedBar, "Docked Bar", "Full-width AppBar"),
+            (BarShapeMode.DockedBar, "Docked Bar", "Full-width edge bar"),
             (BarShapeMode.SegmentedIslands, "Segmented Islands", "Click-through gaps"),
         ];
 
@@ -199,7 +199,6 @@ public sealed partial class CustomizerWindow
                     General = cfg.General with
                     {
                         ShapeMode = mode,
-                        AnchorMode = mode == BarShapeMode.DockedBar ? BarAnchorMode.DockedAppBar : BarAnchorMode.FloatingPill,
                     },
                 });
                 RebuildLayoutTab();

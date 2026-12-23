@@ -121,7 +121,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
 
         _monitor = monitor;
 
-        if (_anchorMode == BarAnchorMode.DockedAppBar)
+        if (_anchorMode == BarAnchorMode.DockedAppBar && _visible)
         {
             RectI reserved = _appBarController.RegisterOrUpdateTopEdge(ToNint(_hwnd), _monitor, _thicknessPx);
             SetWindowBounds(reserved);
@@ -692,19 +692,6 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                         return new LRESULT(0);
                     }
 
-                    case AppBarController.AppBarCallbackMessage:
-                        if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)
-                        {
-                            RectI? updated = self._appBarController.HandlePositionChanged(ToNint(self._hwnd), self._monitor);
-                            if (updated.HasValue)
-                            {
-                                self.SetWindowBounds(updated.Value);
-                                self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
-                            }
-                        }
-
-                        return new LRESULT(0);
-
                     case PInvoke.WM_DISPLAYCHANGE:
                         self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.DisplayChanged, ToNint(hWnd)));
                         break;
@@ -747,8 +734,28 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                         break;
                     }
 
+                    case PInvoke.WM_DESTROY:
+                        self._appBarController.Unregister(ToNint(hWnd));
+                        break;
+
                     case PInvoke.WM_CLOSE:
                         return new LRESULT(0);
+                }
+
+                uint appBarMsg = AppBarController.AppBarCallbackMessage;
+                if (appBarMsg != 0 && msg == appBarMsg)
+                {
+                    if ((uint)wParam.Value == AppBarController.AbnPosChanged && self._anchorMode == BarAnchorMode.DockedAppBar)
+                    {
+                        RectI? updated = self._appBarController.HandlePositionChanged(ToNint(self._hwnd), self._monitor);
+                        if (updated.HasValue)
+                        {
+                            self.SetWindowBounds(updated.Value);
+                            self.SystemEvent?.Invoke(new OverlaySystemEvent(OverlaySystemEventKind.WorkAreaChanged, ToNint(hWnd)));
+                        }
+                    }
+
+                    return new LRESULT(0);
                 }
             }
         }

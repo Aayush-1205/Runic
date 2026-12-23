@@ -368,6 +368,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             {
                 BarHeightDip = Math.Clamp(cfg.General.BarHeightDip, 24f, 64f),
                 TopOffsetDip = Math.Clamp(cfg.General.TopOffsetDip, 0f, 64f),
+                BottomGapDip = Math.Clamp(cfg.General.BottomGapDip, 0f, 24f),
                 HorizontalPaddingDip = Math.Clamp(cfg.General.HorizontalPaddingDip, 0f, 64f),
                 ZoneGapDip = Math.Clamp(cfg.General.ZoneGapDip, 0f, 48f),
                 IslandGapDip = Math.Clamp(cfg.General.IslandGapDip, 4f, 32f),
@@ -826,7 +827,10 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 continue;
             }
 
-            if (string.Equals(id.Trim(), "runic.search", StringComparison.OrdinalIgnoreCase))
+            string trimmed = id.Trim();
+            if (string.Equals(trimmed, "runic.search", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "hello.rune", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "sample.hello", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

@@ -832,7 +832,6 @@
     { id:"runic.launcher", name:"Launcher", cat:"Developer, Shell & Plugins", zone:"left", def:false },
     { id:"runic.webdrawer", name:"Web Drawer", cat:"Developer, Shell & Plugins", zone:"left", def:false },
     { id:"runic.power", name:"Power", cat:"System & Core", zone:"left", def:false },
-    { id:"hello.rune", name:"Hello Rune", cat:"Developer, Shell & Plugins", zone:"left", def:false, ext:true },
 
     { id:"runic.media", name:"Media", cat:"Media", zone:"center", def:true },
     { id:"runic.timer", name:"Timer", cat:"Productivity", zone:"center", def:true },
@@ -929,10 +928,8 @@
     notifications: [
       { id:1, app:"Build", title:"Runic.sln compiled", body:"0 errors, 0 warnings · 14.2s", time:"2m ago" },
       { id:2, app:"Timer", title:"Focus session ready", body:"25 minute Pomodoro preset loaded", time:"9m ago" },
-      { id:3, app:"Plugin", title:"hello.rune detected", body:"Sample plugin available in plugins folder", time:"1h ago" },
     ],
     launcherPreset: "Coding",
-    helloClicks: 0,
     callSec: 74,
   };
 
@@ -1027,8 +1024,6 @@
         return `<div class="rune sub-eligible${active}" data-rune="${id}" title="Web Drawer">${ICONS.globe}</div>`;
       case "runic.power":
         return `<div class="rune sub-eligible${active}" data-rune="${id}" title="Power Actions">${ICONS.power}</div>`;
-      case "hello.rune":
-        return `<div class="rune sub-eligible${active}" data-rune="${id}" title="External sample plugin"><span style="width:6px;height:6px;border-radius:50%;background:var(--bar-accent)"></span><span class="tab">Hello · ${state.helloClicks}</span></div>`;
       case "runic.media":
         return `<div class="rune media-rune${state.mediaPlaying ? " is-playing" : ""}${active}" data-rune="${id}">
           <span class="media-art-mini"></span>
@@ -1111,11 +1106,6 @@
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         const id = el.dataset.rune;
-        if (id === "hello.rune") {
-          state.helloClicks++;
-          renderBar();
-          return;
-        }
         if (id === "runic.aiagent") {
           state.aiStatusIdx = (state.aiStatusIdx + 1) % AI_STATES.length;
           renderBar();

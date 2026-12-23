@@ -6,9 +6,9 @@ External Runes are pure `.NET 10` (`net10.0`) class libraries loaded dynamically
 
 ```text
 %APPDATA%\Runic\plugins\
-└── sample.hello\
+└── my.plugin\
     ├── plugin.json
-    ├── Runic.Plugin.HelloRune.dll
+    ├── MyCompany.RunicPlugin.dll
     └── (optional plugin-only dependencies)
 ```
 
@@ -40,23 +40,23 @@ External Runes are pure `.NET 10` (`net10.0`) class libraries loaded dynamically
 | `description` | `string?` | Optional helper text for toggles. |
 | `min`, `max`, `step` | `number?` | Optional bounds for `Int` / `Float` sliders. |
 
-## Build & Install the Sample Plugin (Windows 11)
+## Build & Install a Custom Plugin (Windows 11)
 
-From `Runic/`:
+Build your `net10.0` class library project referencing `Runic.Core` (with `<Private>false</Private>` and `<ExcludeAssets>runtime</ExcludeAssets>`):
 
 ```powershell
-dotnet build .\samples\Runic.Plugin.HelloRune\Runic.Plugin.HelloRune.csproj -c Debug -p:Platform=x64
+dotnet build .\MyCompany.RunicPlugin\MyCompany.RunicPlugin.csproj -c Debug -p:Platform=x64
 ```
 
-Copy the built folder contents into `%APPDATA%\Runic\plugins\sample.hello\`:
+Copy the built folder contents and your `plugin.json` into `%APPDATA%\Runic\plugins\my.plugin\`:
 
 ```powershell
-$dest = "$env:APPDATA\Runic\plugins\sample.hello"
+$dest = "$env:APPDATA\Runic\plugins\my.plugin"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Copy-Item ".\samples\Runic.Plugin.HelloRune\bin\x64\Debug\net10.0\*" $dest -Force
+Copy-Item ".\MyCompany.RunicPlugin\bin\x64\Debug\net10.0\*" $dest -Force
 ```
 
-Then open **Runic Customizer → Layout & Runes**, click **Rescan Plugins**, enable **Hello Rune**, and drag it into any zone!
+Then open **Runic Customizer → Layout & Runes**, click **Rescan Plugins**, enable your plugin, and drag it into any zone.
 
 ## Lifecycle & Safety Notes
 

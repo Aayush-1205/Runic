@@ -74,7 +74,8 @@ public static class ZoneLayoutEngine
         ReadOnlySpan<ZoneLayoutItem> items,
         IReadOnlyList<PillGroup>? leftGroups,
         IReadOnlyList<PillGroup>? centerGroups,
-        IReadOnlyList<PillGroup>? rightGroups)
+        IReadOnlyList<PillGroup>? rightGroups,
+        float topOffsetPx = -1f)
     {
         float dpi = Math.Max(0.5f, dpiScale);
         int width = Math.Max(1, surfaceWidthPx);
@@ -102,7 +103,8 @@ public static class ZoneLayoutEngine
                 items,
                 leftGroups,
                 centerGroups,
-                rightGroups);
+                rightGroups,
+                topOffsetPx);
         }
 
         float surfaceWidthDip = width / dpi;
@@ -128,7 +130,9 @@ public static class ZoneLayoutEngine
             : (width - pillWidthPx) * 0.5f;
         float pillY = shapeMode is BarShapeMode.DockedBar or BarShapeMode.TopNotch
             ? 0f
-            : Math.Max(0f, (height - pillHeightPx - shadowApronPx) * 0.5f);
+            : topOffsetPx >= 0f
+                ? Math.Clamp(topOffsetPx, 0f, Math.Max(0f, height - pillHeightPx))
+                : Math.Max(0f, (height - pillHeightPx - shadowApronPx) * 0.5f);
 
         RectF pillBoundsPx = new(pillX, pillY, pillWidthPx, pillHeightPx);
 
@@ -234,13 +238,16 @@ public static class ZoneLayoutEngine
         ReadOnlySpan<ZoneLayoutItem> items,
         IReadOnlyList<PillGroup>? leftGroups,
         IReadOnlyList<PillGroup>? centerGroups,
-        IReadOnlyList<PillGroup>? rightGroups)
+        IReadOnlyList<PillGroup>? rightGroups,
+        float topOffsetPx = -1f)
     {
         float padPx = padDip * dpi;
         float gapPx = zoneGapDip * dpi;
         float islandGapPx = islandGapDip * dpi;
         float marginPx = Math.Max(4f * dpi, 4f);
-        float pillY = Math.Max(0f, (height - pillHeightPx - shadowApronPx) * 0.5f);
+        float pillY = topOffsetPx >= 0f
+            ? Math.Clamp(topOffsetPx, 0f, Math.Max(0f, height - pillHeightPx))
+            : Math.Max(0f, (height - pillHeightPx - shadowApronPx) * 0.5f);
 
         List<PlacedZoneItem> placed = new(items.Length);
         List<IslandLayout> islands = [];

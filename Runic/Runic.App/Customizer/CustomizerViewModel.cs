@@ -310,9 +310,7 @@ internal sealed class CustomizerViewModel
     public static BarShapeMode GetEffectiveShapeMode(RunicConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        return config.General.AnchorMode == BarAnchorMode.DockedAppBar
-            ? BarShapeMode.DockedBar
-            : config.General.ShapeMode;
+        return config.General.ShapeMode;
     }
 
     public static string GetShapeDisplayName(BarShapeMode mode) => mode switch
@@ -341,7 +339,8 @@ internal sealed class CustomizerViewModel
         // General & Geometry
         AddIfDiff(c.General.ShapeMode != d.General.ShapeMode, "gen.shape", "Layout", "Bar Shape", $"{c.General.ShapeMode} -> {d.General.ShapeMode}",
             static (b, src) => b with { General = b.General with { ShapeMode = src.General.ShapeMode } });
-        AddIfDiff(c.General.AnchorMode != d.General.AnchorMode, "gen.anchor", "Behavior", "Anchor Mode", $"{c.General.AnchorMode} -> {d.General.AnchorMode}",
+        AddIfDiff(c.General.AnchorMode != d.General.AnchorMode, "gen.anchor", "Behavior", "Screen Space",
+            d.General.AnchorMode == BarAnchorMode.DockedAppBar ? "Reserve top space (push windows down)" : "Float over windows",
             static (b, src) => b with { General = b.General with { AnchorMode = src.General.AnchorMode } });
         AddIfDiff(c.General.MonitorTarget != d.General.MonitorTarget, "gen.monitor", "Behavior", "Monitor Target", $"{c.General.MonitorTarget} -> {d.General.MonitorTarget}",
             static (b, src) => b with { General = b.General with { MonitorTarget = src.General.MonitorTarget } });
@@ -362,6 +361,8 @@ internal sealed class CustomizerViewModel
             static (b, src) => b with { General = b.General with { BarHeightDip = src.General.BarHeightDip } });
         AddIfDiff(FloatDiff(c.General.TopOffsetDip, d.General.TopOffsetDip), "geo.top", "Layout", "Top Offset", $"{FormatFloat(c.General.TopOffsetDip)} -> {FormatFloat(d.General.TopOffsetDip)} dp",
             static (b, src) => b with { General = b.General with { TopOffsetDip = src.General.TopOffsetDip } });
+        AddIfDiff(FloatDiff(c.General.BottomGapDip, d.General.BottomGapDip), "geo.bgap", "Layout", "Bottom Gap", $"{FormatFloat(c.General.BottomGapDip)} -> {FormatFloat(d.General.BottomGapDip)} dp",
+            static (b, src) => b with { General = b.General with { BottomGapDip = src.General.BottomGapDip } });
         AddIfDiff(FloatDiff(c.General.HorizontalPaddingDip, d.General.HorizontalPaddingDip), "geo.pad", "Layout", "Horizontal Padding", $"{FormatFloat(c.General.HorizontalPaddingDip)} -> {FormatFloat(d.General.HorizontalPaddingDip)} dp",
             static (b, src) => b with { General = b.General with { HorizontalPaddingDip = src.General.HorizontalPaddingDip } });
         AddIfDiff(FloatDiff(c.General.IslandGapDip, d.General.IslandGapDip), "geo.igap", "Layout", "Island Gap", $"{FormatFloat(c.General.IslandGapDip)} -> {FormatFloat(d.General.IslandGapDip)} dp",
@@ -982,7 +983,6 @@ internal sealed class CustomizerViewModel
             {
                 General = cfg.General with
                 {
-                    AnchorMode = preset.ShapeMode == BarShapeMode.DockedBar ? BarAnchorMode.DockedAppBar : BarAnchorMode.FloatingPill,
                     ShapeMode = preset.ShapeMode,
                 },
                 Layout = LayoutPresetCatalog.ApplyPreset(cfg.Layout, preset),
@@ -1029,7 +1029,6 @@ internal sealed class CustomizerViewModel
             {
                 General = cfg.General with
                 {
-                    AnchorMode = preset.ShapeMode == BarShapeMode.DockedBar ? BarAnchorMode.DockedAppBar : BarAnchorMode.FloatingPill,
                     ShapeMode = preset.ShapeMode,
                 },
                 Layout = cfg.Layout with

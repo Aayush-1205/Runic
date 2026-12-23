@@ -20,7 +20,7 @@ public sealed record RunicConfig
 public sealed record GeneralConfig
 {
     [JsonConverter(typeof(JsonStringEnumConverter<BarAnchorMode>))]
-    public BarAnchorMode AnchorMode { get; init; } = BarAnchorMode.FloatingPill;
+    public BarAnchorMode AnchorMode { get; init; } = BarAnchorMode.DockedAppBar;
 
     [JsonConverter(typeof(JsonStringEnumConverter<BarShapeMode>))]
     public BarShapeMode ShapeMode { get; init; } = BarShapeMode.FloatingPill;
@@ -30,6 +30,7 @@ public sealed record GeneralConfig
 
     public float BarHeightDip { get; init; } = 34f;
     public float TopOffsetDip { get; init; } = 8f;
+    public float BottomGapDip { get; init; } = 4f;
     public float HorizontalPaddingDip { get; init; } = 16f;
     public float ZoneGapDip { get; init; } = 12f;
     public float IslandGapDip { get; init; } = 10f;

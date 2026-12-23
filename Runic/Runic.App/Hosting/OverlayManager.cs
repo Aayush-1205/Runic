@@ -1457,6 +1457,7 @@ public sealed class OverlayManager : IDisposable
             if (instance.IsVisible != shouldShow)
             {
                 instance.IsVisible = shouldShow;
+                ConfigureWindowBounds(instance, config);
                 instance.Window.SetVisibility(shouldShow, allowFocus: false);
 
                 if (shouldShow)
@@ -1602,9 +1603,10 @@ public sealed class OverlayManager : IDisposable
             moduleMap[hosted.Module.Id] = hosted.Module;
         }
 
-        BarShapeMode shapeMode = _activeAnchorMode == BarAnchorMode.DockedAppBar
-            ? BarShapeMode.DockedBar
-            : config.General.ShapeMode;
+        BarShapeMode shapeMode = config.General.ShapeMode;
+        float topOffsetPx = ShouldReserveAppBar(instance, config) && shapeMode is BarShapeMode.FloatingPill or BarShapeMode.SegmentedIslands
+            ? Math.Max(0f, config.General.TopOffsetDip * dpi)
+            : -1f;
         IReadOnlyList<PillGroup> leftGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Left);
         IReadOnlyList<PillGroup> centerGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Center);
         IReadOnlyList<PillGroup> rightGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Right);
@@ -1689,7 +1691,8 @@ public sealed class OverlayManager : IDisposable
                         module.Render(renderContext, item.BoundsPx);
                     }
                 }
-            });
+            },
+            topOffsetPx);
 
         instance.LastPillHitRect = frameResult.HitRectPx;
         instance.LastIslandHitRects = frameResult.HitRectsPx ?? (frameResult.HitRectPx.IsEmpty ? [] : [frameResult.HitRectPx]);
@@ -2056,24 +2059,51 @@ public sealed class OverlayManager : IDisposable
         }
     }
 
+    private bool ShouldReserveAppBar(OverlayInstance instance, RunicConfig config)
+    {
+        if (_activeAnchorMode != BarAnchorMode.DockedAppBar)
+        {
+            return false;
+        }
+
+        if (config.General.OledHoverOnly.Enabled
+            || _isPaused
+            || _isWakeSettling
+            || _powerState.IsSessionLocked
+            || _powerState.IsSystemSuspended
+            || (config.General.PauseOnBatterySaver && _powerState.IsBatterySaverActive))
+        {
+            return false;
+        }
+
+        bool hiddenByFullscreen =
+            config.General.HideInFullscreen
+            && _fullscreenState.IsFullscreen
+            && (_fullscreenState.MonitorHandle == 0 || _fullscreenState.MonitorHandle == instance.Monitor.Handle);
+
+        return !hiddenByFullscreen;
+    }
+
     private void ConfigureWindowBounds(OverlayInstance instance, RunicConfig config)
     {
         MonitorSnapshot monitor = instance.Monitor;
         float dpi = monitor.DpiScale;
-        BarShapeMode shapeMode = _activeAnchorMode == BarAnchorMode.DockedAppBar
-            ? BarShapeMode.DockedBar
-            : config.General.ShapeMode;
+        BarShapeMode shapeMode = config.General.ShapeMode;
         int barHeightPx = Math.Max(24, (int)Math.Round(config.General.BarHeightDip * dpi));
-        int topOffsetPx = shapeMode == BarShapeMode.TopNotch
+        int topOffsetPx = shapeMode is BarShapeMode.TopNotch or BarShapeMode.DockedBar
             ? 0
             : Math.Max(0, (int)Math.Round(config.General.TopOffsetDip * dpi));
+        int bottomGapPx = shapeMode == BarShapeMode.DockedBar
+            ? 0
+            : Math.Max(0, (int)Math.Round(config.General.BottomGapDip * dpi));
         int shadowPadPx = shapeMode is BarShapeMode.FloatingPill or BarShapeMode.SegmentedIslands
             ? Math.Max(4, (int)Math.Round(8f * dpi))
             : 0;
 
-        if (_activeAnchorMode == BarAnchorMode.DockedAppBar || shapeMode == BarShapeMode.DockedBar)
+        if (ShouldReserveAppBar(instance, config))
         {
-            instance.Window.ConfigureMode(BarAnchorMode.DockedAppBar, barHeightPx);
+            int reservedHeightPx = topOffsetPx + barHeightPx + bottomGapPx;
+            instance.Window.ConfigureMode(BarAnchorMode.DockedAppBar, reservedHeightPx);
         }
         else
         {

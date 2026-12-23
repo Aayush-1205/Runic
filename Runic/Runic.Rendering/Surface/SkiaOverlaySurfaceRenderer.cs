@@ -88,7 +88,8 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
         IReadOnlyList<PillGroup>? leftGroups,
         IReadOnlyList<PillGroup>? centerGroups,
         IReadOnlyList<PillGroup>? rightGroups,
-        Action<SKCanvas, ZoneLayoutResult, float>? drawContent)
+        Action<SKCanvas, ZoneLayoutResult, float>? drawContent,
+        float topOffsetPx = -1f)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(surface);
@@ -113,7 +114,8 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
             items,
             leftGroups,
             centerGroups,
-            rightGroups);
+            rightGroups,
+            topOffsetPx);
 
         using SKCanvas canvas = new(_bitmap!);
         canvas.Clear(SKColors.Transparent);

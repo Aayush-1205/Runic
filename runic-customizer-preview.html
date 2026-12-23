@@ -2105,11 +2105,6 @@
         { k: 'showRam', label: 'Show RAM on hover', desc: 'Reveal current working set memory.', type: 'toggle' },
         { k: 'showFps', label: 'Show FPS on hover', desc: 'Reveal live scheduler frame rate.', type: 'toggle' },
       ] },
-    { id: 'hello.rune', name: 'Hello Rune Sample', cat: 'Plugins', color: '#9333ea', icon: 'plugin', external: true, version: '1.0.0', desc: 'External sample plugin discovered in your plugins folder.', defaultZone: 'left', sample: 'Hello',
-      schema: [
-        { k: 'greeting', label: 'Greeting label', desc: 'Custom text rendered on the bar.', type: 'text' },
-        { k: 'showPulse', label: 'Accent pulse dot', desc: 'Draw a soft accent dot beside the label.', type: 'toggle' },
-      ] },
   ];
 
   const NAV_TABS = [
@@ -2153,7 +2148,6 @@
         'runic.launcher': false,
         'runic.power': false,
         'debug.status': false,
-        'hello.rune': false,
       },
       layout: {
         left: ['runic.stats'],
@@ -2241,7 +2235,6 @@
         'runic.launcher': { activePreset: 'Coding' },
         'runic.power': { showHibernate: true, showSignOut: true },
         'debug.status': { showRam: true, showFps: true },
-        'hello.rune': { greeting: 'Hello, Runic!', showPulse: true },
       },
     };
   }
@@ -3983,7 +3976,7 @@
     const openPlug = document.getElementById('btnOpenPlugins');
     if (openPlug) openPlug.addEventListener('click', () => showToast('Would open %APPDATA%\\Runic\\plugins'));
     const rescanPlug = document.getElementById('btnRescanPlugins');
-    if (rescanPlug) rescanPlug.addEventListener('click', () => showToast('Rescanned plugins: 1 external plugin found (hello.rune)'));
+    if (rescanPlug) rescanPlug.addEventListener('click', () => showToast('Rescanned plugins: 0 external plugins found'));
 
     bindModuleSettingInputs(main);
 

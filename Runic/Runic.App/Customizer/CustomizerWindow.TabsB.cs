@@ -290,8 +290,8 @@ public sealed partial class CustomizerWindow
         Border placeCard = BuildCard(out StackPanel placeBody, marginBottom: 0);
         placeBody.Children.Add(BuildCardHeading("Windowing & Placement"));
         placeBody.Children.Add(BuildSegmentedRow(
-            "Anchor mode",
-            [("Floating Overlay", "FloatingPill"), ("Docked AppBar", "DockedAppBar")],
+            "Screen space",
+            [("Reserve Top Space", "DockedAppBar"), ("Float Over Windows", "FloatingPill")],
             d.General.AnchorMode.ToString(),
             val =>
             {
@@ -300,6 +300,23 @@ public sealed partial class CustomizerWindow
                     _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { AnchorMode = mode } });
                 }
             }));
+        placeBody.Children.Add(new TextBlock
+        {
+            Text = "When reserving top space, maximized windows (Chrome, VS Code, Explorer) start cleanly below Runic while keeping your chosen bar shape.",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            Margin = new Thickness(0, -2, 0, 8),
+        });
+        placeBody.Children.Add(BuildSliderRow(
+            "Bottom gap (reserved strip)",
+            d.General.BottomGapDip,
+            0,
+            16,
+            1,
+            " dp",
+            true,
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { BottomGapDip = (float)v } })));
         placeBody.Children.Add(BuildSegmentedRow(
             "Monitor target",
             [("Primary", "Primary"), ("All Monitors", "AllMonitors"), ("Cursor Display", "CursorMonitor")],

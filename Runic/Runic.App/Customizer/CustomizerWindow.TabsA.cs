@@ -385,8 +385,19 @@ public sealed partial class CustomizerWindow
         geoBody.Children.Add(BuildSliderRow("Plugin spacing", d.General.ItemGapDip, 0, 24, 1, " dp", true,
             v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { ItemGapDip = (float)v } })));
 
-        geoBody.Children.Add(BuildToggleRow("Show zone separators (|)", "Draw subtle vertical hairline dividers between Left, Center, and Right zones.", d.General.ShowZoneSeparators,
-            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { ShowZoneSeparators = v } })));
+        FrameworkElement sepRow = BuildToggleRow("Show zone separators (|)", "Draw subtle vertical hairline dividers between Left, Center, and Right zones.", d.General.ShowZoneSeparators,
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { ShowZoneSeparators = v } }));
+        if (shape == BarShapeMode.SegmentedIslands)
+        {
+            sepRow.IsEnabled = false;
+            sepRow.Opacity = 0.48;
+            geoBody.Children.Add(sepRow);
+            geoBody.Children.Add(BuildInlineNoticeBadge("Not needed in Segmented Islands — zones are already separated by Island gap."));
+        }
+        else
+        {
+            geoBody.Children.Add(sepRow);
+        }
 
         if (shape == BarShapeMode.TopNotch)
         {

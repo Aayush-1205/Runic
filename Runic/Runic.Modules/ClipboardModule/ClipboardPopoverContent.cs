@@ -95,6 +95,25 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
     private DateTimeOffset _copiedExpiresUtc;
     private bool _disposed;
 
+    // Lightweight render-frame caches to avoid repeated list scans and word wrapping during hover/scroll.
+    private int _cachedHistoryCount = -1;
+    private Guid _cachedFirstId;
+    private Guid _cachedLastId;
+    private FilterKind _cachedFilterKind;
+    private string _cachedFilterQuery = string.Empty;
+    private List<ClipboardEntry> _cachedFiltered = [];
+    private int _cachedCountHistoryCount = -1;
+    private Guid _cachedCountFirstId;
+    private Guid _cachedCountLastId;
+    private readonly int[] _cachedFilterCounts = new int[7];
+
+    private Guid _cachedWrapEntryId;
+    private int _cachedWrapWidthPx;
+    private int _cachedWrapFontTenths;
+    private bool _cachedWrapMono;
+    private int _cachedWrapTextLength;
+    private List<string> _cachedWrappedLines = [];
+
     public string Id => ClipboardModule.PopoverId;
 
     public float? PreferredMaxWidthDip =>
@@ -337,10 +356,11 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
             chipFont,
             600);
 
+        EnsureFilterCountsCached(allHistory);
         for (int i = 0; i < FilterDefs.Length; i++)
         {
             (FilterKind kind, string label) = FilterDefs[i];
-            int count = kind == FilterKind.All ? allHistory.Count : CountByFilter(allHistory, kind);
+            int count = kind == FilterKind.All ? allHistory.Count : _cachedFilterCounts[(int)kind];
             string display = count > 0 && kind != FilterKind.All
                 ? string.Create(CultureInfo.InvariantCulture, $"{label} {count}")
                 : label;
@@ -919,7 +939,28 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
         float gutterW = _monoMode ? 24f * dpi : 0f;
         float wrapW = Math.Max(40f * dpi, textBox.Width - (padX * 2f) - gutterW);
 
-        List<string> wrappedLines = WrapMultilineText(context, fullText, wrapW, textFont, 400, 140);
+        int wrapWidthKey = (int)MathF.Round(wrapW);
+        int fontKey = (int)MathF.Round(textFont * 10f);
+        List<string> wrappedLines;
+        if (_cachedWrapEntryId == entry.Id
+            && _cachedWrapWidthPx == wrapWidthKey
+            && _cachedWrapFontTenths == fontKey
+            && _cachedWrapMono == _monoMode
+            && _cachedWrapTextLength == fullText.Length)
+        {
+            wrappedLines = _cachedWrappedLines;
+        }
+        else
+        {
+            wrappedLines = WrapMultilineText(context, fullText, wrapW, textFont, 400, 140);
+            _cachedWrapEntryId = entry.Id;
+            _cachedWrapWidthPx = wrapWidthKey;
+            _cachedWrapFontTenths = fontKey;
+            _cachedWrapMono = _monoMode;
+            _cachedWrapTextLength = fullText.Length;
+            _cachedWrappedLines = wrappedLines;
+        }
+
         int visibleLines = Math.Max(1, (int)((textBox.Height - (padY * 2f)) / lineH));
         _previewTextMaxScrollLine = Math.Max(0, wrappedLines.Count - visibleLines);
         _previewTextScrollLine = Math.Clamp(_previewTextScrollLine, 0, _previewTextMaxScrollLine);
@@ -977,7 +1018,7 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
 
         if (entry.Kind == ClipboardEntryKind.Image && entry.ImageBytes is { Length: > 0 })
         {
-            context.DrawImageRounded($"clip:{entry.Id:N}", entry.ImageBytes, rect, radius, 1f);
+            context.DrawImageRounded($"clipthumb:{entry.Id:N}", entry.ImageBytes, rect, radius, 1f);
             context.DrawRoundedRectStroke(rect, radius, Math.Max(1f, dpi), tokens.BorderColorHex, 0.24f);
             return;
         }
@@ -1546,10 +1587,50 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
         return filtered[0];
     }
 
+    private void EnsureFilterCountsCached(IReadOnlyList<ClipboardEntry> all)
+    {
+        Guid firstId = all.Count > 0 ? all[0].Id : Guid.Empty;
+        Guid lastId = all.Count > 0 ? all[^1].Id : Guid.Empty;
+        if (_cachedCountHistoryCount == all.Count && _cachedCountFirstId == firstId && _cachedCountLastId == lastId)
+        {
+            return;
+        }
+
+        Array.Clear(_cachedFilterCounts, 0, _cachedFilterCounts.Length);
+        for (int i = 0; i < all.Count; i++)
+        {
+            ClipboardEntry entry = all[i];
+            for (int f = 1; f < FilterDefs.Length; f++)
+            {
+                FilterKind kind = FilterDefs[f].Kind;
+                if ((int)kind < _cachedFilterCounts.Length && MatchesFilter(entry, kind))
+                {
+                    _cachedFilterCounts[(int)kind]++;
+                }
+            }
+        }
+
+        _cachedCountHistoryCount = all.Count;
+        _cachedCountFirstId = firstId;
+        _cachedCountLastId = lastId;
+    }
+
     private List<ClipboardEntry> GetFilteredEntries(IReadOnlyList<ClipboardEntry> all)
     {
-        List<ClipboardEntry> result = new(all.Count);
+        Guid firstId = all.Count > 0 ? all[0].Id : Guid.Empty;
+        Guid lastId = all.Count > 0 ? all[^1].Id : Guid.Empty;
         string q = _searchQuery.Trim();
+
+        if (_cachedHistoryCount == all.Count
+            && _cachedFirstId == firstId
+            && _cachedLastId == lastId
+            && _cachedFilterKind == _activeFilter
+            && string.Equals(_cachedFilterQuery, q, StringComparison.Ordinal))
+        {
+            return _cachedFiltered;
+        }
+
+        List<ClipboardEntry> result = new(all.Count);
         for (int i = 0; i < all.Count; i++)
         {
             ClipboardEntry e = all[i];
@@ -1566,21 +1647,13 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
             result.Add(e);
         }
 
+        _cachedHistoryCount = all.Count;
+        _cachedFirstId = firstId;
+        _cachedLastId = lastId;
+        _cachedFilterKind = _activeFilter;
+        _cachedFilterQuery = q;
+        _cachedFiltered = result;
         return result;
-    }
-
-    private static int CountByFilter(IReadOnlyList<ClipboardEntry> all, FilterKind filter)
-    {
-        int count = 0;
-        for (int i = 0; i < all.Count; i++)
-        {
-            if (MatchesFilter(all[i], filter))
-            {
-                count++;
-            }
-        }
-
-        return count;
     }
 
     private static bool MatchesFilter(ClipboardEntry entry, FilterKind filter) => filter switch

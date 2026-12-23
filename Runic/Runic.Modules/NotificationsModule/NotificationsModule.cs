@@ -202,11 +202,21 @@ public sealed class NotificationsPopoverContent : IPopoverContent
 
         if (items.Count == 0)
         {
-            RectF emptyRect = new(contentBoundsPx.X, y + (6f * dpi), contentBoundsPx.Width, 56f * dpi);
+            string syncStatus = _inbox.WindowsSyncStatus;
+            bool hasStatus = !string.IsNullOrWhiteSpace(syncStatus);
+            RectF emptyRect = new(contentBoundsPx.X, y + (6f * dpi), contentBoundsPx.Width, (hasStatus ? 68f : 56f) * dpi);
             context.DrawRoundedRect(emptyRect, 10f * dpi, tokens.BorderColorHex, 0.07f);
             const string msg = "All caught up";
             float mw = context.MeasureTextWidth(msg, font, 500, false);
-            context.DrawText(msg, emptyRect.X + ((emptyRect.Width - mw) * 0.5f), emptyRect.Y + (28f * dpi), tokens.TextSecondaryHex, 0.72f, font, 500, false);
+            context.DrawText(msg, emptyRect.X + ((emptyRect.Width - mw) * 0.5f), emptyRect.Y + ((hasStatus ? 24f : 28f) * dpi), tokens.TextSecondaryHex, 0.72f, font, 500, false);
+            if (hasStatus)
+            {
+                float sFs = Math.Max(8.5f, font - 2.6f);
+                string clipped = ClipText(context, syncStatus, emptyRect.Width - (20f * dpi), sFs, 500);
+                float sw = context.MeasureTextWidth(clipped, sFs, 500, false);
+                context.DrawText(clipped, emptyRect.X + ((emptyRect.Width - sw) * 0.5f), emptyRect.Y + (46f * dpi), tokens.TextSecondaryHex, 0.58f, sFs, 500, false);
+            }
+
             return;
         }
 
@@ -317,12 +327,18 @@ public sealed class NotificationsPopoverContent : IPopoverContent
             drawn++;
         }
 
-        // Status footer: "1–3 of 5, scroll for more" + Clear all
+        // Status footer: "1–3 of 5, scroll for more" + Windows sync hint + Clear all
         int first = _scrollIndex + 1;
         int last = _scrollIndex + drawn;
         string footerLabel = last < items.Count || _scrollIndex > 0
             ? string.Create(CultureInfo.InvariantCulture, $"{first}–{last} of {items.Count}, scroll for more")
             : string.Create(CultureInfo.InvariantCulture, $"{items.Count} notification{(items.Count == 1 ? string.Empty : "s")}");
+        string syncHint = _inbox.WindowsSyncStatus;
+        if (!string.IsNullOrWhiteSpace(syncHint) && last >= items.Count && _scrollIndex == 0)
+        {
+            footerLabel = string.Concat(footerLabel, " · ", syncHint.Contains("Synced", StringComparison.OrdinalIgnoreCase) ? "Win synced" : "Local only");
+        }
+
         float fy = contentBoundsPx.Bottom - (11f * dpi);
         context.DrawText(footerLabel, contentBoundsPx.X + (2f * dpi), fy, tokens.TextSecondaryHex, 0.65f, Math.Max(8.5f, font - 2.6f), 500, true);
 

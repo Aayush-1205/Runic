@@ -259,11 +259,13 @@ public interface INotificationInboxService : IDisposable
     IReadOnlyList<InboxNotification> Items { get; }
     int UnreadCount { get; }
     int MaxItems { get; set; }
+    string WindowsSyncStatus => string.Empty;
     event EventHandler<IReadOnlyList<InboxNotification>>? Changed;
     event Action<InboxNotification>? SnoozeExpired;
 
     void Start();
     void SetSuspended(bool suspended);
+    void RequestWindowsSync() { }
     void Add(string title, string? subtitle, AlertPriority priority, string source = "Runic");
     void MarkRead(Guid id) { }
     void MarkAllRead();

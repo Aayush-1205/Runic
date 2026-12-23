@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.NetworkInformation;
@@ -18,7 +19,10 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
 {
     private const int HistoryCapacity = 48;
     private const long NetMetaRefreshIntervalMs = 10_000;
+    private const long DiskRefreshIntervalMs = 30_000;
     private const long PersistIntervalMs = 30_000;
+    private static readonly uint s_memoryStatusSize = (uint)Marshal.SizeOf<MEMORYSTATUSEX>();
+    private static readonly uint s_perfInfoSize = (uint)Marshal.SizeOf<PERFORMANCE_INFORMATION>();
 
     private readonly Lock _gate = new();
     private readonly IHardwareSensorProvider _sensorProvider;
@@ -49,12 +53,21 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
 
     private ulong _prevNetRx;
     private ulong _prevNetTx;
-    private long _prevNetTicks;
+    private long _prevNetTimestamp;
     private bool _hasNetBaseline;
 
     private string _activeInterfaceName = "Auto";
     private bool _isInternetConnected = true;
     private long _lastNetMetaTicks = -NetMetaRefreshIntervalMs;
+
+    private bool _sampleCpuRam = true;
+    private bool _sampleGpu = true;
+    private bool _sampleNetwork = true;
+    private bool _sampleDisk = true;
+
+    private float _cachedDiskUsedPct;
+    private float _cachedDiskFreeGb;
+    private long _lastDiskSampleTicks = -DiskRefreshIntervalMs;
 
     private string _todayDateKey = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     private ulong _sessionRxBytes;
@@ -230,6 +243,27 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         }
     }
 
+    public void SetSamplingDemand(bool sampleCpuRam, bool sampleGpu, bool sampleNetwork, bool sampleDisk)
+    {
+        lock (_gate)
+        {
+            if (sampleCpuRam && !_sampleCpuRam)
+            {
+                _hasCpuBaseline = false;
+            }
+
+            if (sampleNetwork && !_sampleNetwork)
+            {
+                _hasNetBaseline = false;
+            }
+
+            _sampleCpuRam = sampleCpuRam;
+            _sampleGpu = sampleGpu;
+            _sampleNetwork = sampleNetwork;
+            _sampleDisk = sampleDisk;
+        }
+    }
+
     public void ResetTrafficTotals()
     {
         SystemStatsSnapshot updated;
@@ -268,19 +302,49 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
 
         try
         {
-            float cpuPct = SampleCpuPercent();
-            float cpuFreqMhz = ReadCpuCurrentMhz(_cpuMaxFreqMhz, cpuPct);
-            MemorySample mem = SampleMemory();
-            (float diskUsedPct, float diskFreeGb) = SampleSystemDisk();
-            NetworkSample net = SampleNetwork();
+            bool sampleCpuRam;
+            bool sampleGpu;
+            bool sampleNetwork;
+            bool sampleDisk;
+            SystemStatsSnapshot prev;
+            lock (_gate)
+            {
+                sampleCpuRam = _sampleCpuRam;
+                sampleGpu = _sampleGpu;
+                sampleNetwork = _sampleNetwork;
+                sampleDisk = _sampleDisk;
+                prev = _current;
+            }
 
-            HardwareMetricsSnapshot extra = _sensorProvider.IsAvailable
+            if (!sampleCpuRam && !sampleGpu && !sampleNetwork && !sampleDisk)
+            {
+                return;
+            }
+
+            float cpuPct = sampleCpuRam ? SampleCpuPercent() : prev.CpuPercent;
+            float cpuFreqMhz = sampleCpuRam ? ReadCpuCurrentMhz(_cpuMaxFreqMhz, _logicalCores) : prev.CpuFreqMhz;
+            MemorySample mem = sampleCpuRam
+                ? SampleMemory()
+                : new MemorySample(prev.RamPercent, prev.RamUsedGb, prev.RamTotalGb, prev.RamCachedGb, prev.RamAvailableGb, prev.SwapUsedGb, prev.SwapTotalGb);
+            (float diskUsedPct, float diskFreeGb) = sampleDisk
+                ? SampleSystemDiskCached()
+                : (prev.DiskUsedPercent, prev.DiskFreeGb);
+            NetworkSample net = sampleNetwork
+                ? SampleNetwork()
+                : new NetworkSample(prev.NetDownBps, prev.NetUpBps, prev.NetworkInterfaceName, prev.IsInternetConnected);
+
+            bool hasGpuSample = sampleGpu && _sensorProvider.IsAvailable;
+            HardwareMetricsSnapshot extra = hasGpuSample
                 ? _sensorProvider.GetLatestSnapshot()
                 : default;
 
-            float? gpuPct = _sensorProvider.IsAvailable ? extra.GpuUsagePercent : null;
+            float? gpuPct = sampleGpu ? (hasGpuSample ? extra.GpuUsagePercent : null) : prev.GpuPercent;
+            float? gpuTemp = sampleGpu ? (hasGpuSample ? extra.GpuTempCelsius : null) : prev.GpuTempCelsius;
+            float? cpuTemp = sampleGpu ? (hasGpuSample ? extra.CpuTempCelsius : null) : prev.CpuTempCelsius;
+            float? gpuVramUsed = sampleGpu ? (hasGpuSample ? extra.GpuVramUsedGb : null) : prev.GpuVramUsedGb;
+            float? gpuSharedUsed = sampleGpu ? (hasGpuSample ? extra.GpuSharedUsedGb : null) : prev.GpuSharedUsedGb;
             float? gpuVramTotal = _gpuVramTotalGb;
-            float? gpuSharedTotal = mem.TotalGb > 0f ? MathF.Round(mem.TotalGb * 0.5f, 1) : null;
+            float? gpuSharedTotal = mem.TotalGb > 0f ? MathF.Round(mem.TotalGb * 0.5f, 1) : prev.GpuSharedTotalGb;
 
             bool shouldPersist = false;
             SystemStatsSnapshot next;
@@ -304,8 +368,8 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                     net.DownBps,
                     net.UpBps,
                     gpuPct,
-                    _sensorProvider.IsAvailable ? extra.CpuTempCelsius : null,
-                    _sensorProvider.IsAvailable ? extra.GpuTempCelsius : null,
+                    cpuTemp,
+                    gpuTemp,
                     DateTimeOffset.UtcNow,
                     CpuFreqMhz: cpuFreqMhz,
                     CpuMaxFreqMhz: _cpuMaxFreqMhz,
@@ -315,9 +379,9 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                     RamAvailableGb: mem.AvailableGb,
                     SwapUsedGb: mem.SwapUsedGb,
                     SwapTotalGb: mem.SwapTotalGb,
-                    GpuVramUsedGb: _sensorProvider.IsAvailable ? extra.GpuVramUsedGb : null,
+                    GpuVramUsedGb: gpuVramUsed,
                     GpuVramTotalGb: gpuVramTotal,
-                    GpuSharedUsedGb: _sensorProvider.IsAvailable ? extra.GpuSharedUsedGb : null,
+                    GpuSharedUsedGb: gpuSharedUsed,
                     GpuSharedTotalGb: gpuSharedTotal,
                     NetworkInterfaceName: net.InterfaceName,
                     IsInternetConnected: net.IsConnected,
@@ -330,11 +394,22 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                     AllTimeTxBytes: _allTimeTxBytes);
 
                 _current = next;
-                PushHistory(_cpuHistory, cpuPct);
-                PushHistory(_ramHistory, mem.Percent);
-                PushHistory(_gpuHistory, gpuPct ?? 0f);
-                PushHistory(_netDownHistory, net.DownBps);
-                PushHistory(_netUpHistory, net.UpBps);
+                if (sampleCpuRam)
+                {
+                    PushHistory(_cpuHistory, cpuPct);
+                    PushHistory(_ramHistory, mem.Percent);
+                }
+
+                if (sampleGpu)
+                {
+                    PushHistory(_gpuHistory, gpuPct ?? 0f);
+                }
+
+                if (sampleNetwork)
+                {
+                    PushHistory(_netDownHistory, net.DownBps);
+                    PushHistory(_netUpHistory, net.UpBps);
+                }
 
                 if (_trafficDirty && nowTicks - _lastPersistTicks >= PersistIntervalMs)
                 {
@@ -411,7 +486,7 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         {
             MEMORYSTATUSEX status = new()
             {
-                dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>(),
+                dwLength = s_memoryStatusSize,
             };
             if (NativeMethods.GlobalMemoryStatusEx(ref status) && status.ullTotalPhys > 0)
             {
@@ -425,8 +500,9 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                     : 0f;
                 float cachedGb = TrySampleSystemCacheGb();
 
+                float usedPct = Math.Clamp((float)((status.ullTotalPhys - status.ullAvailPhys) * 100d / status.ullTotalPhys), 0f, 100f);
                 return new MemorySample(
-                    Math.Clamp((float)status.dwMemoryLoad, 0f, 100f),
+                    usedPct,
                     usedGb,
                     Math.Max(0f, totalGb),
                     cachedGb,
@@ -449,7 +525,7 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         {
             PERFORMANCE_INFORMATION perf = new()
             {
-                cb = (uint)Marshal.SizeOf<PERFORMANCE_INFORMATION>(),
+                cb = s_perfInfoSize,
             };
             if (NativeMethods.GetPerformanceInfo(out perf, perf.cb) && perf.PageSize > 0)
             {
@@ -467,6 +543,28 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         }
 
         return 0f;
+    }
+
+    private (float UsedPercent, float FreeGb) SampleSystemDiskCached()
+    {
+        long nowTicks = Environment.TickCount64;
+        lock (_gate)
+        {
+            if (nowTicks - _lastDiskSampleTicks < DiskRefreshIntervalMs)
+            {
+                return (_cachedDiskUsedPct, _cachedDiskFreeGb);
+            }
+        }
+
+        (float pct, float freeGb) = SampleSystemDisk();
+        lock (_gate)
+        {
+            _cachedDiskUsedPct = pct;
+            _cachedDiskFreeGb = freeGb;
+            _lastDiskSampleTicks = nowTicks;
+        }
+
+        return (pct, freeGb);
     }
 
     private static (float UsedPercent, float FreeGb) SampleSystemDisk()
@@ -500,54 +598,55 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         long nowTicks = Environment.TickCount64;
         string ifaceName;
         bool connected;
+        bool refreshMeta;
         lock (_gate)
         {
-            if (nowTicks - _lastNetMetaTicks >= NetMetaRefreshIntervalMs)
-            {
-                _lastNetMetaTicks = nowTicks;
-                (string name, bool up) = QueryActiveInterfaceMetadata();
-                _activeInterfaceName = name;
-                _isInternetConnected = up;
-            }
-
+            refreshMeta = nowTicks - _lastNetMetaTicks >= NetMetaRefreshIntervalMs;
             ifaceName = _activeInterfaceName;
             connected = _isInternetConnected;
         }
 
         try
         {
+            NetworkInterface[] nics = NetworkInterface.GetAllNetworkInterfaces();
+            if (refreshMeta)
+            {
+                (string name, bool up) = QueryActiveInterfaceMetadata(nics);
+                lock (_gate)
+                {
+                    _lastNetMetaTicks = nowTicks;
+                    _activeInterfaceName = name;
+                    _isInternetConnected = up;
+                    ifaceName = name;
+                    connected = up;
+                }
+            }
+
             ulong totalRx = 0;
             ulong totalTx = 0;
-            NetworkInterface[] nics = NetworkInterface.GetAllNetworkInterfaces();
+            int physicalCount = 0;
             for (int i = 0; i < nics.Length; i++)
             {
                 NetworkInterface nic = nics[i];
-                if (nic.OperationalStatus != OperationalStatus.Up
-                    || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                if (!IsCountablePhysicalAdapter(nic))
                 {
                     continue;
                 }
 
-                try
+                if (TryAccumulateStats(nic, ref totalRx, ref totalTx))
                 {
-                    IPInterfaceStatistics stats = nic.GetIPStatistics();
-                    if (stats.BytesReceived > 0)
-                    {
-                        totalRx += (ulong)stats.BytesReceived;
-                    }
+                    physicalCount++;
+                }
+            }
 
-                    if (stats.BytesSent > 0)
-                    {
-                        totalTx += (ulong)stats.BytesSent;
-                    }
-                }
-                catch (NetworkInformationException)
+            // VM / cloud fallback: when no physical NIC is up, count only the single primary gateway adapter
+            // so virtual switches (WSL/Hyper-V/Docker/VPN) never double-count throughput.
+            if (physicalCount == 0)
+            {
+                NetworkInterface? fallbackNic = FindPrimaryGatewayAdapter(nics);
+                if (fallbackNic is not null)
                 {
-                    // Skip adapters whose IP stats are transiently unavailable.
-                }
-                catch (PlatformNotSupportedException)
-                {
-                    // Skip unsupported virtual adapters.
+                    _ = TryAccumulateStats(fallbackNic, ref totalRx, ref totalTx);
                 }
             }
 
@@ -562,22 +661,23 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
                     _trafficDirty = true;
                 }
 
+                long nowTimestamp = Stopwatch.GetTimestamp();
                 if (!_hasNetBaseline)
                 {
                     _prevNetRx = totalRx;
                     _prevNetTx = totalTx;
-                    _prevNetTicks = nowTicks;
+                    _prevNetTimestamp = nowTimestamp;
                     _hasNetBaseline = true;
                     return new NetworkSample(0f, 0f, ifaceName, connected);
                 }
 
-                double elapsedSec = Math.Max(0.2, (nowTicks - _prevNetTicks) / 1000d);
+                double elapsedSec = Math.Max(0.1, (double)(nowTimestamp - _prevNetTimestamp) / Stopwatch.Frequency);
                 ulong rxDelta = totalRx >= _prevNetRx ? totalRx - _prevNetRx : 0;
                 ulong txDelta = totalTx >= _prevNetTx ? totalTx - _prevNetTx : 0;
 
                 _prevNetRx = totalRx;
                 _prevNetTx = totalTx;
-                _prevNetTicks = nowTicks;
+                _prevNetTimestamp = nowTimestamp;
 
                 if (rxDelta > 0 || txDelta > 0)
                 {
@@ -601,26 +701,144 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         }
     }
 
-    private static (string Name, bool Connected) QueryActiveInterfaceMetadata()
+    private static bool TryAccumulateStats(NetworkInterface nic, ref ulong totalRx, ref ulong totalTx)
     {
         try
         {
-            NetworkInterface[] nics = NetworkInterface.GetAllNetworkInterfaces();
+            IPInterfaceStatistics stats = nic.GetIPStatistics();
+            if (stats.BytesReceived > 0)
+            {
+                totalRx += (ulong)stats.BytesReceived;
+            }
+
+            if (stats.BytesSent > 0)
+            {
+                totalTx += (ulong)stats.BytesSent;
+            }
+
+            return true;
+        }
+        catch (NetworkInformationException)
+        {
+            // Skip adapters whose IP stats are transiently unavailable.
+            return false;
+        }
+        catch (PlatformNotSupportedException)
+        {
+            // Skip unsupported virtual adapters.
+            return false;
+        }
+    }
+
+    private static bool IsCountablePhysicalAdapter(NetworkInterface nic)
+    {
+        if (nic.OperationalStatus != OperationalStatus.Up
+            || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback
+                or NetworkInterfaceType.Tunnel
+                or NetworkInterfaceType.Unknown)
+        {
+            return false;
+        }
+
+        return !IsVirtualOrPseudoAdapter(nic.Name) && !IsVirtualOrPseudoAdapter(nic.Description);
+    }
+
+    private static bool IsVirtualOrPseudoAdapter(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return false;
+        }
+
+        return label.Contains("vethernet", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("wsl", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("hyper-v", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("virtual", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("vmware", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("virtualbox", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("vbox", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("loopback", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("teredo", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("isatap", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("6to4", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("npcap", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("wan miniport", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("bluetooth", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("wi-fi direct", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("kernel debug", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("tap-", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("wintun", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("wireguard", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("tailscale", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("zerotier", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("openvpn", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("nordlynx", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("protonvpn", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("hamachi", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("radmin", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("docker", StringComparison.OrdinalIgnoreCase)
+            || label.Contains("podman", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static NetworkInterface? FindPrimaryGatewayAdapter(NetworkInterface[] nics)
+    {
+        for (int i = 0; i < nics.Length; i++)
+        {
+            NetworkInterface nic = nics[i];
+            if (nic.OperationalStatus != OperationalStatus.Up
+                || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback
+                    or NetworkInterfaceType.Tunnel
+                    or NetworkInterfaceType.Unknown)
+            {
+                continue;
+            }
+
+            try
+            {
+                if (nic.GetIPProperties().GatewayAddresses.Count > 0)
+                {
+                    return nic;
+                }
+            }
+            catch (NetworkInformationException)
+            {
+                // Skip transiently unavailable adapter metadata.
+            }
+        }
+
+        return null;
+    }
+
+    private static (string Name, bool Connected) QueryActiveInterfaceMetadata(NetworkInterface[] nics)
+    {
+        try
+        {
             for (int i = 0; i < nics.Length; i++)
             {
                 NetworkInterface nic = nics[i];
-                if (nic.OperationalStatus != OperationalStatus.Up
-                    || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                if (!IsCountablePhysicalAdapter(nic))
                 {
                     continue;
                 }
 
-                IPInterfaceProperties props = nic.GetIPProperties();
-                if (props.GatewayAddresses.Count > 0)
+                try
                 {
-                    string name = string.IsNullOrWhiteSpace(nic.Name) ? "Auto" : nic.Name;
-                    return (name, true);
+                    if (nic.GetIPProperties().GatewayAddresses.Count > 0)
+                    {
+                        string name = string.IsNullOrWhiteSpace(nic.Name) ? "Auto" : nic.Name;
+                        return (name, true);
+                    }
                 }
+                catch (NetworkInformationException)
+                {
+                    // Skip transiently unavailable adapter metadata.
+                }
+            }
+
+            NetworkInterface? fallback = FindPrimaryGatewayAdapter(nics);
+            if (fallback is not null)
+            {
+                return (string.IsNullOrWhiteSpace(fallback.Name) ? "Auto" : fallback.Name, true);
             }
 
             return ("Auto", false);
@@ -721,17 +939,53 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         return 0f;
     }
 
-    private static float ReadCpuCurrentMhz(float nominalMhz, float cpuPercent)
+    private static float ReadCpuCurrentMhz(float nominalMhz, int logicalCores)
     {
-        if (nominalMhz <= 0f)
+        try
         {
-            return 0f;
+            int count = Math.Clamp(logicalCores, 1, 256);
+            int entrySize = Marshal.SizeOf<PROCESSOR_POWER_INFORMATION>();
+            int totalBytes = count * entrySize;
+            nint buffer = Marshal.AllocHGlobal(totalBytes);
+            try
+            {
+                // PowerInformationLevel 11 = ProcessorInformation (returns PROCESSOR_POWER_INFORMATION[] per logical CPU).
+                uint status = NativeMethods.CallNtPowerInformation(11, 0, 0, buffer, (uint)totalBytes);
+                if (status == 0)
+                {
+                    double sumMhz = 0d;
+                    int valid = 0;
+                    for (int i = 0; i < count; i++)
+                    {
+                        PROCESSOR_POWER_INFORMATION info = Marshal.PtrToStructure<PROCESSOR_POWER_INFORMATION>(buffer + (i * entrySize));
+                        if (info.CurrentMhz > 0 && info.CurrentMhz < 20_000)
+                        {
+                            sumMhz += info.CurrentMhz;
+                            valid++;
+                        }
+                    }
+
+                    if (valid > 0)
+                    {
+                        return MathF.Round((float)(sumMhz / valid));
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        catch (DllNotFoundException)
+        {
+            // Fallback below when powrprof is unavailable.
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Fallback below.
         }
 
-        // Windows exposes nominal base clock reliably in the registry; scale smoothly as a lightweight estimate
-        // when kernel perf counters are suspended so we preserve 0% background overhead.
-        float factor = 0.45f + (Math.Clamp(cpuPercent, 0f, 100f) / 100f) * 0.55f;
-        return MathF.Round(nominalMhz * factor);
+        return nominalMhz > 0f ? MathF.Round(nominalMhz) : 0f;
     }
 
     private static int DetectPhysicalCoreCount(int logicalCores)
@@ -952,5 +1206,24 @@ public sealed partial class Win32SystemStatsService : ISystemStatsService
         [LibraryImport("psapi.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static partial bool GetPerformanceInfo(out PERFORMANCE_INFORMATION pPerformanceInformation, uint cb);
+
+        [LibraryImport("powrprof.dll")]
+        internal static partial uint CallNtPowerInformation(
+            int informationLevel,
+            nint inputBuffer,
+            uint inputBufferLength,
+            nint outputBuffer,
+            uint outputBufferLength);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESSOR_POWER_INFORMATION
+    {
+        public uint Number;
+        public uint MaxMhz;
+        public uint CurrentMhz;
+        public uint MhzLimit;
+        public uint MaxIdleState;
+        public uint CurrentIdleState;
     }
 }

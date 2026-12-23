@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 using Runic.App.Customizer;
@@ -293,6 +294,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.FilesDropped += OnFilesDropped;
         _popoverManager.FilesDropped += OnFilesDropped;
         _popoverManager.PinnedWindowsChanged += OnPinnedWindowsChanged;
+        _popoverManager.ActivePopoverChanged += OnActivePopoverChanged;
         _fullscreenDetector.FullscreenChanged += OnFullscreenChanged;
         _fullscreenDetector.ForegroundActivityDetected += OnForegroundActivityDetected;
 
@@ -594,6 +596,7 @@ public sealed class RunicHost : IDisposable
         }
 
         _webDrawerWindow = null;
+        ScheduleLowPriorityReclaim();
         _logger.LogInformation("Runic Web Drawer closed and references released.");
     }
 
@@ -1022,7 +1025,7 @@ public sealed class RunicHost : IDisposable
             || (cfg.General.PauseOnBatterySaver && _lifecycleWatcher.PowerState.IsBatterySaverActive);
 
         _statsService.SampleIntervalMs = cfg.Modules.Settings.Stats.SampleIntervalMs;
-        _statsService.SetSuspended(globallySuspended || (!IsAnyTelemetryModuleActive(cfg) && !_popoverManager.HasPinnedWindows));
+        SyncStatsDemand(cfg, globallySuspended);
 
         Config.Schema.WeatherSettings weather = cfg.Modules.Settings.Weather;
         _weatherService.Configure(weather.LocationName, weather.Latitude, weather.Longitude, weather.UseCelsius, weather.RefreshMinutes);
@@ -1074,12 +1077,46 @@ public sealed class RunicHost : IDisposable
         _appLauncherService.Configure(launcherPresets, cfg.Modules.Settings.Launcher.ActivePresetId);
     }
 
-    private static bool IsAnyTelemetryModuleActive(Config.Schema.RunicConfig cfg) =>
-        IsModuleActive(cfg, StatsModule.ModuleId)
-        || IsModuleActive(cfg, CpuModule.ModuleId)
-        || IsModuleActive(cfg, RamModule.ModuleId)
-        || IsModuleActive(cfg, GpuModule.ModuleId)
-        || IsModuleActive(cfg, TrafficModule.ModuleId);
+    private void SyncStatsDemand(Config.Schema.RunicConfig cfg, bool globallySuspended)
+    {
+        bool statsOpen = _popoverManager.IsOwnerOpenOrPinned(StatsModule.PopoverId);
+        bool cpuOpen = _popoverManager.IsOwnerOpenOrPinned(CpuModule.PopoverId);
+        bool ramOpen = _popoverManager.IsOwnerOpenOrPinned(RamModule.PopoverId);
+        bool gpuOpen = _popoverManager.IsOwnerOpenOrPinned(GpuModule.PopoverId);
+        bool trafficOpen = _popoverManager.IsOwnerOpenOrPinned(TrafficModule.PopoverId);
+
+        bool sampleCpuRam = IsModuleActive(cfg, StatsModule.ModuleId)
+            || IsModuleActive(cfg, CpuModule.ModuleId)
+            || IsModuleActive(cfg, RamModule.ModuleId)
+            || statsOpen || cpuOpen || ramOpen;
+        bool sampleGpu = IsModuleActive(cfg, StatsModule.ModuleId)
+            || IsModuleActive(cfg, GpuModule.ModuleId)
+            || statsOpen || gpuOpen;
+        bool sampleNetwork = IsModuleActive(cfg, StatsModule.ModuleId)
+            || IsModuleActive(cfg, TrafficModule.ModuleId)
+            || statsOpen || trafficOpen;
+        bool sampleDisk = IsModuleActive(cfg, StatsModule.ModuleId)
+            || statsOpen;
+
+        bool anyTelemetryNeeded = sampleCpuRam || sampleGpu || sampleNetwork || sampleDisk;
+        if (_statsService is Win32SystemStatsService win32Stats)
+        {
+            win32Stats.SetSamplingDemand(sampleCpuRam, sampleGpu, sampleNetwork, sampleDisk);
+        }
+
+        _statsService.SetSuspended(globallySuspended || !anyTelemetryNeeded);
+    }
+
+    private void ScheduleLowPriorityReclaim()
+    {
+        _ = _application.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+        {
+            if (!_disposed && _customizerWindow is null && _webDrawerWindow is null)
+            {
+                GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+            }
+        });
+    }
 
     private static bool IsModuleActive(Config.Schema.RunicConfig cfg, string moduleId)
     {
@@ -1205,7 +1242,7 @@ public sealed class RunicHost : IDisposable
             || state.IsSystemSuspended
             || (cfg.General.PauseOnBatterySaver && state.IsBatterySaverActive);
         _bluetoothBatteryService.SetSuspended(suspended);
-        _statsService.SetSuspended(suspended || _isPaused || (!IsAnyTelemetryModuleActive(cfg) && !_popoverManager.HasPinnedWindows));
+        SyncStatsDemand(cfg, suspended || _isPaused);
         _weatherService.SetSuspended(suspended || _isPaused || !IsModuleActive(cfg, WeatherModule.ModuleId));
         _notificationInboxService.SetSuspended(suspended || _isPaused);
         _overlayManager.SetPowerState(state);
@@ -1213,6 +1250,7 @@ public sealed class RunicHost : IDisposable
 
     private void OnPinnedWindowsChanged(bool hasPinned)
     {
+        _ = hasPinned;
         if (_disposed)
         {
             return;
@@ -1224,7 +1262,24 @@ public sealed class RunicHost : IDisposable
             || state.IsSessionLocked
             || state.IsSystemSuspended
             || (cfg.General.PauseOnBatterySaver && state.IsBatterySaverActive);
-        _statsService.SetSuspended(suspended || (!IsAnyTelemetryModuleActive(cfg) && !hasPinned));
+        SyncStatsDemand(cfg, suspended);
+    }
+
+    private void OnActivePopoverChanged(object? sender, string? ownerId)
+    {
+        _ = ownerId;
+        if (_disposed)
+        {
+            return;
+        }
+
+        Config.Schema.RunicConfig cfg = _configService.Current;
+        SystemPowerState state = _lifecycleWatcher.PowerState;
+        bool suspended = _isPaused
+            || state.IsSessionLocked
+            || state.IsSystemSuspended
+            || (cfg.General.PauseOnBatterySaver && state.IsBatterySaverActive);
+        SyncStatsDemand(cfg, suspended);
     }
 
     private void OnEnvironmentChanged(OverlaySystemEventKind kind)
@@ -1240,6 +1295,13 @@ public sealed class RunicHost : IDisposable
 
     private void OnWallpaperAccentChanged(object? sender, WallpaperAccentSnapshot snapshot)
     {
+        _logger.LogInformation(
+            "Wallpaper accent snapshot (Available={Available}, Path={Path}, Accent={Accent}, SurfaceTint={Tint}, WinAccent={WinAccent}).",
+            snapshot.IsAvailable,
+            snapshot.WallpaperPath ?? "<none>",
+            snapshot.AccentHex ?? "<none>",
+            snapshot.SurfaceTintHex ?? "<none>",
+            snapshot.WindowsAccentHex ?? "<none>");
         if (_themeProvider is RunicThemeProvider provider)
         {
             provider.ApplyAdaptiveAccent(snapshot.AccentHex, snapshot.SurfaceTintHex, snapshot.WindowsAccentHex);
@@ -1393,6 +1455,7 @@ public sealed class RunicHost : IDisposable
         }
 
         _customizerWindow = null;
+        ScheduleLowPriorityReclaim();
         _logger.LogInformation("Runic Customizer closed and references released.");
     }
 
@@ -1411,7 +1474,7 @@ public sealed class RunicHost : IDisposable
             || state.IsSystemSuspended
             || (cfg.General.PauseOnBatterySaver && state.IsBatterySaverActive);
         _bluetoothBatteryService.SetSuspended(_isPaused || powerSuspended);
-        _statsService.SetSuspended(_isPaused || powerSuspended || (!IsAnyTelemetryModuleActive(cfg) && !_popoverManager.HasPinnedWindows));
+        SyncStatsDemand(cfg, _isPaused || powerSuspended);
         _weatherService.SetSuspended(_isPaused || powerSuspended || !IsModuleActive(cfg, WeatherModule.ModuleId));
         _notificationInboxService.SetSuspended(_isPaused || powerSuspended);
         _overlayManager.SetPaused(_isPaused);
@@ -1549,6 +1612,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.FilesDropped -= OnFilesDropped;
         _popoverManager.FilesDropped -= OnFilesDropped;
         _popoverManager.PinnedWindowsChanged -= OnPinnedWindowsChanged;
+        _popoverManager.ActivePopoverChanged -= OnActivePopoverChanged;
         _fullscreenDetector.FullscreenChanged -= OnFullscreenChanged;
         _fullscreenDetector.ForegroundActivityDetected -= OnForegroundActivityDetected;
         _lifecycleWatcher.PowerStateChanged -= OnPowerStateChanged;

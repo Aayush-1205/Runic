@@ -18,23 +18,67 @@ internal static class TelemetryDrawing
 
     public static string FormatRateShort(float bps)
     {
-        if (bps >= 1_048_576f)
+        float safe = Math.Max(0f, bps);
+        if (safe >= 1_073_741_824f)
         {
-            return string.Create(CultureInfo.InvariantCulture, $"{bps / 1_048_576f:0.#}M");
+            return string.Create(CultureInfo.InvariantCulture, $"{safe / 1_073_741_824f:0.0}G");
         }
 
-        return string.Create(CultureInfo.InvariantCulture, $"{bps / 1024f:0}K");
+        if (safe >= 1_048_576f)
+        {
+            float mb = safe / 1_048_576f;
+            return string.Create(CultureInfo.InvariantCulture, mb >= 10f ? $"{mb:0}M" : $"{mb:0.0}M");
+        }
+
+        if (safe >= 1024f)
+        {
+            float kb = safe / 1024f;
+            return string.Create(CultureInfo.InvariantCulture, kb >= 100f ? $"{kb:0}K" : $"{kb:0.#}K");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{safe:0}B");
+    }
+
+    public static string FormatRateBytesPerSec(float bytesPerSecond)
+    {
+        double safe = Math.Max(0d, bytesPerSecond);
+        if (safe >= 1_073_741_824d)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{safe / 1_073_741_824d:0.00} GB/s");
+        }
+
+        if (safe >= 1_048_576d)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{safe / 1_048_576d:0.0} MB/s");
+        }
+
+        if (safe >= 1024d)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{safe / 1024d:0.0} KB/s");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{safe:0} B/s");
     }
 
     public static string FormatRateBits(float bytesPerSecond)
     {
         double bitsPerSecond = Math.Max(0d, bytesPerSecond) * 8d;
+        if (bitsPerSecond >= 1_000_000_000d)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bitsPerSecond / 1_000_000_000d:0.00} Gbps");
+        }
+
         if (bitsPerSecond >= 1_000_000d)
         {
             return string.Create(CultureInfo.InvariantCulture, $"{bitsPerSecond / 1_000_000d:0.0} Mbps");
         }
 
-        return string.Create(CultureInfo.InvariantCulture, $"{bitsPerSecond / 1_000d:0} Kbps");
+        if (bitsPerSecond >= 1_000d)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bitsPerSecond / 1_000d:0} Kbps");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{bitsPerSecond:0} bps");
     }
 
     public static string FormatBytes(ulong bytes)
@@ -302,7 +346,7 @@ internal static class TelemetryDrawing
         DrawStatCard(context, new RectF(x, y, cw, ch), "Cached", cached, null, tokens);
         DrawStatCard(context, new RectF(x + cw + gap, y, cw, ch), "Available", avail, null, tokens);
         y += ch + gap;
-        DrawStatCard(context, new RectF(x, y, cw, ch), "Swap used", swap, null, tokens);
+        DrawStatCard(context, new RectF(x, y, cw, ch), "Commit", swap, null, tokens);
         DrawStatCard(context, new RectF(x + cw + gap, y, cw, ch), "Utilization", string.Create(CultureInfo.InvariantCulture, $"{s.RamPercent:0}%"), GreenHex, tokens);
     }
 
@@ -367,21 +411,24 @@ internal static class TelemetryDrawing
         float gap = 8f * dpi;
         float cw = (w - gap) * 0.5f;
 
-        // Hero Download & Upload readouts
-        RectF downCard = new(x, y, cw, 54f * dpi);
-        RectF upCard = new(x + cw + gap, y, cw, 54f * dpi);
+        // Hero Download & Upload readouts (consistent bytes/sec primary + bits/sec secondary)
+        RectF downCard = new(x, y, cw, 60f * dpi);
+        RectF upCard = new(x + cw + gap, y, cw, 60f * dpi);
         context.DrawRoundedRect(downCard, 8f * dpi, GreenHex, 0.10f);
         context.DrawRoundedRectStroke(downCard, 8f * dpi, Math.Max(1f, dpi * 0.8f), GreenHex, 0.25f);
         context.DrawRoundedRect(upCard, 8f * dpi, BlueHex, 0.10f);
         context.DrawRoundedRectStroke(upCard, 8f * dpi, Math.Max(1f, dpi * 0.8f), BlueHex, 0.25f);
 
         float lblFs = Math.Max(9.5f, tokens.BaseFontSizeDip - 2f);
-        float heroFs = Math.Max(15f, tokens.BaseFontSizeDip + 3.5f);
-        context.DrawText("↓ Download", downCard.X + (10f * dpi), downCard.Y + (15f * dpi), GreenHex, 0.90f, lblFs, 600, false);
-        context.DrawText(FormatRateBits(s.NetDownBps), downCard.X + (10f * dpi), downCard.Y + (36f * dpi), GreenHex, 1f, heroFs, 700, true);
-        context.DrawText("↑ Upload", upCard.X + (10f * dpi), upCard.Y + (15f * dpi), BlueHex, 0.90f, lblFs, 600, false);
-        context.DrawText(FormatRateBits(s.NetUpBps), upCard.X + (10f * dpi), upCard.Y + (36f * dpi), BlueHex, 1f, heroFs, 700, true);
-        y += 62f * dpi;
+        float heroFs = Math.Max(14f, tokens.BaseFontSizeDip + 2.5f);
+        float subFs = Math.Max(8.5f, tokens.BaseFontSizeDip - 3f);
+        context.DrawText("↓ Download", downCard.X + (10f * dpi), downCard.Y + (14f * dpi), GreenHex, 0.90f, lblFs, 600, false);
+        context.DrawText(FormatRateBytesPerSec(s.NetDownBps), downCard.X + (10f * dpi), downCard.Y + (33f * dpi), GreenHex, 1f, heroFs, 700, true);
+        context.DrawText(FormatRateBits(s.NetDownBps), downCard.X + (10f * dpi), downCard.Y + (49f * dpi), tokens.TextSecondaryHex, 0.72f, subFs, 500, true);
+        context.DrawText("↑ Upload", upCard.X + (10f * dpi), upCard.Y + (14f * dpi), BlueHex, 0.90f, lblFs, 600, false);
+        context.DrawText(FormatRateBytesPerSec(s.NetUpBps), upCard.X + (10f * dpi), upCard.Y + (33f * dpi), BlueHex, 1f, heroFs, 700, true);
+        context.DrawText(FormatRateBits(s.NetUpBps), upCard.X + (10f * dpi), upCard.Y + (49f * dpi), tokens.TextSecondaryHex, 0.72f, subFs, 500, true);
+        y += 68f * dpi;
 
         // 3 Summary sections
         DrawTrafficSection(

@@ -48,6 +48,17 @@ public sealed class PopoverManager : IPopoverHost
     public bool HasPinnedWindows => _pinnedWindows.Count > 0;
     public string? ActiveOwnerId => _isOpen ? _activeOwnerId : null;
 
+    public bool IsOwnerOpenOrPinned(string ownerId)
+    {
+        if (string.IsNullOrEmpty(ownerId))
+        {
+            return false;
+        }
+
+        return (_isOpen && string.Equals(_activeOwnerId, ownerId, StringComparison.Ordinal))
+            || _pinnedWindows.ContainsKey(ownerId);
+    }
+
     public event EventHandler<string?>? ActivePopoverChanged;
     public event Action<bool>? PinnedWindowsChanged;
     public event Action<IReadOnlyList<string>>? FilesDropped;

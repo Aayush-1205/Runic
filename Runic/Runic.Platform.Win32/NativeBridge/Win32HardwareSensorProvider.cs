@@ -23,6 +23,8 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
     private nint _gpuUtilCounter;
     private nint _gpuDedicatedCounter;
     private nint _gpuSharedCounter;
+    private nint _buffer;
+    private int _bufferCapacity;
     private bool _initialized;
     private bool _hasBaseline;
     private bool _available;
@@ -208,9 +210,10 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
             return null;
         }
 
-        double total3d = 0d;
-        double totalAny = 0d;
-        bool saw3d = false;
+        // Match Windows Task Manager: sum utilization across processes per (adapter LUID, engine type),
+        // then report the highest busy engine utilization clamped to 0..100%.
+        Dictionary<(string Luid, string EngType), double> engineTotals = [];
+        double maxUnknown = 0d;
         bool sawAny = false;
 
         bool ok = ForEachFormattedItem(counterHandle, (name, value) =>
@@ -221,13 +224,19 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
             }
 
             sawAny = true;
-            totalAny += value;
-
-            if (name is not null && name.Contains("engtype_3D", StringComparison.OrdinalIgnoreCase))
+            if (!TryExtractGpuEngineKey(name, out string luid, out string engType))
             {
-                saw3d = true;
-                total3d += value;
+                if (value > maxUnknown)
+                {
+                    maxUnknown = value;
+                }
+
+                return;
             }
+
+            (string Luid, string EngType) key = (luid, engType);
+            engineTotals.TryGetValue(key, out double existing);
+            engineTotals[key] = existing + value;
         });
 
         if (!ok || !sawAny)
@@ -235,8 +244,51 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
             return null;
         }
 
-        double chosen = saw3d ? total3d : totalAny;
-        return Math.Clamp((float)Math.Round(chosen, 1), 0f, 100f);
+        double peak = maxUnknown;
+        foreach (double engineSum in engineTotals.Values)
+        {
+            if (engineSum > peak)
+            {
+                peak = engineSum;
+            }
+        }
+
+        return Math.Clamp((float)Math.Round(peak, 1), 0f, 100f);
+    }
+
+    private static bool TryExtractGpuEngineKey(string? instanceName, out string luid, out string engType)
+    {
+        luid = string.Empty;
+        engType = string.Empty;
+        if (string.IsNullOrEmpty(instanceName))
+        {
+            return false;
+        }
+
+        int luidIdx = instanceName.IndexOf("luid_", StringComparison.OrdinalIgnoreCase);
+        int engIdx = instanceName.IndexOf("engtype_", StringComparison.OrdinalIgnoreCase);
+        if (luidIdx < 0 || engIdx < 0)
+        {
+            return false;
+        }
+
+        int luidStart = luidIdx + 5;
+        int luidEnd = instanceName.IndexOf("_phys_", luidStart, StringComparison.OrdinalIgnoreCase);
+        if (luidEnd < 0)
+        {
+            luidEnd = instanceName.IndexOf("_eng_", luidStart, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (luidEnd <= luidStart)
+        {
+            return false;
+        }
+
+        int engStart = engIdx + 8;
+        int engEnd = instanceName.IndexOf('_', engStart);
+        engType = (engEnd > engStart ? instanceName[engStart..engEnd] : instanceName[engStart..]).ToUpperInvariant();
+        luid = instanceName[luidStart..luidEnd].ToUpperInvariant();
+        return luid.Length > 0 && engType.Length > 0;
     }
 
     private static float? ReadAdapterMemoryGb(nint counterHandle)
@@ -271,50 +323,58 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
         return MathF.Round((float)(maxBytes / BytesPerGb), 1);
     }
 
-    private static bool ForEachFormattedItem(nint counterHandle, Action<string?, double> visitor)
+    private bool ForEachFormattedItem(nint counterHandle, Action<string?, double> visitor)
     {
-        uint bufferSize = 0;
+        uint bufferSize = (uint)_bufferCapacity;
         uint itemCount = 0;
-        uint status = NativeMethods.PdhGetFormattedCounterArrayW(counterHandle, PdhFmtDouble, ref bufferSize, out itemCount, 0);
-        if (status != PdhMoreData || bufferSize == 0 || bufferSize > 8_388_608)
+        uint status = NativeMethods.PdhGetFormattedCounterArrayW(counterHandle, PdhFmtDouble, ref bufferSize, out itemCount, _buffer);
+        if (status == PdhMoreData || _buffer == 0)
         {
-            return false;
-        }
-
-        nint buffer = Marshal.AllocHGlobal((int)bufferSize);
-        try
-        {
-            status = NativeMethods.PdhGetFormattedCounterArrayW(counterHandle, PdhFmtDouble, ref bufferSize, out itemCount, buffer);
-            if (status != ErrorSuccess || itemCount == 0)
+            if (bufferSize == 0 || bufferSize > 8_388_608)
             {
                 return false;
             }
 
-            int itemSize = Marshal.SizeOf<PdhFmtCounterValueItemW>();
-            for (uint i = 0; i < itemCount; i++)
+            if (bufferSize > (uint)_bufferCapacity)
             {
-                nint itemPtr = buffer + (int)(i * (uint)itemSize);
-                PdhFmtCounterValueItemW item = Marshal.PtrToStructure<PdhFmtCounterValueItemW>(itemPtr);
-                if (item.CStatus is not (PdhCstatusValidData or PdhCstatusNewData))
-                {
-                    continue;
-                }
-
-                string? name = item.SzName != 0 ? Marshal.PtrToStringUni(item.SzName) : null;
-                visitor(name, item.DoubleValue);
+                int nextCapacity = (int)Math.Min(8_388_608u, Math.Max(bufferSize, (uint)bufferSize + 4096u));
+                nint nextBuffer = _buffer == 0
+                    ? Marshal.AllocHGlobal(nextCapacity)
+                    : Marshal.ReAllocHGlobal(_buffer, nextCapacity);
+                _buffer = nextBuffer;
+                _bufferCapacity = nextCapacity;
             }
 
-            return true;
+            bufferSize = (uint)_bufferCapacity;
+            status = NativeMethods.PdhGetFormattedCounterArrayW(counterHandle, PdhFmtDouble, ref bufferSize, out itemCount, _buffer);
         }
-        finally
+
+        if (status != ErrorSuccess || itemCount == 0 || _buffer == 0)
         {
-            Marshal.FreeHGlobal(buffer);
+            return false;
         }
+
+        int itemSize = Marshal.SizeOf<PdhFmtCounterValueItemW>();
+        for (uint i = 0; i < itemCount; i++)
+        {
+            nint itemPtr = _buffer + (int)(i * (uint)itemSize);
+            PdhFmtCounterValueItemW item = Marshal.PtrToStructure<PdhFmtCounterValueItemW>(itemPtr);
+            if (item.CStatus is not (PdhCstatusValidData or PdhCstatusNewData))
+            {
+                continue;
+            }
+
+            string? name = item.SzName != 0 ? Marshal.PtrToStringUni(item.SzName) : null;
+            visitor(name, item.DoubleValue);
+        }
+
+        return true;
     }
 
     public void Dispose()
     {
         nint query;
+        nint buffer;
         lock (_gate)
         {
             if (_disposed)
@@ -329,6 +389,14 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
             _gpuUtilCounter = 0;
             _gpuDedicatedCounter = 0;
             _gpuSharedCounter = 0;
+            buffer = _buffer;
+            _buffer = 0;
+            _bufferCapacity = 0;
+        }
+
+        if (buffer != 0)
+        {
+            Marshal.FreeHGlobal(buffer);
         }
 
         if (query != 0)

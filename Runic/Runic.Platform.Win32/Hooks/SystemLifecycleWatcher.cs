@@ -250,7 +250,8 @@ public sealed class SystemLifecycleWatcher : ISystemLifecycleWatcher
                             unsafe
                             {
                                 string? area = Marshal.PtrToStringUni(lParam.Value);
-                                if (string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                                if (string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(area, "Wallpaper", StringComparison.OrdinalIgnoreCase))
                                 {
                                     self.WallpaperChanged?.Invoke();
                                 }

@@ -151,21 +151,68 @@ public sealed partial class CustomizerWindow
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceOpacity = (float)(v / 100.0) } })));
         glassBody.Children.Add(BuildSliderRow("Corner radius", d.Appearance.PillCornerRadiusDip, 0, 28, 1, " dp", true,
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { PillCornerRadiusDip = (float)v } })));
+        if (d.General.BarShape == BarShapeMode.DockedBar)
+        {
+            glassBody.Children.Add(BuildInlineNoticeBadge("Docked Bar spans edge-to-edge; corner radius applies to popovers & pills."));
+        }
+
         glassBody.Children.Add(BuildSliderRow("Border width", d.Appearance.BorderWidthDip, 0, 3, 0.25, " dp", false,
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderWidthDip = (float)v } })));
-        glassBody.Children.Add(BuildSliderRow("Border opacity", d.Appearance.BorderOpacity * 100.0, 0, 60, 1, "%", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderOpacity = (float)(v / 100.0) } })));
+        FrameworkElement borderOpacityRow = BuildSliderRow("Border opacity", d.Appearance.BorderOpacity * 100.0, 0, 60, 1, "%", true,
+            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderOpacity = (float)(v / 100.0) } }));
+        if (d.Appearance.BorderWidthDip <= 0f)
+        {
+            borderOpacityRow.IsEnabled = false;
+            borderOpacityRow.Opacity = 0.48;
+            glassBody.Children.Add(borderOpacityRow);
+            glassBody.Children.Add(BuildInlineNoticeBadge("Border width is 0 dp — border opacity is hidden."));
+        }
+        else
+        {
+            glassBody.Children.Add(borderOpacityRow);
+        }
+
         glassBody.Children.Add(BuildSliderRow("Shadow strength", d.Appearance.ShadowOpacity * 100.0, 0, 60, 1, "%", true,
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { ShadowOpacity = (float)(v / 100.0) } })));
         glassBody.Children.Add(BuildToggleRow("Specular top sheen", "Subtle glossy edge highlight on dark glass.", d.Appearance.SpecularSheenEnabled,
             on => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SpecularSheenEnabled = on } })));
 
+        bool accentSynced = d.Appearance.FollowWindowsAccent || d.Appearance.FollowWallpaperAccent;
+        bool tintSynced = d.Appearance.FollowWallpaperAccent;
+
         Border colorCard = BuildCard(out StackPanel colorBody, marginBottom: 0);
         colorBody.Children.Add(BuildCardHeading("Colors & Adaptive Sync"));
-        colorBody.Children.Add(BuildColorRow("Surface tint", d.Appearance.SurfaceTintHex,
-            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceTintHex = hex } })));
-        colorBody.Children.Add(BuildColorRow("Accent color", d.Appearance.AccentHex,
-            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { AccentHex = hex } })));
+        FrameworkElement tintRow = BuildColorRow("Surface tint", d.Appearance.SurfaceTintHex,
+            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceTintHex = hex } }));
+        if (tintSynced)
+        {
+            tintRow.IsEnabled = false;
+            tintRow.Opacity = 0.50;
+        }
+
+        colorBody.Children.Add(tintRow);
+        if (tintSynced)
+        {
+            colorBody.Children.Add(BuildInlineNoticeBadge("Overridden by Follow Wallpaper Accent."));
+        }
+
+        FrameworkElement accentRow = BuildColorRow("Accent color", d.Appearance.AccentHex,
+            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { AccentHex = hex } }));
+        if (accentSynced)
+        {
+            accentRow.IsEnabled = false;
+            accentRow.Opacity = 0.50;
+        }
+
+        colorBody.Children.Add(accentRow);
+        if (accentSynced)
+        {
+            colorBody.Children.Add(BuildInlineNoticeBadge(
+                d.Appearance.FollowWindowsAccent
+                    ? "Overridden by Follow Windows Accent."
+                    : "Overridden by Follow Wallpaper Accent."));
+        }
+
         colorBody.Children.Add(BuildColorRow("Border color", d.Appearance.BorderColorHex,
             hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderColorHex = hex } })));
         colorBody.Children.Add(BuildColorRow("Primary text", d.Appearance.TextPrimaryHex,
@@ -173,11 +220,30 @@ public sealed partial class CustomizerWindow
         colorBody.Children.Add(BuildColorRow("Secondary text", d.Appearance.TextSecondaryHex,
             hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { TextSecondaryHex = hex } })));
         colorBody.Children.Add(BuildToggleRow("Follow system theme", "Sync light/dark polarity with Windows.", d.Appearance.FollowSystemTheme,
-            on => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowSystemTheme = on } })));
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowSystemTheme = on } });
+                RebuildThemesTab();
+            }));
         colorBody.Children.Add(BuildToggleRow("Follow wallpaper accent", "Sample dominant color from desktop wallpaper.", d.Appearance.FollowWallpaperAccent,
-            on => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWallpaperAccent = on } })));
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWallpaperAccent = on } });
+                RebuildThemesTab();
+            }));
         colorBody.Children.Add(BuildToggleRow("Follow Windows accent", "Use Windows personalization accent color.", d.Appearance.FollowWindowsAccent,
-            on => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWindowsAccent = on } })));
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWindowsAccent = on } });
+                RebuildThemesTab();
+            }));
+        if (d.Appearance.FollowWallpaperAccent && d.Appearance.FollowWindowsAccent)
+        {
+            colorBody.Children.Add(BuildInlineNoticeBadge(
+                "Both enabled: Windows Accent drives controls; Wallpaper drives glass surface tint.",
+                isWarning: true));
+        }
+
         Button refreshAccentBtn = new()
         {
             Style = (Style)FindResource("GhostButtonStyle"),
@@ -194,23 +260,48 @@ public sealed partial class CustomizerWindow
         gradBody.Children.Add(BuildCardHeading("Surface Gradient Editor"));
         GradientConfig sg = EnsureTwoStops(d.Appearance.SurfaceGradient);
         gradBody.Children.Add(BuildToggleRow("Enable surface gradient", "Blend two or more stops across the bar surface.", sg.Enabled,
-            on => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { Enabled = on } } })));
-        gradBody.Children.Add(BuildSliderRow("Gradient angle", sg.AngleDegrees, 0, 360, 5, "°", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { AngleDegrees = (float)v } } })));
-        gradBody.Children.Add(BuildColorRow("Start stop", sg.Stops[0].ColorHex,
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { Enabled = on } } });
+                RebuildThemesTab();
+            }));
+        if (sg.Enabled && d.Appearance.FollowWallpaperAccent)
+        {
+            gradBody.Children.Add(BuildInlineNoticeBadge(
+                "Paused while Follow Wallpaper Accent is enabled so live wallpaper tint remains visible.",
+                isWarning: true));
+        }
+
+        bool gradControlsActive = sg.Enabled && !d.Appearance.FollowWallpaperAccent;
+        FrameworkElement angleRow = BuildSliderRow("Gradient angle", sg.AngleDegrees, 0, 360, 5, "°", true,
+            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { AngleDegrees = (float)v } } }));
+        FrameworkElement stopStartRow = BuildColorRow("Start stop", sg.Stops[0].ColorHex,
             hex =>
             {
                 List<GradientStopConfig> stops = [.. sg.Stops];
                 stops[0] = stops[0] with { ColorHex = hex };
                 _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { Stops = stops } } });
-            }));
-        gradBody.Children.Add(BuildColorRow("End stop", sg.Stops[^1].ColorHex,
+            });
+        FrameworkElement stopEndRow = BuildColorRow("End stop", sg.Stops[^1].ColorHex,
             hex =>
             {
                 List<GradientStopConfig> stops = [.. sg.Stops];
                 stops[^1] = stops[^1] with { ColorHex = hex };
                 _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { Stops = stops } } });
-            }));
+            });
+        if (!gradControlsActive)
+        {
+            angleRow.IsEnabled = false;
+            angleRow.Opacity = 0.48;
+            stopStartRow.IsEnabled = false;
+            stopStartRow.Opacity = 0.48;
+            stopEndRow.IsEnabled = false;
+            stopEndRow.Opacity = 0.48;
+        }
+
+        gradBody.Children.Add(angleRow);
+        gradBody.Children.Add(stopStartRow);
+        gradBody.Children.Add(stopEndRow);
 
         Border fontCard = BuildCard(out StackPanel fontBody, marginBottom: 0);
         fontBody.Children.Add(BuildCardHeading("Typography & Custom Font Upload"));
@@ -298,6 +389,7 @@ public sealed partial class CustomizerWindow
                 if (Enum.TryParse(val, out BarAnchorMode mode))
                 {
                     _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { AnchorMode = mode } });
+                    RebuildBehaviorTab();
                 }
             }));
         placeBody.Children.Add(new TextBlock
@@ -308,7 +400,8 @@ public sealed partial class CustomizerWindow
             Foreground = (Brush)FindResource("TextMutedBrush"),
             Margin = new Thickness(0, -2, 0, 8),
         });
-        placeBody.Children.Add(BuildSliderRow(
+        bool reservesTop = d.General.AnchorMode == BarAnchorMode.DockedAppBar;
+        FrameworkElement bottomGapRow = BuildSliderRow(
             "Bottom gap (reserved strip)",
             d.General.BottomGapDip,
             0,
@@ -316,7 +409,19 @@ public sealed partial class CustomizerWindow
             1,
             " dp",
             true,
-            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { BottomGapDip = (float)v } })));
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { BottomGapDip = (float)v } }));
+        if (!reservesTop)
+        {
+            bottomGapRow.IsEnabled = false;
+            bottomGapRow.Opacity = 0.48;
+            placeBody.Children.Add(bottomGapRow);
+            placeBody.Children.Add(BuildInlineNoticeBadge("Only applies when Reserve Top Space is selected."));
+        }
+        else
+        {
+            placeBody.Children.Add(bottomGapRow);
+        }
+
         placeBody.Children.Add(BuildSegmentedRow(
             "Monitor target",
             [("Primary", "Primary"), ("All Monitors", "AllMonitors"), ("Cursor Display", "CursorMonitor")],
@@ -332,31 +437,63 @@ public sealed partial class CustomizerWindow
             "Always on top (Overlay every window)",
             "Keep Runic floating above normal and maximized desktop windows (still respects fullscreen hide).",
             d.General.AlwaysOnTop,
-            on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { AlwaysOnTop = on } })));
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { AlwaysOnTop = on } });
+                RebuildBehaviorTab();
+            }));
         placeBody.Children.Add(BuildToggleRow(
             "Hide in fullscreen",
             "Automatically tuck the bar away during fullscreen games, video, and presentations.",
             d.General.HideInFullscreen,
             on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { HideInFullscreen = on } })));
+        if (!d.General.AlwaysOnTop && d.General.HideInFullscreen)
+        {
+            placeBody.Children.Add(BuildInlineNoticeBadge("When Always on top is off, fullscreen apps already cover the bar."));
+        }
+
         placeBody.Children.Add(BuildToggleRow(
             "Pause on Battery Saver",
             "Suspend background telemetry and animations while Windows Battery Saver is active.",
             d.General.PauseOnBatterySaver,
             on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { PauseOnBatterySaver = on } })));
 
+        bool oledEnabled = d.General.OledHoverOnly.Enabled;
         Border oledCard = BuildCard(out StackPanel oledBody, marginBottom: 0);
         oledBody.Children.Add(BuildCardHeading("OLED Hover-Only Protection"));
         oledBody.Children.Add(BuildToggleRow(
             "Enable OLED hover-only mode",
             "Keep the top edge blank until your cursor dwells inside the thin invisible wake strip.",
-            d.General.OledHoverOnly.Enabled,
-            on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { Enabled = on } } })));
-        oledBody.Children.Add(BuildSliderRow("Trigger strip height", d.General.OledHoverOnly.TriggerHeightPx, 2, 12, 1, " px", true,
-            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { TriggerHeightPx = (int)Math.Round(v) } } })));
-        oledBody.Children.Add(BuildSliderRow("Reveal / open delay", d.General.OledHoverOnly.RevealDelayMs, 0, 1000, 10, " ms", true,
-            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { RevealDelayMs = (int)Math.Round(v) } } })));
-        oledBody.Children.Add(BuildSliderRow("Hide delay", d.General.OledHoverOnly.HideDelayMs, 200, 6000, 50, " ms", true,
-            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { HideDelayMs = (int)Math.Round(v) } } })));
+            oledEnabled,
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { Enabled = on } } });
+                RebuildBehaviorTab();
+            }));
+        if (!oledEnabled)
+        {
+            oledBody.Children.Add(BuildInlineNoticeBadge("Enable OLED hover-only mode to adjust wake strip timings."));
+        }
+
+        FrameworkElement triggerRow = BuildSliderRow("Trigger strip height", d.General.OledHoverOnly.TriggerHeightPx, 2, 12, 1, " px", true,
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { TriggerHeightPx = (int)Math.Round(v) } } }));
+        FrameworkElement revealRow = BuildSliderRow("Reveal / open delay", d.General.OledHoverOnly.RevealDelayMs, 0, 1000, 10, " ms", true,
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { RevealDelayMs = (int)Math.Round(v) } } }));
+        FrameworkElement hideRow = BuildSliderRow("Hide delay", d.General.OledHoverOnly.HideDelayMs, 200, 6000, 50, " ms", true,
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { HideDelayMs = (int)Math.Round(v) } } }));
+        if (!oledEnabled)
+        {
+            triggerRow.IsEnabled = false;
+            triggerRow.Opacity = 0.48;
+            revealRow.IsEnabled = false;
+            revealRow.Opacity = 0.48;
+            hideRow.IsEnabled = false;
+            hideRow.Opacity = 0.48;
+        }
+
+        oledBody.Children.Add(triggerRow);
+        oledBody.Children.Add(revealRow);
+        oledBody.Children.Add(hideRow);
 
         TabBehavior.Children.Add(BuildTwoColGrid(placeCard, oledCard, 12));
     }
@@ -441,11 +578,22 @@ public sealed partial class CustomizerWindow
             v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { HoverExpandDurationMs = (int)Math.Round(v) } })));
         timingBody.Children.Add(BuildSliderRow("Popover transition", d.Animation.PopoverTransitionMs, 0, 500, 10, " ms", true,
             v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { PopoverTransitionMs = (int)Math.Round(v) } })));
+        if (d.Animation.RespectSystemReducedMotion)
+        {
+            springBody.Children.Add(BuildInlineNoticeBadge(
+                "Spring overshoots are softened while Respect System Reduced Motion is enabled.",
+                isWarning: true));
+        }
+
         timingBody.Children.Add(BuildToggleRow(
             "Respect system reduced motion",
             "Disable spring overshoots when Windows animations are turned off.",
             d.Animation.RespectSystemReducedMotion,
-            on => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { RespectSystemReducedMotion = on } })));
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { RespectSystemReducedMotion = on } });
+                RebuildMotionTab();
+            }));
 
         TabMotion.Children.Add(BuildTwoColGrid(springCard, timingCard, 12));
     }
@@ -748,6 +896,36 @@ public sealed partial class CustomizerWindow
                 new GradientStopConfig { Offset = 0f, ColorHex = "#1A1F2C" },
                 new GradientStopConfig { Offset = 1f, ColorHex = "#0F1219" },
             ],
+        };
+    }
+
+    private Border BuildInlineNoticeBadge(string text, bool isWarning = false)
+    {
+        Color bg = isWarning
+            ? Color.FromArgb(0x22, 0xF5, 0x9E, 0x0B)
+            : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF);
+        Color stroke = isWarning
+            ? Color.FromArgb(0x55, 0xF5, 0x9E, 0x0B)
+            : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
+        Brush fg = isWarning
+            ? CreateFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24))
+            : (Brush)FindResource("TextMutedBrush");
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            Background = CreateFrozenBrush(bg),
+            BorderBrush = CreateFrozenBrush(stroke),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 5, 8, 5),
+            Margin = new Thickness(0, -2, 0, 8),
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = fg,
+            },
         };
     }
 }

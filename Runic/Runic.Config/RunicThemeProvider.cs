@@ -117,6 +117,13 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
 
         string resolvedAccent = a.AccentHex;
         string resolvedSurfaceTint = a.SurfaceTintHex;
+        bool appliedWallpaperTint = false;
+
+        if (a.FollowWallpaperAccent && !string.IsNullOrWhiteSpace(wallpaperSurfaceTintHex))
+        {
+            resolvedSurfaceTint = wallpaperSurfaceTintHex;
+            appliedWallpaperTint = true;
+        }
 
         if (a.FollowWindowsAccent && !string.IsNullOrWhiteSpace(windowsAccentHex))
         {
@@ -125,13 +132,10 @@ public sealed class RunicThemeProvider : IThemeProvider, IDisposable
         else if (a.FollowWallpaperAccent && !string.IsNullOrWhiteSpace(wallpaperAccentHex))
         {
             resolvedAccent = wallpaperAccentHex;
-            if (!string.IsNullOrWhiteSpace(wallpaperSurfaceTintHex))
-            {
-                resolvedSurfaceTint = wallpaperSurfaceTintHex;
-            }
         }
 
-        GradientSpec? surfaceGrad = ToGradientSpec(a.SurfaceGradient);
+        // Prevent a theme preset gradient from silently painting over the live wallpaper tint.
+        GradientSpec? surfaceGrad = appliedWallpaperTint ? null : ToGradientSpec(a.SurfaceGradient);
         GradientSpec? subPillGrad = ToGradientSpec(a.SubPillGradient);
 
         return new ThemeTokens(

@@ -142,6 +142,7 @@ public sealed class Win32WallpaperAccentService : IWallpaperAccentService
 
     private static string? ReadWallpaperPath()
     {
+        string? spiPath = null;
         try
         {
             unsafe
@@ -155,23 +156,34 @@ public sealed class Win32WallpaperAccentService : IWallpaperAccentService
                         (uint)buffer.Length,
                         ptr,
                         0);
-                    if (!ok)
+                    if (ok)
                     {
-                        return null;
+                        int length = buffer.IndexOf('\0');
+                        string path = length >= 0
+                            ? new string(buffer[..length])
+                            : new string(buffer);
+                        if (!string.IsNullOrWhiteSpace(path))
+                        {
+                            spiPath = path.Trim();
+                        }
                     }
-
-                    int length = buffer.IndexOf('\0');
-                    string path = length >= 0
-                        ? new string(buffer[..length])
-                        : new string(buffer);
-                    return string.IsNullOrWhiteSpace(path) ? null : path.Trim();
                 }
             }
         }
         catch (EntryPointNotFoundException)
         {
-            return null;
+            // Fall through to TranscodedWallpaper fallback.
         }
+
+        if (!string.IsNullOrWhiteSpace(spiPath) && File.Exists(spiPath))
+        {
+            return spiPath;
+        }
+
+        // Windows 11 Spotlight / Slideshow often stores the rendered image in TranscodedWallpaper.
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string transcoded = Path.Combine(appData, "Microsoft", "Windows", "Themes", "TranscodedWallpaper");
+        return File.Exists(transcoded) ? transcoded : spiPath;
     }
 
     private static string? ReadWindowsAccentHex()

@@ -42,7 +42,7 @@ public sealed partial class CustomizerWindow : Window
         {
             Interval = TimeSpan.FromSeconds(2.8),
         };
-        _toastTimer.Tick += (_, _) => HideToast();
+        _toastTimer.Tick += OnToastTimerTick;
 
         InitializeChromeIcons();
         InitializeSidebarNavContent();
@@ -124,10 +124,15 @@ public sealed partial class CustomizerWindow : Window
 
     private void OnCloseWindowClick(object sender, RoutedEventArgs e) => Close();
 
+    private void OnToastTimerTick(object? sender, EventArgs e) => HideToast();
+
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _isClosing = true;
         _toastTimer.Stop();
+        _toastTimer.Tick -= OnToastTimerTick;
+        StateChanged -= OnWindowStateChanged;
+        Closed -= OnWindowClosed;
         _vm.DraftChanged -= OnDraftChanged;
         _vm.PreferencesChanged -= OnPreferencesChanged;
         _vm.StatusChanged -= OnStatusChanged;
@@ -136,6 +141,8 @@ public sealed partial class CustomizerWindow : Window
         _vm.PluginsUpdated -= OnPluginsUpdated;
         _vm.HotkeyConflictsUpdated -= OnHotkeyConflictsUpdated;
         _vm.Close();
+        Content = null;
+        Resources.MergedDictionaries.Clear();
     }
 
     // ------------------------------------------------------------------

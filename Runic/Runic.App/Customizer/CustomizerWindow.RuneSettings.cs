@@ -80,8 +80,17 @@ public sealed partial class CustomizerWindow
             case "runic.clipboard":
                 target.Children.Add(BuildSliderRow("Max history items", s.Clipboard.MaxItems, 5, 100, 5, "", true,
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { MaxItems = (int)Math.Round(v) } } } })));
-                target.Children.Add(BuildToggleRow("Persist to disk", null, s.Clipboard.PersistToDisk,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { PersistToDisk = on } } } })));
+                target.Children.Add(BuildToggleRow("Persist to disk", "Keep encrypted clipboard history and pinned items across restarts.", s.Clipboard.PersistToDisk,
+                    on =>
+                    {
+                        _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { PersistToDisk = on } } } });
+                        target.Children.Clear();
+                        PopulateRuneSettingsPanel(target, runeId);
+                    }));
+                if (!s.Clipboard.PersistToDisk)
+                {
+                    target.Children.Add(BuildInlineNoticeBadge("Off: pinned and older items stay in memory only and clear on restart.", isWarning: true));
+                }
                 target.Children.Add(BuildToggleRow("Capture images", null, s.Clipboard.CaptureImages,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Clipboard = c.Modules.Settings.Clipboard with { CaptureImages = on } } } })));
                 target.Children.Add(BuildToggleRow("Capture file drops", null, s.Clipboard.CaptureFiles,
@@ -117,6 +126,11 @@ public sealed partial class CustomizerWindow
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowGpu = on } } } })));
                 target.Children.Add(BuildToggleRow("Show Traffic tab & pill", null, s.Stats.ShowNetwork,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowNetwork = on } } } })));
+                if (!s.Stats.ShowCpu && !s.Stats.ShowRam && !s.Stats.ShowGpu && !s.Stats.ShowNetwork)
+                {
+                    target.Children.Add(BuildInlineNoticeBadge("All telemetry tabs are hidden — enable at least one metric.", isWarning: true));
+                }
+
                 break;
 
             case "runic.cpu":
@@ -195,8 +209,18 @@ public sealed partial class CustomizerWindow
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { StatusFilePath = val } } } })));
                 target.Children.Add(BuildToggleRow("Show label", null, s.AiAgent.ShowLabel,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { ShowLabel = on } } } })));
-                target.Children.Add(BuildToggleRow("Auto-detect local IDEs & CLI agents", "Detects VS Code, Cursor, Windsurf, Claude Code, Gemini CLI, and Codex.", s.AiAgent.AutoDetect,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { AutoDetect = on } } } })));
+                target.Children.Add(BuildToggleRow("Auto-detect local IDEs & CLI agents", "Detects VS Code, Cursor, Windsurf, Zed, Antigravity, Claude Code, Gemini CLI, Codex, Aider, Ollama, and more.", s.AiAgent.AutoDetect,
+                    on =>
+                    {
+                        _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { AutoDetect = on } } } });
+                        target.Children.Clear();
+                        PopulateRuneSettingsPanel(target, runeId);
+                    }));
+                if (!s.AiAgent.AutoDetect)
+                {
+                    target.Children.Add(BuildInlineNoticeBadge("Auto-detect is off — only hook updates in agent-status.json will appear."));
+                }
+
                 break;
 
             case "debug.status":

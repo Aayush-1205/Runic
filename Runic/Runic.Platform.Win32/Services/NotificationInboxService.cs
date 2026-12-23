@@ -1,7 +1,10 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Windows.UI.Notifications;
+using Windows.UI.Notifications.Management;
 
 namespace Runic.Platform.Win32.Services;
 
@@ -22,11 +25,25 @@ public sealed class NotificationInboxService : INotificationInboxService
     private readonly Lock _gate = new();
     private readonly List<InboxNotification> _items = [];
     private readonly List<(InboxNotification Item, DateTimeOffset WakeAtUtc)> _snoozed = [];
+    private readonly HashSet<uint> _seenToastIds = [];
     private readonly Timer _snoozeTimer;
     private readonly string _storePath;
+    private UserNotificationListener? _toastListener;
+    private string _windowsSyncStatus = string.Empty;
     private int _maxItems = DefaultMaxItems;
     private bool _suspended;
     private bool _disposed;
+
+    public string WindowsSyncStatus
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _windowsSyncStatus;
+            }
+        }
+    }
 
     public IReadOnlyList<InboxNotification> Items
     {
@@ -125,6 +142,220 @@ public sealed class NotificationInboxService : INotificationInboxService
                 snapshot = [.. _items];
             }
 
+            Changed?.Invoke(this, snapshot);
+        }
+
+        RequestWindowsSync();
+    }
+
+    public void RequestWindowsSync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await InitializeAndSyncWindowsToastsAsync().ConfigureAwait(false);
+        });
+    }
+
+    private async Task InitializeAndSyncWindowsToastsAsync()
+    {
+        try
+        {
+            UserNotificationListener listener;
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                listener = _toastListener ??= UserNotificationListener.Current;
+            }
+
+            UserNotificationListenerAccessStatus status = listener.GetAccessStatus();
+            if (status == UserNotificationListenerAccessStatus.Unspecified)
+            {
+                status = await listener.RequestAccessAsync();
+            }
+
+            if (status != UserNotificationListenerAccessStatus.Allowed)
+            {
+                SetWindowsSyncStatus(status == UserNotificationListenerAccessStatus.Denied
+                    ? "Windows notifications denied — enable in Settings"
+                    : "Windows toast sync unavailable");
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                listener.NotificationChanged -= OnWindowsNotificationChanged;
+                listener.NotificationChanged += OnWindowsNotificationChanged;
+            }
+
+            SetWindowsSyncStatus("Synced with Windows");
+            await PullWindowsToastsAsync(listener).ConfigureAwait(false);
+        }
+        catch (COMException)
+        {
+            SetWindowsSyncStatus("Windows toast sync requires packaged app identity");
+        }
+        catch (InvalidOperationException)
+        {
+            SetWindowsSyncStatus("Windows toast sync requires packaged app identity");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            SetWindowsSyncStatus("Windows notifications denied — enable in Settings");
+        }
+        catch (PlatformNotSupportedException)
+        {
+            SetWindowsSyncStatus("Windows toast sync unavailable on this OS");
+        }
+    }
+
+    private void OnWindowsNotificationChanged(UserNotificationListener sender, UserNotificationChangedEventArgs args)
+    {
+        if (_disposed || _suspended)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await PullWindowsToastsAsync(sender).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                // Ignore transient WinRT listener faults.
+            }
+        });
+    }
+
+    private async Task PullWindowsToastsAsync(UserNotificationListener listener)
+    {
+        IReadOnlyList<UserNotification> toasts = await listener.GetNotificationsAsync(NotificationKinds.Toast);
+        if (toasts.Count == 0)
+        {
+            return;
+        }
+
+        IReadOnlyList<InboxNotification>? snapshot = null;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            bool addedAny = false;
+            for (int i = 0; i < toasts.Count; i++)
+            {
+                UserNotification toast = toasts[i];
+                if (!_seenToastIds.Add(toast.Id))
+                {
+                    continue;
+                }
+
+                string appName = "Windows";
+                try
+                {
+                    string? displayName = toast.AppInfo?.DisplayInfo?.DisplayName;
+                    if (!string.IsNullOrWhiteSpace(displayName))
+                    {
+                        appName = displayName.Trim();
+                    }
+                }
+                catch (COMException)
+                {
+                    // Fallback to generic app name.
+                }
+
+                NotificationBinding? binding = toast.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
+                IReadOnlyList<AdaptiveNotificationText>? textElements = binding?.GetTextElements();
+                string title = textElements is { Count: > 0 } ? textElements[0].Text?.Trim() ?? string.Empty : string.Empty;
+                if (string.IsNullOrWhiteSpace(title))
+                {
+                    continue;
+                }
+
+                string? body = null;
+                if (textElements is { Count: > 1 })
+                {
+                    List<string> lines = [];
+                    for (int t = 1; t < textElements.Count; t++)
+                    {
+                        string? line = textElements[t].Text?.Trim();
+                        if (!string.IsNullOrWhiteSpace(line))
+                        {
+                            lines.Add(line);
+                        }
+                    }
+
+                    if (lines.Count > 0)
+                    {
+                        body = string.Join(" · ", lines);
+                    }
+                }
+
+                DateTimeOffset createdUtc = toast.CreationTime.ToUniversalTime();
+                InboxNotification entry = new(
+                    Guid.NewGuid(),
+                    title,
+                    body,
+                    AlertPriority.Normal,
+                    appName,
+                    createdUtc,
+                    IsRead: false,
+                    Details: body);
+                _items.Insert(0, entry);
+                addedAny = true;
+            }
+
+            if (addedAny)
+            {
+                if (_items.Count > _maxItems)
+                {
+                    _items.RemoveRange(_maxItems, _items.Count - _maxItems);
+                }
+
+                snapshot = [.. _items];
+            }
+        }
+
+        if (snapshot is not null)
+        {
+            SaveToDisk(snapshot);
+            Changed?.Invoke(this, snapshot);
+        }
+    }
+
+    private void SetWindowsSyncStatus(string message)
+    {
+        IReadOnlyList<InboxNotification>? snapshot = null;
+        lock (_gate)
+        {
+            if (string.Equals(_windowsSyncStatus, message, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _windowsSyncStatus = message;
+            snapshot = [.. _items];
+        }
+
+        if (snapshot is not null)
+        {
             Changed?.Invoke(this, snapshot);
         }
     }
@@ -422,6 +653,7 @@ public sealed class NotificationInboxService : INotificationInboxService
 
     public void Dispose()
     {
+        UserNotificationListener? listener;
         lock (_gate)
         {
             if (_disposed)
@@ -430,6 +662,20 @@ public sealed class NotificationInboxService : INotificationInboxService
             }
 
             _disposed = true;
+            listener = _toastListener;
+            _toastListener = null;
+        }
+
+        if (listener is not null)
+        {
+            try
+            {
+                listener.NotificationChanged -= OnWindowsNotificationChanged;
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                // Ignore during shutdown.
+            }
         }
 
         _snoozeTimer.Dispose();

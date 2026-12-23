@@ -1298,7 +1298,7 @@ public sealed partial class Win32ClipboardService : IClipboardService
                 ClipboardEntry item = loaded[i];
                 if (item.Kind == ClipboardEntryKind.Image)
                 {
-                    if (item.ImageBytes is { Length: > BitmapFileHeaderSize } && item.ImageBytes.Length <= _maxImageBytes)
+                    if (item.ImageBytes is { Length: > BitmapFileHeaderSize } && (item.IsPinned || item.ImageBytes.Length <= _maxImageBytes))
                     {
                         _entries.Add(item);
                     }

@@ -9,14 +9,14 @@ namespace Runic.Rendering.Painting;
 /// </summary>
 public sealed class ThemePainter : IDisposable
 {
-    private const int MaxCachedImages = 8;
+    private const int MaxCachedImages = 48;
 
     private readonly CustomFontCache? _customFontCache;
     private string? _activeCustomFontPath;
     private readonly Dictionary<(string Family, int Weight), SKTypeface> _typefaceCache = [];
     private readonly Dictionary<(string Family, int Weight, int SizeTenths), float> _digitAdvanceCache = [];
-    private readonly Dictionary<string, SKImage> _imageCache = new(StringComparer.Ordinal);
-    private readonly Queue<string> _imageCacheOrder = [];
+    private readonly Dictionary<string, (SKImage Image, LinkedListNode<string> Node)> _imageCache = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _imageCacheOrder = [];
     private bool _disposed;
 
     public ThemePainter(CustomFontCache? customFontCache = null)
@@ -34,7 +34,7 @@ public sealed class ThemePainter : IDisposable
         }
     }
 
-    public SKImage? GetOrDecodeImage(string cacheKey, byte[] imageBytes)
+    public SKImage? GetOrDecodeImage(string cacheKey, byte[] imageBytes, int maxDimensionPx = 0)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrEmpty(cacheKey) || imageBytes.Length == 0)
@@ -42,29 +42,68 @@ public sealed class ThemePainter : IDisposable
             return null;
         }
 
-        if (_imageCache.TryGetValue(cacheKey, out SKImage? cached))
+        if (_imageCache.TryGetValue(cacheKey, out (SKImage Image, LinkedListNode<string> Node) cached))
         {
-            return cached;
+            _imageCacheOrder.Remove(cached.Node);
+            _imageCacheOrder.AddLast(cached.Node);
+            return cached.Image;
         }
 
-        SKImage? decoded = SKImage.FromEncodedData(imageBytes);
+        SKImage? decoded = DecodeImageCapped(imageBytes, maxDimensionPx);
         if (decoded is null)
         {
             return null;
         }
 
-        while (_imageCache.Count >= MaxCachedImages && _imageCacheOrder.Count > 0)
+        while (_imageCache.Count >= MaxCachedImages && _imageCacheOrder.First is LinkedListNode<string> oldestNode)
         {
-            string oldest = _imageCacheOrder.Dequeue();
-            if (_imageCache.Remove(oldest, out SKImage? evicted))
+            string oldest = oldestNode.Value;
+            _imageCacheOrder.RemoveFirst();
+            if (_imageCache.Remove(oldest, out (SKImage Image, LinkedListNode<string> Node) evicted))
             {
-                evicted.Dispose();
+                evicted.Image.Dispose();
             }
         }
 
-        _imageCache[cacheKey] = decoded;
-        _imageCacheOrder.Enqueue(cacheKey);
+        LinkedListNode<string> node = _imageCacheOrder.AddLast(cacheKey);
+        _imageCache[cacheKey] = (decoded, node);
         return decoded;
+    }
+
+    private static SKImage? DecodeImageCapped(byte[] imageBytes, int maxDimensionPx)
+    {
+        using SKData data = SKData.CreateCopy(imageBytes);
+        if (maxDimensionPx <= 0)
+        {
+            return SKImage.FromEncodedData(data);
+        }
+
+        using SKCodec? codec = SKCodec.Create(data);
+        if (codec is null)
+        {
+            return SKImage.FromEncodedData(data);
+        }
+
+        SKImageInfo srcInfo = codec.Info;
+        int maxSrcDim = Math.Max(srcInfo.Width, srcInfo.Height);
+        if (maxSrcDim <= maxDimensionPx || srcInfo.Width <= 0 || srcInfo.Height <= 0)
+        {
+            return SKImage.FromEncodedData(data);
+        }
+
+        float scale = (float)maxDimensionPx / maxSrcDim;
+        int targetW = Math.Max(1, (int)Math.Round(srcInfo.Width * scale));
+        int targetH = Math.Max(1, (int)Math.Round(srcInfo.Height * scale));
+
+        using SKBitmap? full = SKBitmap.Decode(codec);
+        if (full is null)
+        {
+            return null;
+        }
+
+        SKImageInfo dstInfo = new(targetW, targetH, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using SKBitmap? resized = full.Resize(dstInfo, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        return resized is not null ? SKImage.FromBitmap(resized) : SKImage.FromBitmap(full);
     }
 
     public SKTypeface GetTypeface(string familyName, int fontWeight)
@@ -364,9 +403,9 @@ public sealed class ThemePainter : IDisposable
         _typefaceCache.Clear();
         _digitAdvanceCache.Clear();
 
-        foreach (SKImage img in _imageCache.Values)
+        foreach ((SKImage Image, LinkedListNode<string> Node) entry in _imageCache.Values)
         {
-            img.Dispose();
+            entry.Image.Dispose();
         }
 
         _imageCache.Clear();

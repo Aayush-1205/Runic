@@ -95,11 +95,11 @@ public partial class App : Application
 
     private void ConfigureServices(IServiceCollection services)
     {
-        services.AddSingleton<ILoggerProvider, RollingFileLoggerProvider>();
         services.AddLogging(builder =>
         {
             builder.ClearProviders();
             builder.SetMinimumLevel(LogLevel.Information);
+            builder.Services.AddSingleton<ILoggerProvider>(_ => new RollingFileLoggerProvider());
         });
 
         services.AddSingleton<Application>(this);

@@ -414,6 +414,9 @@ internal sealed class WebDrawerWindow : Window
         _webDrawerService.Changed -= OnBookmarksChanged;
         _urlBox.KeyDown -= OnUrlBoxKeyDown;
         Closed -= OnWindowClosed;
+        _bookmarksPanel.Children.Clear();
+        Content = null;
+        Resources.MergedDictionaries.Clear();
     }
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)

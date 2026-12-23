@@ -238,7 +238,7 @@ public sealed class OverlayManager : IDisposable
 
         _topmostGuardTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = TimeSpan.FromSeconds(2),
+            Interval = TimeSpan.FromSeconds(5),
         };
         _topmostGuardTimer.Tick += OnTopmostGuardTick;
 

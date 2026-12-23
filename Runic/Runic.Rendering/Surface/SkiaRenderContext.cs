@@ -159,7 +159,8 @@ public sealed class SkiaRenderContext : IRenderContext
             return;
         }
 
-        SKImage? image = _painter.GetOrDecodeImage(cacheKey, imageBytes);
+        int maxDim = (int)Math.Clamp(MathF.Ceiling(Math.Max(bounds.Width, bounds.Height) * 2f), 64f, 256f);
+        SKImage? image = _painter.GetOrDecodeImage(cacheKey, imageBytes, maxDim);
         if (image is null)
         {
             return;
@@ -195,7 +196,8 @@ public sealed class SkiaRenderContext : IRenderContext
             return;
         }
 
-        SKImage? image = _painter.GetOrDecodeImage(cacheKey, imageBytes);
+        int maxDim = (int)Math.Clamp(MathF.Ceiling(Math.Max(bounds.Width, bounds.Height) * 1.5f), 256f, 960f);
+        SKImage? image = _painter.GetOrDecodeImage(cacheKey, imageBytes, maxDim);
         if (image is null)
         {
             return;

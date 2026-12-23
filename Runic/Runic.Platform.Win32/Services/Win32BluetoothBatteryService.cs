@@ -16,7 +16,8 @@ public sealed partial class Win32BluetoothBatteryService : IBluetoothBatteryServ
     private const uint CmLocateDevNodeNormal = 0x00000000;
     private const uint DevPropTypeByte = 0x00000003;
     private const uint DevPropTypeString = 0x00000012;
-    private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan InitialScanDelay = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(5);
 
     private static readonly DevPropKey s_pkeyBtBattery = new(new Guid("104EA319-6EE2-4701-BD47-8DDBF425BBE5"), 2);
     private static readonly DevPropKey s_pkeyName = new(new Guid("B725F130-47EF-101A-A5F1-02608C9EEBAC"), 10);
@@ -83,11 +84,9 @@ public sealed partial class Win32BluetoothBatteryService : IBluetoothBatteryServ
             _started = true;
             if (!_suspended)
             {
-                _ = _refreshTimer.Change(RefreshInterval, RefreshInterval);
+                _ = _refreshTimer.Change(InitialScanDelay, RefreshInterval);
             }
         }
-
-        Refresh();
     }
 
     public void SetSuspended(bool suspended)

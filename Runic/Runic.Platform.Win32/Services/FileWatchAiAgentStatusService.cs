@@ -15,15 +15,28 @@ namespace Runic.Platform.Win32.Services;
 /// </summary>
 public sealed class FileWatchAiAgentStatusService : IAiAgentStatusService
 {
-    private static readonly (string ProcessName, string ToolName, string Title)[] KnownAgentProcesses =
+    private static readonly (string ProcessName, string ToolName, string Title, bool IsCliAgent)[] KnownAgentProcesses =
     [
-        ("claude", "Claude Code", "Claude Code session"),
-        ("gemini", "Gemini CLI", "Gemini CLI session"),
-        ("codex", "Codex", "Codex CLI session"),
-        ("cursor", "Cursor", "Cursor IDE"),
-        ("windsurf", "Windsurf", "Windsurf IDE"),
-        ("code", "VS Code", "VS Code"),
+        ("claude", "Claude Code", "Claude Code session", true),
+        ("gemini", "Gemini CLI", "Gemini CLI session", true),
+        ("codex", "Codex", "Codex CLI session", true),
+        ("aider", "Aider", "Aider CLI session", true),
+        ("goose", "Goose", "Goose CLI session", true),
+        ("opencode", "OpenCode", "OpenCode CLI session", true),
+        ("qwen", "Qwen Code", "Qwen CLI session", true),
+        ("ollama", "Ollama", "Ollama local runtime", true),
+        ("cursor", "Cursor", "Cursor IDE", false),
+        ("windsurf", "Windsurf", "Windsurf IDE", false),
+        ("code", "VS Code", "VS Code", false),
+        ("zed", "Zed", "Zed Editor", false),
+        ("antigravity", "Antigravity", "Antigravity IDE", false),
+        ("trae", "Trae", "Trae IDE", false),
+        ("kiro", "Kiro", "Kiro IDE", false),
+        ("devin", "Devin", "Devin", false),
+        ("lmstudio", "LM Studio", "LM Studio", false),
     ];
+
+    private static readonly TimeSpan StaleTransientTaskAge = TimeSpan.FromHours(2);
 
     private readonly Lock _gate = new();
     private readonly Timer _debounceTimer;
@@ -214,8 +227,12 @@ public sealed class FileWatchAiAgentStatusService : IAiAgentStatusService
     private static List<AiAgentTaskEntry> ScanLocalProcesses()
     {
         List<AiAgentTaskEntry> result = [];
-        HashSet<string> seenTools = new(StringComparer.OrdinalIgnoreCase);
         DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        // Collect all matching processes per tool first so Electron GPU/renderer helpers
+        // (empty MainWindowTitle) never shadow the real titled editor window(s).
+        Dictionary<string, List<(string TargetName, string Title, bool IsCliAgent, string Folder, DateTimeOffset Started)>> byTool =
+            new(StringComparer.OrdinalIgnoreCase);
 
         Process[]? processes = null;
         try
@@ -236,9 +253,8 @@ public sealed class FileWatchAiAgentStatusService : IAiAgentStatusService
 
                 for (int j = 0; j < KnownAgentProcesses.Length; j++)
                 {
-                    (string targetName, string toolName, string title) = KnownAgentProcesses[j];
-                    if (!string.Equals(procName, targetName, StringComparison.OrdinalIgnoreCase)
-                        || !seenTools.Add(toolName))
+                    (string targetName, string toolName, string title, bool isCliAgent) = KnownAgentProcesses[j];
+                    if (!string.Equals(procName, targetName, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -272,16 +288,14 @@ public sealed class FileWatchAiAgentStatusService : IAiAgentStatusService
                         folder = string.Empty;
                     }
 
-                    bool isCliAgent = toolName is "Claude Code" or "Gemini CLI" or "Codex";
-                    result.Add(new AiAgentTaskEntry(
-                        Id: "auto:" + targetName,
-                        Title: title,
-                        ActionText: isCliAgent ? "Active CLI session detected" : "Editor running",
-                        WorkspaceFolder: folder,
-                        ToolName: toolName,
-                        Status: isCliAgent ? AiAgentStatusKind.Running : AiAgentStatusKind.Idle,
-                        StartedAtUtc: started,
-                        UpdatedAtUtc: now));
+                    if (!byTool.TryGetValue(toolName, out List<(string TargetName, string Title, bool IsCliAgent, string Folder, DateTimeOffset Started)>? list))
+                    {
+                        list = [];
+                        byTool[toolName] = list;
+                    }
+
+                    list.Add((targetName, title, isCliAgent, folder, started));
+                    break;
                 }
             }
         }
@@ -297,6 +311,53 @@ public sealed class FileWatchAiAgentStatusService : IAiAgentStatusService
                 {
                     processes[i].Dispose();
                 }
+            }
+        }
+
+        foreach (KeyValuePair<string, List<(string TargetName, string Title, bool IsCliAgent, string Folder, DateTimeOffset Started)>> kv in byTool)
+        {
+            string toolName = kv.Key;
+            List<(string TargetName, string Title, bool IsCliAgent, string Folder, DateTimeOffset Started)> candidates = kv.Value;
+
+            List<(string TargetName, string Title, bool IsCliAgent, string Folder, DateTimeOffset Started)> titled = [];
+            HashSet<string> seenFolders = new(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(candidates[i].Folder) && seenFolders.Add(candidates[i].Folder))
+                {
+                    titled.Add(candidates[i]);
+                }
+            }
+
+            if (titled.Count > 0)
+            {
+                int limit = Math.Min(titled.Count, 3);
+                for (int i = 0; i < limit; i++)
+                {
+                    var item = titled[i];
+                    result.Add(new AiAgentTaskEntry(
+                        Id: limit == 1 ? "auto:" + item.TargetName : $"auto:{item.TargetName}:{i}",
+                        Title: item.Title,
+                        ActionText: item.IsCliAgent ? "CLI process detected (no hook)" : "Editor running (no hook)",
+                        WorkspaceFolder: item.Folder,
+                        ToolName: toolName,
+                        Status: item.IsCliAgent ? AiAgentStatusKind.Running : AiAgentStatusKind.Idle,
+                        StartedAtUtc: item.Started,
+                        UpdatedAtUtc: now));
+                }
+            }
+            else if (candidates.Count > 0)
+            {
+                var item = candidates[0];
+                result.Add(new AiAgentTaskEntry(
+                    Id: "auto:" + item.TargetName,
+                    Title: item.Title,
+                    ActionText: item.IsCliAgent ? "CLI process detected (no hook)" : "Background process detected (no hook)",
+                    WorkspaceFolder: string.Empty,
+                    ToolName: toolName,
+                    Status: item.IsCliAgent ? AiAgentStatusKind.Running : AiAgentStatusKind.Idle,
+                    StartedAtUtc: item.Started,
+                    UpdatedAtUtc: now));
             }
         }
 
@@ -449,7 +510,21 @@ public sealed class FileWatchAiAgentStatusService : IAiAgentStatusService
 
                 lock (_gate)
                 {
-                    _fileTasks = parsed.FindAll(t => t.Status != AiAgentStatusKind.Done || !_clearedTaskIds.Contains(t.Id));
+                    _fileTasks = parsed.FindAll(t =>
+                    {
+                        if (t.Status == AiAgentStatusKind.Done && _clearedTaskIds.Contains(t.Id))
+                        {
+                            return false;
+                        }
+
+                        if (t.Status is AiAgentStatusKind.Running or AiAgentStatusKind.Waiting
+                            && (now - t.UpdatedAtUtc) > StaleTransientTaskAge)
+                        {
+                            return false;
+                        }
+
+                        return true;
+                    });
                 }
 
                 RecomputeAndPublish();

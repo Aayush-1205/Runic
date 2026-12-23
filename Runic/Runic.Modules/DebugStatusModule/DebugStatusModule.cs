@@ -255,8 +255,8 @@ public sealed class DebugStatusModule : IRunicModule
 
         string next = (_showFpsOnHover, _showRamOnHover) switch
         {
-            (true, true) => string.Create(CultureInfo.InvariantCulture, $"{fps:0} FPS · {ramMb:0} MB"),
-            (true, false) => string.Create(CultureInfo.InvariantCulture, $"{fps:0} FPS"),
+            (true, true) => string.Create(CultureInfo.InvariantCulture, $"UI {fps:0} FPS · {ramMb:0} MB"),
+            (true, false) => string.Create(CultureInfo.InvariantCulture, $"UI {fps:0} FPS"),
             (false, true) => string.Create(CultureInfo.InvariantCulture, $"{ramMb:0} MB"),
             (false, false) => animating ? "ACTIVE" : "IDLE",
         };

@@ -53,7 +53,7 @@ public sealed class PowerModule : IRunicModule, IPopoverModule
     public ModuleSize Measure(float maxWidth, float maxHeight, float dpiScale)
     {
         _ = dpiScale;
-        return new ModuleSize(Math.Min(maxWidth, 24f), Math.Min(maxHeight, 24f));
+        return new ModuleSize(Math.Min(maxWidth, 26f), Math.Min(maxHeight, 24f));
     }
 
     public void Render(IRenderContext context, RectF bounds)

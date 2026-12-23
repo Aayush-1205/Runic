@@ -16,7 +16,8 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
     public const string BatteryPopoverId = BatteryModule.PopoverId;
 
     private const float IconSizeDip = 14f;
-    private const float IconGapDip = 9f;
+    private const float IconGapDip = 8f;
+    private const float PadXDip = 6f;
     private const float PrivacyDotDip = 7f;
 
     private readonly IAudioService _audioService;
@@ -125,7 +126,7 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
         bool showPrivacy = privacy.IsMicrophoneInUse || privacy.IsCameraInUse;
         bool showMutedMic = mic is { IsAvailable: true, IsMuted: true };
 
-        float width = IconSizeDip; // Control center / network icon
+        float width = (PadXDip * 2f) + IconSizeDip; // Control center / network icon with balanced breathing room
         if (showMutedMic)
         {
             width += IconGapDip + (IconSizeDip - 2f);
@@ -148,7 +149,7 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
         float midY = bounds.Y + (bounds.Height * 0.5f);
         float iconPx = IconSizeDip * dpi;
         float gapPx = IconGapDip * dpi;
-        float x = bounds.X;
+        float x = bounds.X + (PadXDip * dpi);
 
         // 1. Subtle muted microphone indicator when capture endpoint is muted
         MicSnapshot? mic = _micService?.Current;
@@ -270,8 +271,10 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
         int bars = net.SignalStrength.HasValue
             ? Math.Clamp((int)Math.Ceiling(net.SignalStrength.Value / 33.3f), 1, 3)
             : 3;
-        float barW = Math.Max(2f, 2.2f * dpi);
-        float barGap = (sizePx - (3f * barW)) * 0.5f;
+        float barW = Math.Max(2f, 2.4f * dpi);
+        float barGap = Math.Max(1.6f, 2.0f * dpi);
+        float totalBarsW = (3f * barW) + (2f * barGap);
+        float startX = x + ((sizePx - totalBarsW) * 0.5f);
         float bottom = midY + (sizePx * 0.34f);
 
         for (int i = 0; i < 3; i++)
@@ -279,7 +282,7 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
             float bh = sizePx * (i == 0 ? 0.26f : (i == 1 ? 0.48f : 0.70f));
             bool active = i < bars;
             string col = active ? (net.HasInternetAccess ? tokens.TextPrimaryHex : tokens.AlertWarningHex) : tokens.TextSecondaryHex;
-            context.DrawRoundedRect(new RectF(x + (i * (barW + barGap)), bottom - bh, barW, bh), 1f * dpi, col, active ? 0.95f : 0.30f);
+            context.DrawRoundedRect(new RectF(startX + (i * (barW + barGap)), bottom - bh, barW, bh), 1f * dpi, col, active ? 0.95f : 0.30f);
         }
     }
 

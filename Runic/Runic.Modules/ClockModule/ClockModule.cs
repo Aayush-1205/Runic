@@ -13,6 +13,8 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
     public const string ModuleId = "runic.clock";
     public const string PopoverId = "runic.clock.calendar";
 
+    private const float PadXDip = 6f;
+
     private readonly Lock _gate = new();
     private readonly Action<bool, bool, bool>? _onPreferencesChanged;
     private readonly Action<IReadOnlyList<(string Label, string TimeZoneId)>>? _onWorldClocksChanged;
@@ -224,7 +226,7 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
 
         ThemeTokens tokens = context.Tokens;
         float centerY = bounds.Y + (bounds.Height * 0.5f);
-        context.DrawText(text, bounds.X, centerY, tokens.TextPrimaryHex, 1f, fontDip, tokens.FontWeight, true);
+        context.DrawText(text, bounds.X + (PadXDip * context.DpiScale), centerY, tokens.TextPrimaryHex, 1f, fontDip, tokens.FontWeight, true);
     }
 
     public PointerResult OnPointerEvent(PointerInput input) =>
@@ -300,15 +302,16 @@ public sealed class ClockModule : IRunicModule, IPopoverModule
         {
             total += text[i] switch
             {
-                >= '0' and <= '9' => fontSizeDip * 0.59f,
-                ':' or '.' or '·' => fontSizeDip * 0.30f,
-                ' ' => fontSizeDip * 0.28f,
-                'M' or 'W' => fontSizeDip * 0.78f,
+                >= '0' and <= '9' => fontSizeDip * 0.63f,
+                ':' or '.' or '·' => fontSizeDip * 0.34f,
+                ' ' => fontSizeDip * 0.30f,
+                'M' or 'W' => fontSizeDip * 0.86f,
+                >= 'A' and <= 'Z' => fontSizeDip * 0.64f,
                 _ => fontSizeDip * 0.56f,
             };
         }
 
-        return total + 4f;
+        return total + (PadXDip * 2f);
     }
 
     private static bool ParseBool(IReadOnlyDictionary<string, string> settings, string key, bool fallback) =>

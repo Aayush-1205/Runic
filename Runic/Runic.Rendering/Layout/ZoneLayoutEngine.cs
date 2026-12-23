@@ -31,6 +31,10 @@ public sealed record ZoneLayoutResult(
 /// </summary>
 public static class ZoneLayoutEngine
 {
+    public const float MinBaselineItemGapDip = 5f;
+    private const float SubPillPadXDip = 2f;
+    private const float MinSubPillClearanceDip = 4f;
+
     public static ZoneLayoutResult Compute(
         int surfaceWidthPx,
         int surfaceHeightPx,
@@ -89,7 +93,8 @@ public static class ZoneLayoutEngine
             ? Math.Clamp(6f * dpi, 2f, 10f)
             : 0f;
 
-        float effectiveItemGapDip = itemGapDip >= 0f ? Math.Max(0f, itemGapDip) : Math.Max(0f, zoneGapDip);
+        float rawItemGapDip = itemGapDip >= 0f ? Math.Max(0f, itemGapDip) : Math.Max(0f, zoneGapDip);
+        float effectiveItemGapDip = MinBaselineItemGapDip + rawItemGapDip;
 
         if (shapeMode == BarShapeMode.SegmentedIslands)
         {
@@ -99,7 +104,7 @@ public static class ZoneLayoutEngine
                 surfaceRect,
                 dpi,
                 pillHeightPx,
-                Math.Max(6f, horizontalPaddingDip),
+                Math.Max(10f, horizontalPaddingDip),
                 effectiveItemGapDip,
                 Math.Max(4f, islandGapDip),
                 shadowApronPx,
@@ -428,7 +433,7 @@ public static class ZoneLayoutEngine
         float total = 0f;
         for (int i = 0; i < specs.Count; i++)
         {
-            total += MeasureIslandWidthPx(specs[i].Items, padPx, gapPx, dpi);
+            total += MeasureIslandWidthPx(specs[i].Items, padPx, gapPx, dpi, specs[i].UseSubPills);
             if (i < specs.Count - 1)
             {
                 total += islandGapPx;
@@ -438,15 +443,21 @@ public static class ZoneLayoutEngine
         return total;
     }
 
-    private static float MeasureIslandWidthPx(List<ZoneLayoutItem> items, float padPx, float gapPx, float dpi)
+    private static float ResolveEffectiveIslandGapPx(float gapPx, float dpi, bool useSubPills) =>
+        useSubPills
+            ? Math.Max(gapPx, ((SubPillPadXDip * 2f) + MinSubPillClearanceDip) * dpi)
+            : gapPx;
+
+    private static float MeasureIslandWidthPx(List<ZoneLayoutItem> items, float padPx, float gapPx, float dpi, bool useSubPills)
     {
+        float effectiveGapPx = ResolveEffectiveIslandGapPx(gapPx, dpi, useSubPills);
         float content = 0f;
         for (int i = 0; i < items.Count; i++)
         {
             content += items[i].SizeDip.Width * dpi;
             if (i < items.Count - 1)
             {
-                content += gapPx;
+                content += effectiveGapPx;
             }
         }
 
@@ -465,10 +476,11 @@ public static class ZoneLayoutEngine
         List<PlacedZoneItem> placed,
         List<PlacedSubPill> subPills)
     {
-        float widthPx = MeasureIslandWidthPx(spec.Items, padPx, gapPx, dpi);
+        float effectiveGapPx = ResolveEffectiveIslandGapPx(gapPx, dpi, spec.UseSubPills);
+        float widthPx = MeasureIslandWidthPx(spec.Items, padPx, gapPx, dpi, spec.UseSubPills);
         RectF bounds = new(x, y, widthPx, heightPx);
         float cursor = x + padPx;
-        float subPadX = 3f * dpi;
+        float subPadX = SubPillPadXDip * dpi;
         float subPadY = Math.Min(4f * dpi, Math.Max(0f, heightPx * 0.16f));
 
         for (int i = 0; i < spec.Items.Count; i++)
@@ -490,7 +502,7 @@ public static class ZoneLayoutEngine
                 subPills.Add(new PlacedSubPill(spec.Id, subRect, spec.SubPillTintHex));
             }
 
-            cursor += wPx + gapPx;
+            cursor += wPx + effectiveGapPx;
         }
 
         RectI hit = ToRectI(bounds).Intersect(surfaceRect);
@@ -510,7 +522,7 @@ public static class ZoneLayoutEngine
             return;
         }
 
-        float subPadX = 3f * dpi;
+        float subPadX = SubPillPadXDip * dpi;
         float subPadY = 4f * dpi;
         float minInsetY = Math.Min(3f * dpi, pillHeightPx * 0.12f);
         float minTop = pillY + minInsetY;

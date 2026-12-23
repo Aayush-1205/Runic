@@ -142,7 +142,7 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
     public ModuleSize Measure(float maxWidth, float maxHeight, float dpiScale)
     {
         _ = dpiScale;
-        float width = _count > 0 ? 40f : 23f;
+        float width = _count >= 10 ? 49f : (_count > 0 ? 44f : 25f);
         return new ModuleSize(Math.Min(maxWidth, width), Math.Min(maxHeight, 26f));
     }
 
@@ -163,7 +163,7 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
             context.DrawRoundedRect(bounds, 6f * dpi, tokens.BorderColorHex, 0.14f);
         }
 
-        float x = bounds.X + (5f * dpi);
+        float x = bounds.X + (6f * dpi);
         float w = 13f * dpi;
         float trayTop = midY - (1f * dpi);
         float trayBottom = midY + (5.5f * dpi);

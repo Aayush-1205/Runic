@@ -15,6 +15,7 @@ public sealed class VolumeModule : IRunicModule, IPopoverModule
 
     private const float IconSizeDip = 14f;
     private const float GapDip = 5f;
+    private const float PadXDip = 5f;
 
     private readonly IAudioService _audioService;
     private readonly IMicService? _micService;
@@ -70,8 +71,9 @@ public sealed class VolumeModule : IRunicModule, IPopoverModule
     {
         _ = dpiScale;
         string label = FormatVolumeLabel(_audioService.Current);
-        float textEstDip = label.Length * (_fontSizeDip * 0.56f);
-        float width = IconSizeDip + GapDip + Math.Max(28f, textEstDip);
+        float labelFontDip = Math.Max(9.5f, _fontSizeDip - 1.2f);
+        float textEstDip = EstimateLabelWidthDip(label, labelFontDip, minWidthDip: 28f);
+        float width = (PadXDip * 2f) + IconSizeDip + GapDip + textEstDip;
         return new ModuleSize(Math.Min(maxWidth, width), Math.Min(maxHeight, 24f));
     }
 
@@ -82,22 +84,41 @@ public sealed class VolumeModule : IRunicModule, IPopoverModule
         ThemeTokens tokens = context.Tokens;
         AudioSnapshot audio = _audioService.Current;
         float midY = bounds.Y + (bounds.Height * 0.5f);
+        float padPx = PadXDip * dpi;
         float iconPx = IconSizeDip * dpi;
 
-        SystemStatusModule.DrawVolumeIcon(context, bounds.X, midY, iconPx, audio, tokens);
+        SystemStatusModule.DrawVolumeIcon(context, bounds.X + padPx, midY, iconPx, audio, tokens);
 
         string label = FormatVolumeLabel(audio);
         float fontDip = Math.Max(9.5f, tokens.BaseFontSizeDip - 1.2f);
         string textHex = audio.IsMuted ? tokens.AlertWarningHex : tokens.TextPrimaryHex;
         context.DrawText(
             label,
-            bounds.X + iconPx + (GapDip * dpi),
+            bounds.X + padPx + iconPx + (GapDip * dpi),
             midY,
             textHex,
             audio.IsAvailable ? 0.96f : 0.58f,
             fontDip,
             600,
             tabularNumerals: true);
+    }
+
+    internal static float EstimateLabelWidthDip(string label, float fontSizeDip, float minWidthDip)
+    {
+        float total = 0f;
+        for (int i = 0; i < label.Length; i++)
+        {
+            total += label[i] switch
+            {
+                >= '0' and <= '9' => fontSizeDip * 0.64f,
+                '%' or 'M' or 'W' => fontSizeDip * 0.90f,
+                '—' => fontSizeDip * 0.85f,
+                >= 'A' and <= 'Z' => fontSizeDip * 0.66f,
+                _ => fontSizeDip * 0.58f,
+            };
+        }
+
+        return Math.Max(minWidthDip, total + 1f);
     }
 
     public PointerResult OnPointerEvent(PointerInput input)
@@ -171,6 +192,7 @@ public sealed class BatteryModule : IRunicModule, IPopoverModule
     private const float IconWidthDip = 18f;
     private const float IconHeightDip = 10.5f;
     private const float GapDip = 5f;
+    private const float PadXDip = 5f;
 
     private readonly IBatteryService _batteryService;
     private readonly IControlCenterService? _controlCenterService;
@@ -229,8 +251,9 @@ public sealed class BatteryModule : IRunicModule, IPopoverModule
         }
 
         string label = string.Create(CultureInfo.InvariantCulture, $"{battery.Percentage}%");
-        float textEstDip = label.Length * (_fontSizeDip * 0.56f);
-        float width = IconWidthDip + GapDip + Math.Max(22f, textEstDip);
+        float labelFontDip = Math.Max(9.5f, _fontSizeDip - 1.2f);
+        float textEstDip = VolumeModule.EstimateLabelWidthDip(label, labelFontDip, minWidthDip: 26f);
+        float width = (PadXDip * 2f) + IconWidthDip + GapDip + textEstDip;
         return new ModuleSize(Math.Min(maxWidth, width), Math.Min(maxHeight, 24f));
     }
 
@@ -249,16 +272,17 @@ public sealed class BatteryModule : IRunicModule, IPopoverModule
         string semanticHex = ResolveBatteryColorHex(battery, saverOn, tokens);
 
         float midY = bounds.Y + (bounds.Height * 0.5f);
+        float padPx = PadXDip * dpi;
         float iconW = IconWidthDip * dpi;
         float iconH = IconHeightDip * dpi;
 
-        DrawColoredBatteryIcon(context, bounds.X, midY, iconW, iconH, battery, semanticHex, tokens);
+        DrawColoredBatteryIcon(context, bounds.X + padPx, midY, iconW, iconH, battery, semanticHex, tokens);
 
         string label = string.Create(CultureInfo.InvariantCulture, $"{battery.Percentage}%");
         float fontDip = Math.Max(9.5f, tokens.BaseFontSizeDip - 1.2f);
         context.DrawText(
             label,
-            bounds.X + iconW + (GapDip * dpi),
+            bounds.X + padPx + iconW + (GapDip * dpi),
             midY,
             semanticHex,
             0.96f,

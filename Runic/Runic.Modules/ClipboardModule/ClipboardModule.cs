@@ -98,7 +98,7 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
     public ModuleSize Measure(float maxWidth, float maxHeight, float dpiScale)
     {
         _ = dpiScale;
-        float width = _count > 0 ? 38f : 22f;
+        float width = _count >= 10 ? 46f : (_count > 0 ? 41f : 23f);
         return new ModuleSize(Math.Min(maxWidth, width), Math.Min(maxHeight, 26f));
     }
 
@@ -117,7 +117,7 @@ public sealed class ClipboardModule : IRunicModule, IPopoverModule
         // Crisp geometric clipboard icon
         float iconW = 11f * dpi;
         float iconH = 13f * dpi;
-        float iconX = bounds.X + (5f * dpi);
+        float iconX = bounds.X + (6f * dpi);
         float iconY = midY - (iconH * 0.5f) + (0.5f * dpi);
         string strokeHex = _hovered ? tokens.AccentHex : tokens.TextPrimaryHex;
 

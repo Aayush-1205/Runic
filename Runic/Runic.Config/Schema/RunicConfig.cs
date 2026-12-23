@@ -33,7 +33,7 @@ public sealed record GeneralConfig
     public float BottomGapDip { get; init; } = 4f;
     public float HorizontalPaddingDip { get; init; } = 16f;
     public float ZoneGapDip { get; init; } = 12f;
-    public float ItemGapDip { get; init; } = 10f;
+    public float ItemGapDip { get; init; } = 5f;
     public float IslandGapDip { get; init; } = 10f;
     public bool ShowZoneSeparators { get; init; }
     public bool StartWithWindows { get; init; }

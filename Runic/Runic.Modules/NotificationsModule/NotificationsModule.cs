@@ -50,7 +50,8 @@ public sealed class NotificationsModule : IRunicModule, IPopoverModule
     public ModuleSize Measure(float maxWidth, float maxHeight, float dpiScale)
     {
         _ = dpiScale;
-        return new ModuleSize(Math.Min(maxWidth, 24f), Math.Min(maxHeight, 24f));
+        float width = _showUnreadBadge && _inbox.UnreadCount > 0 ? 28f : 26f;
+        return new ModuleSize(Math.Min(maxWidth, width), Math.Min(maxHeight, 24f));
     }
 
     public void Render(IRenderContext context, RectF bounds)

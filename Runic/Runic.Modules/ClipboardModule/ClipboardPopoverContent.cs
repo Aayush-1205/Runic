@@ -1130,7 +1130,7 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
             return default;
         }
 
-        if (input.Kind != PointerEventKind.Down || input.Button != PointerButton.Left)
+        if (input.Kind != PointerEventKind.Down || input.Button != 0)
         {
             return default;
         }

@@ -749,7 +749,7 @@ public sealed class NowPlayingPopoverContent : IPopoverContent, IDisposable
         }
     }
 
-    private void RenderLyricsPane(
+    private static void RenderLyricsPane(
         IRenderContext context,
         RectF pane,
         LyricsSnapshot lyrics,
@@ -1003,7 +1003,7 @@ public sealed class NowPlayingPopoverContent : IPopoverContent, IDisposable
             return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
         }
 
-        if (input.Kind != PointerEventKind.Down || input.Button != PointerButton.Left)
+        if (input.Kind != PointerEventKind.Down || input.Button != 0)
         {
             return default;
         }

@@ -75,7 +75,8 @@ public static class ZoneLayoutEngine
         IReadOnlyList<PillGroup>? leftGroups,
         IReadOnlyList<PillGroup>? centerGroups,
         IReadOnlyList<PillGroup>? rightGroups,
-        float topOffsetPx = -1f)
+        float topOffsetPx = -1f,
+        float itemGapDip = -1f)
     {
         float dpi = Math.Max(0.5f, dpiScale);
         int width = Math.Max(1, surfaceWidthPx);
@@ -88,6 +89,8 @@ public static class ZoneLayoutEngine
             ? Math.Clamp(6f * dpi, 2f, 10f)
             : 0f;
 
+        float effectiveItemGapDip = itemGapDip >= 0f ? Math.Max(0f, itemGapDip) : Math.Max(0f, zoneGapDip);
+
         if (shapeMode == BarShapeMode.SegmentedIslands)
         {
             return ComputeSegmentedIslands(
@@ -97,7 +100,7 @@ public static class ZoneLayoutEngine
                 dpi,
                 pillHeightPx,
                 Math.Max(6f, horizontalPaddingDip),
-                Math.Max(0f, zoneGapDip),
+                effectiveItemGapDip,
                 Math.Max(4f, islandGapDip),
                 shadowApronPx,
                 items,
@@ -112,9 +115,9 @@ public static class ZoneLayoutEngine
         float gapDip = Math.Max(0f, zoneGapDip);
         float notchEarDip = shapeMode == BarShapeMode.TopNotch ? 12f : 0f;
 
-        float leftWidthDip = MeasureZoneWidth(items, LayoutZone.Left, gapDip);
-        float centerWidthDip = MeasureZoneWidth(items, LayoutZone.Center, gapDip);
-        float rightWidthDip = MeasureZoneWidth(items, LayoutZone.Right, gapDip);
+        float leftWidthDip = MeasureZoneWidth(items, LayoutZone.Left, effectiveItemGapDip);
+        float centerWidthDip = MeasureZoneWidth(items, LayoutZone.Center, effectiveItemGapDip);
+        float rightWidthDip = MeasureZoneWidth(items, LayoutZone.Right, effectiveItemGapDip);
 
         int activeZones = (leftWidthDip > 0f ? 1 : 0) + (centerWidthDip > 0f ? 1 : 0) + (rightWidthDip > 0f ? 1 : 0);
         float interZoneGapsDip = Math.Max(0, activeZones - 1) * gapDip;
@@ -138,6 +141,7 @@ public static class ZoneLayoutEngine
 
         float padPx = (padDip + notchEarDip) * dpi;
         float gapPx = gapDip * dpi;
+        float itemGapPx = effectiveItemGapDip * dpi;
         float innerLeft = pillBoundsPx.X + padPx;
         float innerRight = pillBoundsPx.Right - padPx;
         float innerWidth = Math.Max(0f, innerRight - innerLeft);
@@ -148,7 +152,7 @@ public static class ZoneLayoutEngine
         float leftEnd = innerLeft;
         for (int i = 0; i < items.Length; i++)
         {
-            if (items[i].Zone != LayoutZone.Left)
+            if (items[i].Zone != LayoutZone.Left || items[i].SizeDip.Width <= 0f)
             {
                 continue;
             }
@@ -159,7 +163,7 @@ public static class ZoneLayoutEngine
             placed.Add(new PlacedZoneItem(items[i].Id, LayoutZone.Left, new RectF(leftCursor, yPx, wPx, hPx)));
             leftCursor += wPx;
             leftEnd = leftCursor;
-            leftCursor += gapPx;
+            leftCursor += itemGapPx;
         }
 
         float rightTotalPx = rightWidthDip * dpi;
@@ -167,7 +171,7 @@ public static class ZoneLayoutEngine
         float rightCursor = rightStart;
         for (int i = 0; i < items.Length; i++)
         {
-            if (items[i].Zone != LayoutZone.Right)
+            if (items[i].Zone != LayoutZone.Right || items[i].SizeDip.Width <= 0f)
             {
                 continue;
             }
@@ -176,7 +180,7 @@ public static class ZoneLayoutEngine
             float hPx = Math.Min(pillHeightPx, items[i].SizeDip.Height * dpi);
             float yPx = pillY + ((pillHeightPx - hPx) * 0.5f);
             placed.Add(new PlacedZoneItem(items[i].Id, LayoutZone.Right, new RectF(rightCursor, yPx, wPx, hPx)));
-            rightCursor += wPx + gapPx;
+            rightCursor += wPx + itemGapPx;
         }
 
         float centerTotalPx = centerWidthDip * dpi;
@@ -191,7 +195,7 @@ public static class ZoneLayoutEngine
         float centerCursor = clampedCenterX;
         for (int i = 0; i < items.Length; i++)
         {
-            if (items[i].Zone != LayoutZone.Center)
+            if (items[i].Zone != LayoutZone.Center || items[i].SizeDip.Width <= 0f)
             {
                 continue;
             }
@@ -200,7 +204,7 @@ public static class ZoneLayoutEngine
             float hPx = Math.Min(pillHeightPx, items[i].SizeDip.Height * dpi);
             float yPx = pillY + ((pillHeightPx - hPx) * 0.5f);
             placed.Add(new PlacedZoneItem(items[i].Id, LayoutZone.Center, new RectF(centerCursor, yPx, wPx, hPx)));
-            centerCursor += wPx + gapPx;
+            centerCursor += wPx + itemGapPx;
         }
 
         List<PlacedSubPill> subPills = [];

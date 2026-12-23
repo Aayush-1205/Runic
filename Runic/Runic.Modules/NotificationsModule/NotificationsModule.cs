@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Shared;
 
 namespace Runic.Modules.NotificationsModule;
 
@@ -239,9 +240,14 @@ public sealed class NotificationsPopoverContent : IPopoverContent
             // Right controls: timestamp + expand chevron + hover actions
             float textX = iconRect.Right + (10f * dpi);
             RectF chevronRect = new(card.Right - (24f * dpi), card.Y + (8f * dpi), 18f * dpi, 18f * dpi);
-            string chev = expanded ? "⌃" : "⌄";
-            float chW = context.MeasureTextWidth(chev, font - 0.5f, 600, false);
-            context.DrawText(chev, chevronRect.X + ((chevronRect.Width - chW) * 0.5f), chevronRect.Y + (9f * dpi), tokens.TextSecondaryHex, 0.78f, font - 0.5f, 600, false);
+            if (expanded)
+            {
+                ModuleVectorIcons.DrawChevronUp(context, chevronRect.X + (chevronRect.Width * 0.5f), chevronRect.Y + (chevronRect.Height * 0.5f), 10f * dpi, tokens.TextSecondaryHex, 0.84f);
+            }
+            else
+            {
+                ModuleVectorIcons.DrawChevronDown(context, chevronRect.X + (chevronRect.Width * 0.5f), chevronRect.Y + (chevronRect.Height * 0.5f), 10f * dpi, tokens.TextSecondaryHex, 0.84f);
+            }
 
             RectF dismissRect = RectF.Empty;
             RectF snoozeRect = RectF.Empty;

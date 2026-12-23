@@ -18,6 +18,8 @@ public sealed class PluginLoaderService : IPluginLoader
     private static readonly HashSet<string> ReservedBuiltInIds = new(StringComparer.OrdinalIgnoreCase)
     {
         "runic.clock",
+        "runic.volume",
+        "runic.battery",
         "runic.system",
         "runic.media",
         "runic.activewindow",

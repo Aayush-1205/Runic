@@ -382,6 +382,12 @@ public sealed partial class CustomizerWindow
         geoBody.Children.Add(BuildSliderRow("Horizontal padding", d.General.HorizontalPaddingDip, 4, 36, 1, " dp", true,
             v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { HorizontalPaddingDip = (float)v } })));
 
+        geoBody.Children.Add(BuildSliderRow("Plugin spacing", d.General.ItemGapDip, 0, 24, 1, " dp", true,
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { ItemGapDip = (float)v } })));
+
+        geoBody.Children.Add(BuildToggleRow("Show zone separators (|)", "Draw subtle vertical hairline dividers between Left, Center, and Right zones.", d.General.ShowZoneSeparators,
+            v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { ShowZoneSeparators = v } })));
+
         if (shape == BarShapeMode.TopNotch)
         {
             geoBody.Children.Add(BuildSliderRow("Bottom corner radius", d.Appearance.PillCornerRadiusDip, 4, 28, 1, " dp", true,

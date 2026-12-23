@@ -17,7 +17,7 @@ public static class LayoutPresetCatalog
             ShapeMode: BarShapeMode.SegmentedIslands,
             Left: ["runic.activewindow"],
             Center: ["runic.media"],
-            Right: ["runic.system", "runic.clipboard", "runic.fileshelf", "runic.clock"],
+            Right: ["runic.volume", "runic.battery", "runic.system", "runic.clipboard", "runic.fileshelf", "runic.clock"],
             LeftGroups:
             [
                 new PillGroup("left.main", "Focused App", ["runic.activewindow"], UseSubPills: false),
@@ -28,7 +28,7 @@ public static class LayoutPresetCatalog
             ],
             RightGroups:
             [
-                new PillGroup("right.utils", "Utilities", ["runic.system", "runic.clipboard", "runic.fileshelf"], UseSubPills: true),
+                new PillGroup("right.utils", "Utilities", ["runic.volume", "runic.battery", "runic.system", "runic.clipboard", "runic.fileshelf"], UseSubPills: true),
                 new PillGroup("right.clock", "Clock", ["runic.clock"], UseSubPills: false),
             ],
             IsBuiltIn: true),
@@ -38,7 +38,7 @@ public static class LayoutPresetCatalog
             ShapeMode: BarShapeMode.TopNotch,
             Left: [],
             Center: ["runic.media", "runic.clock"],
-            Right: ["runic.system"],
+            Right: ["runic.volume", "runic.battery", "runic.system"],
             IsBuiltIn: true),
         new(
             Id: "minimal-right",
@@ -46,7 +46,7 @@ public static class LayoutPresetCatalog
             ShapeMode: BarShapeMode.FloatingPill,
             Left: [],
             Center: [],
-            Right: ["runic.system", "runic.clock"],
+            Right: ["runic.volume", "runic.battery", "runic.system", "runic.clock"],
             IsBuiltIn: true),
         new(
             Id: "full-width-dock",
@@ -54,10 +54,10 @@ public static class LayoutPresetCatalog
             ShapeMode: BarShapeMode.DockedBar,
             Left: ["runic.activewindow"],
             Center: ["runic.media"],
-            Right: ["runic.clipboard", "runic.fileshelf", "runic.system", "runic.clock"],
+            Right: ["runic.clipboard", "runic.fileshelf", "runic.volume", "runic.battery", "runic.system", "runic.clock"],
             RightGroups:
             [
-                new PillGroup("right.dock", "Utility Group", ["runic.clipboard", "runic.fileshelf", "runic.system"], UseSubPills: true),
+                new PillGroup("right.dock", "Utility Group", ["runic.clipboard", "runic.fileshelf", "runic.volume", "runic.battery", "runic.system"], UseSubPills: true),
                 new PillGroup("right.clock", "Clock", ["runic.clock"], UseSubPills: false),
             ],
             IsBuiltIn: true),

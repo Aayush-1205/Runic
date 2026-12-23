@@ -29,6 +29,8 @@ public sealed class PopoverManager : IPopoverHost
     private readonly ZeroIdleRenderScheduler _scheduler;
     private readonly SpringTrack _openSpring;
 
+    private readonly Dictionary<string, PinnedWindowEntry> _pinnedWindows = new(StringComparer.Ordinal);
+
     private LayeredPopoverWindow? _window;
     private PopoverRenderer? _renderer;
     private IPopoverContent? _activeContent;
@@ -43,9 +45,11 @@ public sealed class PopoverManager : IPopoverHost
 
     public bool IsOpen => _isOpen;
     public bool IsPinned => _isOpen && _isPinned;
+    public bool HasPinnedWindows => _pinnedWindows.Count > 0;
     public string? ActiveOwnerId => _isOpen ? _activeOwnerId : null;
 
     public event EventHandler<string?>? ActivePopoverChanged;
+    public event Action<bool>? PinnedWindowsChanged;
     public event Action<IReadOnlyList<string>>? FilesDropped;
 
     public PopoverManager(
@@ -84,6 +88,19 @@ public sealed class PopoverManager : IPopoverHost
         if (!_dispatcher.CheckAccess())
         {
             _ = _dispatcher.BeginInvoke(() => Open(request));
+            return;
+        }
+
+        if (_pinnedWindows.TryGetValue(request.OwnerId, out PinnedWindowEntry? existingPinned))
+        {
+            if (_isOpen && !_isClosing)
+            {
+                Close();
+            }
+
+            existingPinned.Window.SetVisibility(visible: true, allowFocus: false);
+            RenderPinned(existingPinned);
+            (request.Content as IDisposable)?.Dispose();
             return;
         }
 
@@ -213,6 +230,36 @@ public sealed class PopoverManager : IPopoverHost
 
         _needsPaint = true;
         _scheduler.InvalidateRect(RectI.Empty);
+    }
+
+    public void InvalidateOwners(params string[] ownerIds)
+    {
+        if (_disposed || ownerIds.Length == 0)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(() => InvalidateOwners(ownerIds));
+            return;
+        }
+
+        string? active = _isOpen ? _activeOwnerId : null;
+        for (int i = 0; i < ownerIds.Length; i++)
+        {
+            string id = ownerIds[i];
+            if (active is not null && string.Equals(active, id, StringComparison.Ordinal))
+            {
+                _needsPaint = true;
+                _scheduler.InvalidateRect(RectI.Empty);
+            }
+
+            if (_pinnedWindows.TryGetValue(id, out PinnedWindowEntry? pinned))
+            {
+                RenderPinned(pinned);
+            }
+        }
     }
 
     public void RefreshLayout()
@@ -417,12 +464,246 @@ public sealed class PopoverManager : IPopoverHost
             return;
         }
 
+        if (pinned && _activeContent is IDetachablePopoverContent && _activeOwnerId is not null && _activeMonitor is not null && _window is not null)
+        {
+            PromoteActiveToPinned();
+            return;
+        }
+
         _isPinned = pinned;
         _window?.SetOutsideClickHook(!pinned && _configService.Current.Popover.CloseOnOutsideClick, _anchorRectPx);
         Invalidate();
     }
 
-    private void OnThemeChanged(object? sender, ThemeTokens tokens) => Invalidate();
+    private void PromoteActiveToPinned()
+    {
+        string ownerId = _activeOwnerId!;
+        IPopoverContent content = _activeContent!;
+        MonitorSnapshot monitor = _activeMonitor!;
+        RectI startBounds = _window!.WindowBounds;
+
+        // Clear active transient slot WITHOUT disposing content since ownership transfers.
+        _isOpen = false;
+        _isClosing = false;
+        _isPinned = false;
+        _activeOwnerId = null;
+        _activeContent = null;
+        _activeMonitor = null;
+        _anchorRectPx = RectI.Empty;
+
+        _window.SetOutsideClickHook(enabled: false, RectI.Empty);
+        _window.SetVisibility(visible: false, allowFocus: false);
+        _scheduler.SetSuspended(true);
+        ActivePopoverChanged?.Invoke(this, null);
+
+        if (_pinnedWindows.ContainsKey(ownerId))
+        {
+            ClosePinned(ownerId);
+        }
+
+        LayeredPopoverWindow pinnedWindow = new(monitor);
+        PopoverRenderer pinnedRenderer = new(_themePainter);
+        pinnedWindow.SetWindowBounds(startBounds);
+
+        PinnedWindowEntry entry = new(ownerId, pinnedWindow, pinnedRenderer, content, monitor);
+        _pinnedWindows[ownerId] = entry;
+
+        if (content is IDetachablePopoverContent detachable)
+        {
+            detachable.BindPinCallbacks(
+                () => true,
+                nextPinned =>
+                {
+                    if (!nextPinned)
+                    {
+                        ClosePinned(ownerId);
+                    }
+                });
+        }
+
+        pinnedWindow.PointerEvent += input => OnPinnedPointerEvent(entry, input);
+        pinnedWindow.CaptureLost += () => entry.IsDragging = false;
+        pinnedWindow.SetOutsideClickHook(enabled: false, RectI.Empty);
+        pinnedWindow.SetVisibility(visible: true, allowFocus: false);
+
+        ThemeTokens tokens = _themeProvider.ActiveTokens;
+        _ = DwmBackdropHelper.TryApplyBackdrop(
+            pinnedWindow.Handle,
+            tokens.BackdropMode,
+            tokens.IsDarkMode,
+            isLayeredPerPixelAlpha: true);
+
+        RenderPinned(entry);
+        PinnedWindowsChanged?.Invoke(true);
+        _logger.LogInformation("Detached pinned telemetry window for owner '{OwnerId}'.", ownerId);
+    }
+
+    public void ClosePinned(string ownerId)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(() => ClosePinned(ownerId));
+            return;
+        }
+
+        if (!_pinnedWindows.Remove(ownerId, out PinnedWindowEntry? entry))
+        {
+            return;
+        }
+
+        entry.Window.SetVisibility(visible: false, allowFocus: false);
+        entry.Content.OnClosed();
+        (entry.Content as IDisposable)?.Dispose();
+        entry.Renderer.Dispose();
+        entry.Window.Dispose();
+        PinnedWindowsChanged?.Invoke(_pinnedWindows.Count > 0);
+        _logger.LogInformation("Closed pinned telemetry window for owner '{OwnerId}'.", ownerId);
+    }
+
+    private void RenderPinned(PinnedWindowEntry entry)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        PopoverConfig cfg = _configService.Current.Popover;
+        RectI bounds = entry.Window.WindowBounds;
+        _ = entry.Renderer.RenderAndPresent(
+            entry.Window,
+            bounds.Width,
+            bounds.Height,
+            _themeProvider.ActiveTokens,
+            cfg.CornerRadiusDip,
+            cfg.PaddingDip,
+            openProgress: 1f,
+            entry.Content);
+    }
+
+    private void OnPinnedPointerEvent(PinnedWindowEntry entry, PointerInput input)
+    {
+        if (_disposed || !_pinnedWindows.ContainsKey(entry.OwnerId))
+        {
+            return;
+        }
+
+        RectI winBounds = entry.Window.WindowBounds;
+        int screenX = winBounds.X + (int)MathF.Round(input.X);
+        int screenY = winBounds.Y + (int)MathF.Round(input.Y);
+
+        if (input.Kind == PointerEventKind.Move)
+        {
+            if (entry.IsDragging)
+            {
+                int nextX = entry.DragStartWinX + (screenX - entry.DragAnchorScreenX);
+                int nextY = entry.DragStartWinY + (screenY - entry.DragAnchorScreenY);
+
+                RectI work = LayeredPopoverWindow.GetMonitorWorkAreaForPoint(screenX, screenY);
+                if (work.IsEmpty)
+                {
+                    work = entry.Monitor.WorkAreaBounds;
+                }
+
+                int minVisible = 48;
+                int minX = work.X - winBounds.Width + minVisible;
+                int maxX = work.Right - minVisible;
+                int minY = work.Y;
+                int maxY = Math.Max(work.Y, work.Bottom - minVisible);
+
+                nextX = Math.Clamp(nextX, minX, maxX);
+                nextY = Math.Clamp(nextY, minY, maxY);
+                entry.Window.SetWindowBounds(new RectI(nextX, nextY, winBounds.Width, winBounds.Height));
+                entry.Window.SetPointerCursor(false);
+                return;
+            }
+
+            entry.Window.SetPointerCursor(entry.Content.IsInteractiveAt(input.X, input.Y));
+            PointerResult moveResult = entry.Content.OnPointerEvent(input);
+            if (moveResult.RequestRepaint)
+            {
+                RenderPinned(entry);
+            }
+
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Up)
+        {
+            entry.IsDragging = false;
+            PointerResult upResult = entry.Content.OnPointerEvent(input);
+            if (upResult.RequestRepaint)
+            {
+                RenderPinned(entry);
+            }
+
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Leave)
+        {
+            entry.Window.SetPointerCursor(false);
+            PointerResult leaveResult = entry.Content.OnPointerEvent(input);
+            if (leaveResult.RequestRepaint)
+            {
+                RenderPinned(entry);
+            }
+
+            return;
+        }
+
+        if (input.Kind == PointerEventKind.Down && input.Button == 0)
+        {
+            float dpi = Math.Max(0.5f, entry.Monitor.DpiScale);
+            float headerBottomPx = PopoverRenderer.ComputeShadowApronPx(dpi) + ((_configService.Current.Popover.PaddingDip + 30f) * dpi);
+            bool hitHeaderControl = entry.Content is IDetachablePopoverContent detachable && detachable.IsHeaderControlAt(input.X, input.Y);
+            if (input.Y <= headerBottomPx && !hitHeaderControl)
+            {
+                entry.IsDragging = true;
+                entry.DragAnchorScreenX = screenX;
+                entry.DragAnchorScreenY = screenY;
+                entry.DragStartWinX = winBounds.X;
+                entry.DragStartWinY = winBounds.Y;
+                return;
+            }
+        }
+
+        PointerResult result = entry.Content.OnPointerEvent(input);
+        if (result.RequestRepaint && _pinnedWindows.ContainsKey(entry.OwnerId))
+        {
+            RenderPinned(entry);
+        }
+    }
+
+    private void OnThemeChanged(object? sender, ThemeTokens tokens)
+    {
+        Invalidate();
+        if (_disposed || _pinnedWindows.Count == 0)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(() =>
+            {
+                foreach (PinnedWindowEntry entry in _pinnedWindows.Values)
+                {
+                    RenderPinned(entry);
+                }
+            });
+            return;
+        }
+
+        foreach (PinnedWindowEntry entry in _pinnedWindows.Values)
+        {
+            RenderPinned(entry);
+        }
+    }
 
     private void OnWindowOutsideClicked()
     {
@@ -459,6 +740,11 @@ public sealed class PopoverManager : IPopoverHost
         bool handled = _activeContent.OnKeyDown(virtualKey);
         if (handled)
         {
+            if (!_activeContent.WantsTemporaryFocus && _window?.HasTemporaryFocus == true)
+            {
+                RequestTemporaryFocus(false);
+            }
+
             Invalidate();
         }
 
@@ -474,10 +760,25 @@ public sealed class PopoverManager : IPopoverHost
             return;
         }
 
+        if (input.Kind == PointerEventKind.Move)
+        {
+            _window?.SetPointerCursor(_activeContent.IsInteractiveAt(input.X, input.Y));
+        }
+        else if (input.Kind == PointerEventKind.Leave)
+        {
+            _window?.SetPointerCursor(false);
+        }
+
         PointerResult result = _activeContent.OnPointerEvent(input);
         if (result.RequestFocus)
         {
             RequestTemporaryFocus(true);
+        }
+        else if (input.Kind == PointerEventKind.Down
+            && _window?.HasTemporaryFocus == true
+            && !_activeContent.WantsTemporaryFocus)
+        {
+            RequestTemporaryFocus(false);
         }
 
         if (result.RequestRepaint)
@@ -532,8 +833,37 @@ public sealed class PopoverManager : IPopoverHost
             _window = null;
         }
 
+        foreach (PinnedWindowEntry entry in _pinnedWindows.Values)
+        {
+            entry.Content.OnClosed();
+            (entry.Content as IDisposable)?.Dispose();
+            entry.Renderer.Dispose();
+            entry.Window.Dispose();
+        }
+
+        _pinnedWindows.Clear();
+
         _renderer?.Dispose();
         _renderer = null;
         _scheduler.Dispose();
+    }
+
+    private sealed class PinnedWindowEntry(
+        string ownerId,
+        LayeredPopoverWindow window,
+        PopoverRenderer renderer,
+        IPopoverContent content,
+        MonitorSnapshot monitor)
+    {
+        public string OwnerId { get; } = ownerId;
+        public LayeredPopoverWindow Window { get; } = window;
+        public PopoverRenderer Renderer { get; } = renderer;
+        public IPopoverContent Content { get; } = content;
+        public MonitorSnapshot Monitor { get; } = monitor;
+        public bool IsDragging { get; set; }
+        public int DragAnchorScreenX { get; set; }
+        public int DragAnchorScreenY { get; set; }
+        public int DragStartWinX { get; set; }
+        public int DragStartWinY { get; set; }
     }
 }

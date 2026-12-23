@@ -71,28 +71,42 @@ public sealed class PopoverRenderer : IDisposable
                 ? new SKPaint { Color = SKColors.White.WithAlpha(layerAlpha) }
                 : null;
             int saveCount = layerPaint is not null ? canvas.SaveLayer(layerPaint) : canvas.Save();
+            try
+            {
+                BarShapePainter.DrawCardSurface(
+                    canvas,
+                    cardRect,
+                    radiusPx,
+                    apronPx,
+                    dpi,
+                    tokens,
+                    content.PopoverTintHex,
+                    content.PopoverTintOpacity);
 
-            BarShapePainter.DrawCardSurface(
-                canvas,
-                cardRect,
-                radiusPx,
-                apronPx,
-                dpi,
-                tokens,
-                content.PopoverTintHex,
-                content.PopoverTintOpacity);
+                float padPx = paddingDip * dpi;
+                RectF contentBounds = new(
+                    cardRect.Left + padPx,
+                    cardRect.Top + padPx,
+                    Math.Max(0f, cardRect.Width - (padPx * 2f)),
+                    Math.Max(0f, cardRect.Height - (padPx * 2f)));
 
-            float padPx = paddingDip * dpi;
-            RectF contentBounds = new(
-                cardRect.Left + padPx,
-                cardRect.Top + padPx,
-                Math.Max(0f, cardRect.Width - (padPx * 2f)),
-                Math.Max(0f, cardRect.Height - (padPx * 2f)));
-
-            SkiaRenderContext renderContext = new(canvas, _painter, dpi, tokens);
-            content.Render(renderContext, contentBounds);
-
-            canvas.RestoreToCount(saveCount);
+                SkiaRenderContext renderContext = new(canvas, _painter, dpi, tokens);
+                using SKRoundRect cardRoundRect = new(cardRect, radiusPx, radiusPx);
+                int clipSave = canvas.Save();
+                try
+                {
+                    canvas.ClipRoundRect(cardRoundRect, SKClipOperation.Intersect, antialias: true);
+                    content.Render(renderContext, contentBounds);
+                }
+                finally
+                {
+                    canvas.RestoreToCount(clipSave);
+                }
+            }
+            finally
+            {
+                canvas.RestoreToCount(saveCount);
+            }
         }
 
         canvas.Flush();

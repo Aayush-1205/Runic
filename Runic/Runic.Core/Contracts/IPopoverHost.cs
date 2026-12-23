@@ -10,6 +10,7 @@ public interface IPopoverContent
 {
     string Id { get; }
     bool RequestTemporaryFocusOnOpen => false;
+    bool WantsTemporaryFocus => RequestTemporaryFocusOnOpen;
     float? PreferredMaxWidthDip => null;
     string? PopoverTintHex => null;
     float PopoverTintOpacity => 0f;
@@ -17,10 +18,21 @@ public interface IPopoverContent
     ModuleSize Measure(float maxWidthDip, float maxHeightDip, float dpiScale);
     void Render(IRenderContext context, RectF contentBoundsPx);
     PointerResult OnPointerEvent(PointerInput input) => default;
+    bool IsInteractiveAt(float x, float y) => false;
     bool OnTextInput(char ch) => false;
     bool OnKeyDown(int virtualKey) => false;
     void OnOpened() { }
     void OnClosed() { }
+}
+
+/// <summary>
+/// Optional interface for popover content that can detach into a persistent,
+/// independently pinned and draggable floating mini-window.
+/// </summary>
+public interface IDetachablePopoverContent
+{
+    void BindPinCallbacks(Func<bool> isPinned, Action<bool> setPinned);
+    bool IsHeaderControlAt(float x, float y) => false;
 }
 
 /// <summary>

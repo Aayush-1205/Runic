@@ -784,14 +784,35 @@ public sealed class OverlayManager : IDisposable
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
-        else if (string.Equals(id, SystemStatusModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(id, VolumeModule.ModuleId, StringComparison.OrdinalIgnoreCase))
         {
             SystemSettings s = config.Modules.Settings.System;
             Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
             {
                 ["volumeScrollStepPercent"] = s.VolumeScrollStepPercent.ToString(CultureInfo.InvariantCulture),
-                ["showVolumePill"] = s.ShowVolumePill ? "true" : "false",
-                ["showBatteryPill"] = s.ShowBatteryPill ? "true" : "false",
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            VolumeModule module = new(_audioService, _micService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, BatteryModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            BatteryModule module = new(_batteryService, _controlCenterService);
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, SystemStatusModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            SystemSettings s = config.Modules.Settings.System;
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
                 ["showBrightnessControl"] = s.ShowBrightnessControl ? "true" : "false",
                 ["showBluetoothBattery"] = s.ShowBluetoothBattery ? "true" : "false",
                 ["showSystemDetails"] = s.ShowSystemDetails ? "true" : "false",
@@ -901,7 +922,8 @@ public sealed class OverlayManager : IDisposable
                 paths => BeginFileDragRequested?.Invoke(paths),
                 hovered => OnFileShelfHoverChanged(instance, moduleRef!, hovered),
                 OnFileShelfPopoverInvalidateRequested,
-                () => FileShelfAddFolderRequested?.Invoke());
+                () => FileShelfAddFolderRequested?.Invoke(),
+                OnPopoverRelayoutRequested);
             moduleRef = module;
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
@@ -1611,7 +1633,7 @@ public sealed class OverlayManager : IDisposable
         IReadOnlyList<PillGroup> centerGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Center);
         IReadOnlyList<PillGroup> rightGroups = LayoutPresetCatalog.ResolveZoneGroups(config.Layout, LayoutZone.Right);
 
-        float extraWidthDip = Math.Max(0f, hover * 16f);
+        const float extraWidthDip = 0f;
 
         SurfaceFrameResult frameResult = instance.Renderer.RenderAndPresent(
             instance.Window,
@@ -1692,7 +1714,9 @@ public sealed class OverlayManager : IDisposable
                     }
                 }
             },
-            topOffsetPx);
+            topOffsetPx,
+            config.General.ItemGapDip,
+            config.General.ShowZoneSeparators);
 
         instance.LastPillHitRect = frameResult.HitRectPx;
         instance.LastIslandHitRects = frameResult.HitRectsPx ?? (frameResult.HitRectPx.IsEmpty ? [] : [frameResult.HitRectPx]);
@@ -1731,6 +1755,7 @@ public sealed class OverlayManager : IDisposable
 
             _ = instance.HoverSpring.SetTarget(1f);
             UpdateHoveredModule(instance, input);
+            instance.Window.SetPointerCursor(IsClickableAt(instance, input.X, input.Y));
             instance.NeedsPaint = true;
             _scheduler.NotifyMotionStarted();
             return;
@@ -1744,6 +1769,7 @@ public sealed class OverlayManager : IDisposable
             _ = instance.HoverSpring.SetTarget(0f);
             _ = instance.PressSpring.SetTarget(0f);
             ClearHoveredModule(instance, input);
+            instance.Window.SetPointerCursor(false);
             instance.NeedsPaint = true;
             _scheduler.NotifyMotionStarted();
 
@@ -1822,10 +1848,22 @@ public sealed class OverlayManager : IDisposable
         if (input.Kind == PointerEventKind.Move)
         {
             UpdateHoveredModule(instance, input);
+            instance.Window.SetPointerCursor(IsClickableAt(instance, input.X, input.Y));
             return;
         }
 
         ForwardPointerToModules(instance, input);
+    }
+
+    private bool IsClickableAt(OverlayInstance instance, float x, float y)
+    {
+        if (_alertQueue.ActiveAlert is not null)
+        {
+            return true;
+        }
+
+        return TryFindHitModule(instance, x, y, out HostedModule hit, out _)
+            && hit.Module is IPopoverModule or DebugStatusModule;
     }
 
     private bool TryFindHitModule(

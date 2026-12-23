@@ -89,7 +89,9 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
         IReadOnlyList<PillGroup>? centerGroups,
         IReadOnlyList<PillGroup>? rightGroups,
         Action<SKCanvas, ZoneLayoutResult, float>? drawContent,
-        float topOffsetPx = -1f)
+        float topOffsetPx = -1f,
+        float itemGapDip = -1f,
+        bool showZoneSeparators = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(surface);
@@ -115,7 +117,8 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
             leftGroups,
             centerGroups,
             rightGroups,
-            topOffsetPx);
+            topOffsetPx,
+            itemGapDip);
 
         using SKCanvas canvas = new(_bitmap!);
         canvas.Clear(SKColors.Transparent);
@@ -155,6 +158,11 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
                 PlacedSubPill sub = layout.SubPills[i];
                 BarShapePainter.DrawSubPill(canvas, sub.BoundsPx, dpi, tokens, sub.TintOverrideHex);
             }
+        }
+
+        if (showZoneSeparators && shapeMode != BarShapeMode.SegmentedIslands && !layout.PillBoundsPx.IsEmpty)
+        {
+            DrawZoneSeparators(canvas, layout, dpi, tokens);
         }
 
         drawContent?.Invoke(canvas, layout, dpi);
@@ -240,6 +248,73 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
             presentedDirty);
 
         return wakeRect;
+    }
+
+    private static void DrawZoneSeparators(SKCanvas canvas, ZoneLayoutResult layout, float dpi, ThemeTokens tokens)
+    {
+        bool hasLeft = false, hasCenter = false, hasRight = false;
+        float leftMax = float.MinValue, centerMin = float.MaxValue, centerMax = float.MinValue, rightMin = float.MaxValue;
+
+        for (int i = 0; i < layout.Items.Count; i++)
+        {
+            PlacedZoneItem item = layout.Items[i];
+            if (item.BoundsPx.Width <= 0f)
+            {
+                continue;
+            }
+
+            switch (item.Zone)
+            {
+                case LayoutZone.Left:
+                    hasLeft = true;
+                    if (item.BoundsPx.Right > leftMax) leftMax = item.BoundsPx.Right;
+                    break;
+                case LayoutZone.Center:
+                    hasCenter = true;
+                    if (item.BoundsPx.X < centerMin) centerMin = item.BoundsPx.X;
+                    if (item.BoundsPx.Right > centerMax) centerMax = item.BoundsPx.Right;
+                    break;
+                case LayoutZone.Right:
+                    hasRight = true;
+                    if (item.BoundsPx.X < rightMin) rightMin = item.BoundsPx.X;
+                    break;
+            }
+        }
+
+        float insetY = Math.Min(layout.PillBoundsPx.Height * 0.24f, 7f * dpi);
+        float y1 = layout.PillBoundsPx.Y + insetY;
+        float y2 = layout.PillBoundsPx.Bottom - insetY;
+        if (y2 <= y1)
+        {
+            return;
+        }
+
+        SKColor color = ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(72);
+        using SKPaint paint = new()
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = Math.Max(1f, dpi * 0.9f),
+            StrokeCap = SKStrokeCap.Round,
+            Color = color,
+        };
+
+        if (hasLeft && hasCenter && centerMin > leftMax + 1f)
+        {
+            float sepX = (leftMax + centerMin) * 0.5f;
+            canvas.DrawLine(sepX, y1, sepX, y2, paint);
+        }
+
+        if (hasCenter && hasRight && rightMin > centerMax + 1f)
+        {
+            float sepX = (centerMax + rightMin) * 0.5f;
+            canvas.DrawLine(sepX, y1, sepX, y2, paint);
+        }
+        else if (hasLeft && hasRight && !hasCenter && rightMin > leftMax + 1f)
+        {
+            float sepX = (leftMax + rightMin) * 0.5f;
+            canvas.DrawLine(sepX, y1, sepX, y2, paint);
+        }
     }
 
     public void ResetDirtyTracking()

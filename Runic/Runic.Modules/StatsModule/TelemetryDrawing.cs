@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Shared;
 
 namespace Runic.Modules.StatsModule;
 
@@ -106,6 +107,21 @@ internal static class TelemetryDrawing
         context.DrawLine(cx - (2.2f * dpi), cy - (2f * dpi), cx + (2.2f * dpi), cy - (2f * dpi), sw, color, op);
         context.DrawLine(cx - (4f * dpi), cy + (1.5f * dpi), cx + (4f * dpi), cy + (1.5f * dpi), sw, color, op);
         context.DrawLine(cx, cy + (1.5f * dpi), cx, cy + (5.5f * dpi), sw, color, op);
+        return btn;
+    }
+
+    public static RectF DrawCloseButton(
+        IRenderContext context,
+        float rightX,
+        float topY,
+        ThemeTokens tokens)
+    {
+        float dpi = context.DpiScale;
+        float size = 22f * dpi;
+        RectF btn = new(rightX - size, topY, size, size);
+        context.DrawRoundedRect(btn, 6f * dpi, tokens.BorderColorHex, 0.12f);
+        context.DrawRoundedRectStroke(btn, 6f * dpi, Math.Max(1f, dpi * 0.85f), tokens.BorderColorHex, 0.20f);
+        ModuleVectorIcons.DrawClose(context, btn.X + (btn.Width * 0.5f), btn.Y + (btn.Height * 0.5f), 10f * dpi, tokens.TextSecondaryHex, 0.90f);
         return btn;
     }
 

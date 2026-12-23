@@ -490,7 +490,9 @@ public sealed partial class CustomizerWindow : Window
             {
                 "runic.clock" => "10:42",
                 "runic.media" => "Now Playing",
-                "runic.system" => "84% · Wi-Fi",
+                "runic.volume" => "64%",
+                "runic.battery" => "84%",
+                "runic.system" => "Wi-Fi",
                 "runic.weather" => "19°C",
                 "runic.cpu" => "13%",
                 "runic.ram" => "64%",

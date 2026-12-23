@@ -138,6 +138,24 @@ public sealed class VolumeFlyoutPopoverContent : IPopoverContent
         }
     }
 
+    public bool IsInteractiveAt(float x, float y)
+    {
+        if (Contains(_muteBtnPx, x, y) || Contains(_sliderTrackPx, x, y) || Contains(_micTogglePx, x, y))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < _deviceRows.Count; i++)
+        {
+            if (Contains(_deviceRows[i].Bounds, x, y))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public PointerResult OnPointerEvent(PointerInput input)
     {
         if (input.Kind == PointerEventKind.Wheel && Math.Abs(input.WheelDelta) > 0.1f)
@@ -298,16 +316,20 @@ public sealed class BatteryFlyoutPopoverContent : IPopoverContent
         float font = tokens.BaseFontSizeDip;
         float y = contentBoundsPx.Y;
         BatterySnapshot bat = _batteryService.Current;
+        bool saverOn = _controlCenterService?.Current.BatterySaverEnabled == true;
+        string semanticHex = BatteryModule.ResolveBatteryColorHex(bat, saverOn, tokens);
 
         context.DrawText("Battery", contentBoundsPx.X, y + (10f * dpi), tokens.TextPrimaryHex, 1f, Math.Max(12f, font + 0.5f), 600, false);
-        string status = bat.IsCharging ? "Charging" : (bat.IsOnAcPower ? "Plugged in" : "On battery");
+        string status = saverOn
+            ? "Battery Saver"
+            : (bat.IsCharging ? "Charging" : (bat.IsOnAcPower ? "Plugged in" : "On battery"));
         float statusW = context.MeasureTextWidth(status, font - 1.5f, 500, false);
-        context.DrawText(status, contentBoundsPx.Right - statusW, y + (10f * dpi), bat.IsCharging ? tokens.AccentHex : tokens.TextSecondaryHex, 0.90f, font - 1.5f, 500, false);
+        context.DrawText(status, contentBoundsPx.Right - statusW, y + (10f * dpi), semanticHex, 0.92f, font - 1.5f, 500, false);
         y += 28f * dpi;
 
         // Large percentage + remaining estimate
         string pct = bat.HasBattery ? string.Create(CultureInfo.InvariantCulture, $"{bat.Percentage}%") : "AC";
-        context.DrawText(pct, contentBoundsPx.X, y + (14f * dpi), tokens.TextPrimaryHex, 1f, 22f, 700, true);
+        context.DrawText(pct, contentBoundsPx.X, y + (14f * dpi), semanticHex, 1f, 22f, 700, true);
 
         if (bat.EstimatedRemaining is { TotalMinutes: > 0 } rem && !bat.IsCharging)
         {
@@ -326,16 +348,12 @@ public sealed class BatteryFlyoutPopoverContent : IPopoverContent
         float barH = 8f * dpi;
         context.DrawRoundedRect(new RectF(contentBoundsPx.X, y, contentBoundsPx.Width, barH), barH * 0.5f, tokens.BorderColorHex, 0.22f);
         float fillFrac = bat.HasBattery ? Math.Clamp(bat.Percentage / 100f, 0f, 1f) : 1f;
-        string barHex = bat.IsCharging
-            ? tokens.AccentHex
-            : (bat.HasBattery && bat.Percentage <= 20 ? tokens.AlertCriticalHex : tokens.TextPrimaryHex);
-        context.DrawRoundedRect(new RectF(contentBoundsPx.X, y, Math.Max(4f * dpi, contentBoundsPx.Width * fillFrac), barH), barH * 0.5f, barHex, 0.96f);
+        context.DrawRoundedRect(new RectF(contentBoundsPx.X, y, Math.Max(4f * dpi, contentBoundsPx.Width * fillFrac), barH), barH * 0.5f, semanticHex, 0.96f);
         y += barH + (14f * dpi);
 
         // Quick action pills
         float gap = 8f * dpi;
         float halfW = (contentBoundsPx.Width - gap) * 0.5f;
-        bool saverOn = _controlCenterService?.Current.BatterySaverEnabled == true;
         _saverBtnPx = new RectF(contentBoundsPx.X, y, halfW, 28f * dpi);
         context.DrawRoundedRect(_saverBtnPx, 7f * dpi, saverOn ? tokens.AccentHex : tokens.BorderColorHex, saverOn ? 0.28f : 0.14f);
         string saverLabel = saverOn ? "Saver: On" : "Battery Saver";
@@ -348,6 +366,9 @@ public sealed class BatteryFlyoutPopoverContent : IPopoverContent
         float setw = context.MeasureTextWidth(setLabel, font - 1.5f, 500, false);
         context.DrawText(setLabel, _settingsBtnPx.X + ((halfW - setw) * 0.5f), _settingsBtnPx.Y + (14f * dpi), tokens.TextSecondaryHex, 0.92f, font - 1.5f, 500, false);
     }
+
+    public bool IsInteractiveAt(float x, float y) =>
+        Contains(_saverBtnPx, x, y) || Contains(_settingsBtnPx, x, y);
 
     public PointerResult OnPointerEvent(PointerInput input)
     {

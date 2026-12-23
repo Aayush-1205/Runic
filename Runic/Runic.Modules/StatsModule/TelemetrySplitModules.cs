@@ -87,12 +87,13 @@ public sealed class CpuModule : IRunicModule, IPopoverModule
     }
 }
 
-public sealed class CpuPopoverContent : IPopoverContent
+public sealed class CpuPopoverContent : IPopoverContent, IDetachablePopoverContent
 {
     private readonly ISystemStatsService _statsService;
-    private readonly Func<bool>? _isPinned;
-    private readonly Action<bool>? _setPinned;
+    private Func<bool>? _isPinned;
+    private Action<bool>? _setPinned;
     private RectF _pinBtnPx = RectF.Empty;
+    private RectF _closeBtnPx = RectF.Empty;
 
     public string Id => CpuModule.PopoverId;
     public float? PreferredMaxWidthDip => 320f;
@@ -100,6 +101,12 @@ public sealed class CpuPopoverContent : IPopoverContent
     public CpuPopoverContent(ISystemStatsService statsService, Func<bool>? isPinned = null, Action<bool>? setPinned = null)
     {
         _statsService = statsService;
+        _isPinned = isPinned;
+        _setPinned = setPinned;
+    }
+
+    public void BindPinCallbacks(Func<bool> isPinned, Action<bool> setPinned)
+    {
         _isPinned = isPinned;
         _setPinned = setPinned;
     }
@@ -118,16 +125,43 @@ public sealed class CpuPopoverContent : IPopoverContent
         float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;
         context.DrawText("CPU Usage", contentBoundsPx.X, contentBoundsPx.Y + (11f * dpi), tokens.TextPrimaryHex, 1f, Math.Max(13f, tokens.BaseFontSizeDip + 1f), 600, false);
-        _pinBtnPx = _setPinned is not null ? TelemetryDrawing.DrawPinButton(context, contentBoundsPx.Right, contentBoundsPx.Y, _isPinned?.Invoke() ?? false, tokens) : RectF.Empty;
+
+        float rightX = contentBoundsPx.Right;
+        bool pinned = _isPinned?.Invoke() ?? false;
+        if (pinned && _setPinned is not null)
+        {
+            _closeBtnPx = TelemetryDrawing.DrawCloseButton(context, rightX, contentBoundsPx.Y, tokens);
+            rightX = _closeBtnPx.X - (6f * dpi);
+        }
+        else
+        {
+            _closeBtnPx = RectF.Empty;
+        }
+
+        _pinBtnPx = _setPinned is not null ? TelemetryDrawing.DrawPinButton(context, rightX, contentBoundsPx.Y, pinned, tokens) : RectF.Empty;
         TelemetryDrawing.RenderCpuPanel(context, contentBoundsPx.X, contentBoundsPx.Y + (30f * dpi), contentBoundsPx.Width, _statsService, tokens);
     }
 
+    public bool IsHeaderControlAt(float x, float y) =>
+        TelemetryDrawing.Contains(_pinBtnPx, x, y) || TelemetryDrawing.Contains(_closeBtnPx, x, y);
+
+    public bool IsInteractiveAt(float x, float y) => IsHeaderControlAt(x, y);
+
     public PointerResult OnPointerEvent(PointerInput input)
     {
-        if (input.Kind == PointerEventKind.Down && input.Button == 0 && _setPinned is not null && TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))
+        if (input.Kind == PointerEventKind.Down && input.Button == 0 && _setPinned is not null)
         {
-            _setPinned(!(_isPinned?.Invoke() ?? false));
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            if (TelemetryDrawing.Contains(_closeBtnPx, input.X, input.Y))
+            {
+                _setPinned(false);
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
+
+            if (TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))
+            {
+                _setPinned(!(_isPinned?.Invoke() ?? false));
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
         }
 
         return default;
@@ -219,12 +253,13 @@ public sealed class RamModule : IRunicModule, IPopoverModule
     }
 }
 
-public sealed class RamPopoverContent : IPopoverContent
+public sealed class RamPopoverContent : IPopoverContent, IDetachablePopoverContent
 {
     private readonly ISystemStatsService _statsService;
-    private readonly Func<bool>? _isPinned;
-    private readonly Action<bool>? _setPinned;
+    private Func<bool>? _isPinned;
+    private Action<bool>? _setPinned;
     private RectF _pinBtnPx = RectF.Empty;
+    private RectF _closeBtnPx = RectF.Empty;
 
     public string Id => RamModule.PopoverId;
     public float? PreferredMaxWidthDip => 320f;
@@ -232,6 +267,12 @@ public sealed class RamPopoverContent : IPopoverContent
     public RamPopoverContent(ISystemStatsService statsService, Func<bool>? isPinned = null, Action<bool>? setPinned = null)
     {
         _statsService = statsService;
+        _isPinned = isPinned;
+        _setPinned = setPinned;
+    }
+
+    public void BindPinCallbacks(Func<bool> isPinned, Action<bool> setPinned)
+    {
         _isPinned = isPinned;
         _setPinned = setPinned;
     }
@@ -250,16 +291,43 @@ public sealed class RamPopoverContent : IPopoverContent
         float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;
         context.DrawText("Memory Usage", contentBoundsPx.X, contentBoundsPx.Y + (11f * dpi), tokens.TextPrimaryHex, 1f, Math.Max(13f, tokens.BaseFontSizeDip + 1f), 600, false);
-        _pinBtnPx = _setPinned is not null ? TelemetryDrawing.DrawPinButton(context, contentBoundsPx.Right, contentBoundsPx.Y, _isPinned?.Invoke() ?? false, tokens) : RectF.Empty;
+
+        float rightX = contentBoundsPx.Right;
+        bool pinned = _isPinned?.Invoke() ?? false;
+        if (pinned && _setPinned is not null)
+        {
+            _closeBtnPx = TelemetryDrawing.DrawCloseButton(context, rightX, contentBoundsPx.Y, tokens);
+            rightX = _closeBtnPx.X - (6f * dpi);
+        }
+        else
+        {
+            _closeBtnPx = RectF.Empty;
+        }
+
+        _pinBtnPx = _setPinned is not null ? TelemetryDrawing.DrawPinButton(context, rightX, contentBoundsPx.Y, pinned, tokens) : RectF.Empty;
         TelemetryDrawing.RenderRamPanel(context, contentBoundsPx.X, contentBoundsPx.Y + (30f * dpi), contentBoundsPx.Width, _statsService, tokens);
     }
 
+    public bool IsHeaderControlAt(float x, float y) =>
+        TelemetryDrawing.Contains(_pinBtnPx, x, y) || TelemetryDrawing.Contains(_closeBtnPx, x, y);
+
+    public bool IsInteractiveAt(float x, float y) => IsHeaderControlAt(x, y);
+
     public PointerResult OnPointerEvent(PointerInput input)
     {
-        if (input.Kind == PointerEventKind.Down && input.Button == 0 && _setPinned is not null && TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))
+        if (input.Kind == PointerEventKind.Down && input.Button == 0 && _setPinned is not null)
         {
-            _setPinned(!(_isPinned?.Invoke() ?? false));
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            if (TelemetryDrawing.Contains(_closeBtnPx, input.X, input.Y))
+            {
+                _setPinned(false);
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
+
+            if (TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))
+            {
+                _setPinned(!(_isPinned?.Invoke() ?? false));
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
         }
 
         return default;
@@ -354,12 +422,13 @@ public sealed class GpuModule : IRunicModule, IPopoverModule
     }
 }
 
-public sealed class GpuPopoverContent : IPopoverContent
+public sealed class GpuPopoverContent : IPopoverContent, IDetachablePopoverContent
 {
     private readonly ISystemStatsService _statsService;
-    private readonly Func<bool>? _isPinned;
-    private readonly Action<bool>? _setPinned;
+    private Func<bool>? _isPinned;
+    private Action<bool>? _setPinned;
     private RectF _pinBtnPx = RectF.Empty;
+    private RectF _closeBtnPx = RectF.Empty;
 
     public string Id => GpuModule.PopoverId;
     public float? PreferredMaxWidthDip => 320f;
@@ -367,6 +436,12 @@ public sealed class GpuPopoverContent : IPopoverContent
     public GpuPopoverContent(ISystemStatsService statsService, Func<bool>? isPinned = null, Action<bool>? setPinned = null)
     {
         _statsService = statsService;
+        _isPinned = isPinned;
+        _setPinned = setPinned;
+    }
+
+    public void BindPinCallbacks(Func<bool> isPinned, Action<bool> setPinned)
+    {
         _isPinned = isPinned;
         _setPinned = setPinned;
     }
@@ -385,16 +460,43 @@ public sealed class GpuPopoverContent : IPopoverContent
         float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;
         context.DrawText("GPU Usage", contentBoundsPx.X, contentBoundsPx.Y + (11f * dpi), tokens.TextPrimaryHex, 1f, Math.Max(13f, tokens.BaseFontSizeDip + 1f), 600, false);
-        _pinBtnPx = _setPinned is not null ? TelemetryDrawing.DrawPinButton(context, contentBoundsPx.Right, contentBoundsPx.Y, _isPinned?.Invoke() ?? false, tokens) : RectF.Empty;
+
+        float rightX = contentBoundsPx.Right;
+        bool pinned = _isPinned?.Invoke() ?? false;
+        if (pinned && _setPinned is not null)
+        {
+            _closeBtnPx = TelemetryDrawing.DrawCloseButton(context, rightX, contentBoundsPx.Y, tokens);
+            rightX = _closeBtnPx.X - (6f * dpi);
+        }
+        else
+        {
+            _closeBtnPx = RectF.Empty;
+        }
+
+        _pinBtnPx = _setPinned is not null ? TelemetryDrawing.DrawPinButton(context, rightX, contentBoundsPx.Y, pinned, tokens) : RectF.Empty;
         TelemetryDrawing.RenderGpuPanel(context, contentBoundsPx.X, contentBoundsPx.Y + (30f * dpi), contentBoundsPx.Width, _statsService, tokens);
     }
 
+    public bool IsHeaderControlAt(float x, float y) =>
+        TelemetryDrawing.Contains(_pinBtnPx, x, y) || TelemetryDrawing.Contains(_closeBtnPx, x, y);
+
+    public bool IsInteractiveAt(float x, float y) => IsHeaderControlAt(x, y);
+
     public PointerResult OnPointerEvent(PointerInput input)
     {
-        if (input.Kind == PointerEventKind.Down && input.Button == 0 && _setPinned is not null && TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))
+        if (input.Kind == PointerEventKind.Down && input.Button == 0 && _setPinned is not null)
         {
-            _setPinned(!(_isPinned?.Invoke() ?? false));
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            if (TelemetryDrawing.Contains(_closeBtnPx, input.X, input.Y))
+            {
+                _setPinned(false);
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
+
+            if (TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))
+            {
+                _setPinned(!(_isPinned?.Invoke() ?? false));
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
         }
 
         return default;
@@ -487,12 +589,13 @@ public sealed class TrafficModule : IRunicModule, IPopoverModule
     }
 }
 
-public sealed class TrafficPopoverContent : IPopoverContent
+public sealed class TrafficPopoverContent : IPopoverContent, IDetachablePopoverContent
 {
     private readonly ISystemStatsService _statsService;
-    private readonly Func<bool>? _isPinned;
-    private readonly Action<bool>? _setPinned;
+    private Func<bool>? _isPinned;
+    private Action<bool>? _setPinned;
     private RectF _pinBtnPx = RectF.Empty;
+    private RectF _closeBtnPx = RectF.Empty;
     private RectF _resetBtnPx = RectF.Empty;
 
     public string Id => TrafficModule.PopoverId;
@@ -501,6 +604,12 @@ public sealed class TrafficPopoverContent : IPopoverContent
     public TrafficPopoverContent(ISystemStatsService statsService, Func<bool>? isPinned = null, Action<bool>? setPinned = null)
     {
         _statsService = statsService;
+        _isPinned = isPinned;
+        _setPinned = setPinned;
+    }
+
+    public void BindPinCallbacks(Func<bool> isPinned, Action<bool> setPinned)
+    {
         _isPinned = isPinned;
         _setPinned = setPinned;
     }
@@ -523,9 +632,20 @@ public sealed class TrafficPopoverContent : IPopoverContent
         context.DrawText("Network Traffic", contentBoundsPx.X, contentBoundsPx.Y + (11f * dpi), tokens.TextPrimaryHex, 1f, Math.Max(13f, font + 1f), 600, false);
 
         float rightX = contentBoundsPx.Right;
+        bool pinned = _isPinned?.Invoke() ?? false;
+        if (pinned && _setPinned is not null)
+        {
+            _closeBtnPx = TelemetryDrawing.DrawCloseButton(context, rightX, contentBoundsPx.Y, tokens);
+            rightX = _closeBtnPx.X - (6f * dpi);
+        }
+        else
+        {
+            _closeBtnPx = RectF.Empty;
+        }
+
         if (_setPinned is not null)
         {
-            _pinBtnPx = TelemetryDrawing.DrawPinButton(context, rightX, contentBoundsPx.Y, _isPinned?.Invoke() ?? false, tokens);
+            _pinBtnPx = TelemetryDrawing.DrawPinButton(context, rightX, contentBoundsPx.Y, pinned, tokens);
             rightX = _pinBtnPx.X - (6f * dpi);
         }
         else
@@ -543,11 +663,24 @@ public sealed class TrafficPopoverContent : IPopoverContent
         TelemetryDrawing.RenderTrafficPanel(context, contentBoundsPx.X, contentBoundsPx.Y + (30f * dpi), contentBoundsPx.Width, _statsService, tokens);
     }
 
+    public bool IsHeaderControlAt(float x, float y) =>
+        TelemetryDrawing.Contains(_pinBtnPx, x, y)
+        || TelemetryDrawing.Contains(_closeBtnPx, x, y)
+        || TelemetryDrawing.Contains(_resetBtnPx, x, y);
+
+    public bool IsInteractiveAt(float x, float y) => IsHeaderControlAt(x, y);
+
     public PointerResult OnPointerEvent(PointerInput input)
     {
         if (input.Kind != PointerEventKind.Down || input.Button != 0)
         {
             return default;
+        }
+
+        if (_setPinned is not null && TelemetryDrawing.Contains(_closeBtnPx, input.X, input.Y))
+        {
+            _setPinned(false);
+            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
         }
 
         if (_setPinned is not null && TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))

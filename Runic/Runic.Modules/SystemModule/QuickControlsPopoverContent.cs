@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Shared;
 
 namespace Runic.Modules.SystemModule;
 
@@ -241,8 +242,13 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
                 context.DrawRoundedRect(new RectF(chevronRect.X + (2f * dpi), rect.Y + (4f * dpi), chevW - (6f * dpi), rect.Height - (8f * dpi)), 7f * dpi, tokens.BorderColorHex, 0.18f);
             }
 
-            float cw = context.MeasureTextWidth("›", font + 2f, 500, false);
-            context.DrawText("›", chevronRect.X + ((chevW - cw) * 0.5f), rect.Y + (rect.Height * 0.5f), isActive ? tokens.TextPrimaryHex : tokens.TextSecondaryHex, isActive ? 0.92f : 0.72f, font + 2f, 500, false);
+            ModuleVectorIcons.DrawChevronRight(
+                context,
+                chevronRect.X + (chevW * 0.5f),
+                rect.Y + (rect.Height * 0.5f),
+                11f * dpi,
+                isActive ? tokens.TextPrimaryHex : tokens.TextSecondaryHex,
+                isActive ? 0.94f : 0.78f);
             textRight = chevronRect.X - (4f * dpi);
         }
 
@@ -278,8 +284,7 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         _backBtnPx = new RectF(bounds.X, bounds.Y, 26f * dpi, h - (2f * dpi));
         bool backHot = string.Equals(_hoveredKey, "back", StringComparison.Ordinal);
         context.DrawRoundedRect(_backBtnPx, 7f * dpi, tokens.BorderColorHex, backHot ? 0.24f : 0.12f);
-        float bw = context.MeasureTextWidth("←", font + 0.5f, 600, false);
-        context.DrawText("←", _backBtnPx.X + ((_backBtnPx.Width - bw) * 0.5f), _backBtnPx.Y + (_backBtnPx.Height * 0.5f), tokens.TextPrimaryHex, 0.96f, font + 0.5f, 600, false);
+        ModuleVectorIcons.DrawArrowLeft(context, _backBtnPx.X + (_backBtnPx.Width * 0.5f), _backBtnPx.Y + (_backBtnPx.Height * 0.5f), 12f * dpi, tokens.TextPrimaryHex, 0.96f);
 
         string title = _activePage switch
         {
@@ -299,8 +304,7 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
             _refreshBtnPx = new RectF(bounds.Right - (26f * dpi), bounds.Y, 26f * dpi, h - (2f * dpi));
             bool refHot = string.Equals(_hoveredKey, "refresh", StringComparison.Ordinal);
             context.DrawRoundedRect(_refreshBtnPx, 7f * dpi, tokens.BorderColorHex, refHot ? 0.24f : 0.12f);
-            float rw = context.MeasureTextWidth("↻", font + 0.5f, 600, false);
-            context.DrawText("↻", _refreshBtnPx.X + ((_refreshBtnPx.Width - rw) * 0.5f), _refreshBtnPx.Y + (_refreshBtnPx.Height * 0.5f), _refreshing ? tokens.AccentHex : tokens.TextSecondaryHex, 0.95f, font + 0.5f, 600, false);
+            ModuleVectorIcons.DrawRefresh(context, _refreshBtnPx.X + (_refreshBtnPx.Width * 0.5f), _refreshBtnPx.Y + (_refreshBtnPx.Height * 0.5f), 12f * dpi, _refreshing ? tokens.AccentHex : tokens.TextSecondaryHex, 0.95f);
         }
 
         context.DrawLine(bounds.X, bounds.Y + h + (2f * dpi), bounds.Right, bounds.Y + h + (2f * dpi), Math.Max(1f, dpi), tokens.BorderColorHex, 0.16f);
@@ -383,15 +387,22 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
                 float dotCx = row.X + (15f * dpi);
                 float dotCy = row.Y + (row.Height * 0.5f);
                 context.DrawCircle(dotCx, dotCy, 9f * dpi, dev.IsConnected ? tokens.AccentHex : tokens.BorderColorHex, dev.IsConnected ? 0.30f : 0.16f);
-                string glyph = dev.Category switch
+                string btColor = dev.IsConnected ? tokens.AccentHex : tokens.TextSecondaryHex;
+                switch (dev.Category)
                 {
-                    "Audio" => "♪",
-                    "Input" => "⌖",
-                    "Controller" => "◈",
-                    _ => "●",
-                };
-                float gw = context.MeasureTextWidth(glyph, Math.Max(9f, font - 2f), 600, false);
-                context.DrawText(glyph, dotCx - (gw * 0.5f), dotCy, dev.IsConnected ? tokens.AccentHex : tokens.TextSecondaryHex, 0.96f, Math.Max(9f, font - 2f), 600, false);
+                    case "Audio":
+                        ModuleVectorIcons.DrawAudioDevice(context, dotCx, dotCy, 11f * dpi, btColor, 0.96f);
+                        break;
+                    case "Input":
+                        ModuleVectorIcons.DrawInputDevice(context, dotCx, dotCy, 11f * dpi, btColor, 0.96f);
+                        break;
+                    case "Controller":
+                        ModuleVectorIcons.DrawControllerDevice(context, dotCx, dotCy, 11f * dpi, btColor, 0.96f);
+                        break;
+                    default:
+                        context.DrawCircle(dotCx, dotCy, 3f * dpi, btColor, 0.92f);
+                        break;
+                }
 
                 string btnText = dev.IsConnected ? "Disconnect" : "Connect";
                 float btnW = 68f * dpi;
@@ -593,6 +604,44 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         context.DrawRoundedRect(_settingsLinkPx, 7f * dpi, tokens.BorderColorHex, hot ? 0.16f : 0.08f);
         float lw = context.MeasureTextWidth(label, font, 500, false);
         context.DrawText(label, x + ((width - lw) * 0.5f), y + (12f * dpi), hot ? tokens.TextPrimaryHex : tokens.TextSecondaryHex, 0.88f, font, 500, false);
+    }
+
+    public bool IsInteractiveAt(float x, float y)
+    {
+        if (Contains(_backBtnPx, x, y)
+            || Contains(_refreshBtnPx, x, y)
+            || Contains(_settingsLinkPx, x, y)
+            || Contains(_subTogglePx, x, y)
+            || Contains(_warmthTrackPx, x, y))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < _tiles.Count; i++)
+        {
+            if (Contains(_tiles[i].MainRect, x, y) || Contains(_tiles[i].ChevronRect, x, y))
+            {
+                return true;
+            }
+        }
+
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            if (Contains(_rows[i].RowRect, x, y) || Contains(_rows[i].ActionRect, x, y))
+            {
+                return true;
+            }
+        }
+
+        for (int i = 0; i < _powerModes.Count; i++)
+        {
+            if (Contains(_powerModes[i].Bounds, x, y))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public PointerResult OnPointerEvent(PointerInput input)

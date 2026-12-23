@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Shared;
 
 namespace Runic.Modules.ServersModule;
 
@@ -151,9 +152,7 @@ public sealed class ServersPopoverContent : IPopoverContent
         float rw = 26f * dpi;
         _refreshBtnPx = new RectF(contentBoundsPx.Right - rw, y, rw, 22f * dpi);
         context.DrawRoundedRect(_refreshBtnPx, 6f * dpi, tokens.BorderColorHex, 0.12f);
-        float rfs = Math.Max(11f, font - 0.5f);
-        float rtw = context.MeasureTextWidth("↻", rfs, 600, false);
-        context.DrawText("↻", _refreshBtnPx.X + ((rw - rtw) * 0.5f), _refreshBtnPx.Y + (11f * dpi), tokens.TextSecondaryHex, 0.94f, rfs, 600, false);
+        ModuleVectorIcons.DrawRefresh(context, _refreshBtnPx.X + (rw * 0.5f), _refreshBtnPx.Y + (11f * dpi), 11f * dpi, tokens.TextSecondaryHex, 0.94f);
         y += 28f * dpi;
 
         // Compact status filter chips

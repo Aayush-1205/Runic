@@ -38,15 +38,17 @@ public sealed partial class CustomizerWindow
                 target.Children.Add(BuildClockWorldClocksEditor(target, s.Clock.WorldClocks));
                 break;
 
-            case "runic.system":
-                target.Children.Add(BuildToggleRow("Standalone Volume pill", "Keep Volume as its own bar pill and flyout outside Control Center.", s.System.ShowVolumePill,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowVolumePill = on } } } })));
-                target.Children.Add(BuildToggleRow("Standalone Battery pill", "Keep Battery as its own bar pill and flyout outside Control Center.", s.System.ShowBatteryPill,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowBatteryPill = on } } } })));
+            case "runic.volume":
                 target.Children.Add(BuildSliderRow("Volume scroll step", s.System.VolumeScrollStepPercent, 1, 10, 1, "%", true,
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { VolumeScrollStepPercent = (int)Math.Round(v) } } } })));
+                break;
+
+            case "runic.battery":
                 target.Children.Add(BuildSliderRow("Low battery alert", s.System.LowBatteryAlertPercent, 5, 50, 5, "%", true,
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { LowBatteryAlertPercent = (int)Math.Round(v) } } } })));
+                break;
+
+            case "runic.system":
                 target.Children.Add(BuildToggleRow("Show Bluetooth battery", "Show paired device battery % inside the Bluetooth sub-page.", s.System.ShowBluetoothBattery,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowBluetoothBattery = on } } } })));
                 break;

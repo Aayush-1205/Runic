@@ -23,6 +23,7 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
     private readonly Action<string[]>? _beginFileDrag;
     private readonly Action<bool>? _hoverPreviewChanged;
     private readonly Action? _requestPopoverInvalidate;
+    private readonly Action? _requestPopoverRelayout;
 
     private IModuleContext? _context;
     private int _count;
@@ -47,7 +48,8 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
         Action<string[]>? beginFileDrag = null,
         Action<bool>? hoverPreviewChanged = null,
         Action? requestPopoverInvalidate = null,
-        Action? requestAddFolder = null)
+        Action? requestAddFolder = null,
+        Action? requestPopoverRelayout = null)
     {
         ArgumentNullException.ThrowIfNull(fileShelfService);
         ArgumentNullException.ThrowIfNull(openPath);
@@ -61,6 +63,7 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
         _beginFileDrag = beginFileDrag;
         _hoverPreviewChanged = hoverPreviewChanged;
         _requestPopoverInvalidate = requestPopoverInvalidate;
+        _requestPopoverRelayout = requestPopoverRelayout;
     }
 
     public void SetDragOver(bool dragOver)
@@ -88,7 +91,8 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
             _showThumbnails,
             _defaultSort,
             _defaultFilter,
-            _requestAddFolder);
+            _requestAddFolder,
+            _requestPopoverRelayout);
 
     public IPopoverContent CreatePeekPopoverContent() =>
         new FileShelfPeekPopoverContent(_fileShelfService);

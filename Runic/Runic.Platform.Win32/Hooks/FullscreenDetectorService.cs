@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Windows.Win32;
@@ -257,7 +259,13 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
 
     private void EvaluateAndPublish()
     {
-        FullscreenState next = EvaluateForegroundState();
+        FullscreenState previous;
+        lock (_stateGate)
+        {
+            previous = _currentState;
+        }
+
+        FullscreenState next = EvaluateForegroundState(previous);
         bool notifyForeground = _pendingForegroundActivity;
         _pendingForegroundActivity = false;
 
@@ -279,7 +287,7 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         }
     }
 
-    private static unsafe FullscreenState EvaluateForegroundState()
+    private static unsafe FullscreenState EvaluateForegroundState(FullscreenState previousState)
     {
         HWND hwnd = PInvoke.GetForegroundWindow();
         if (hwnd.IsNull || !PInvoke.IsWindowVisible(hwnd) || PInvoke.IsIconic(hwnd))
@@ -294,7 +302,14 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
             return new FullscreenState(false, 0, (nint)hwnd.Value, "OwnProcess");
         }
 
-        if (IsShellOrDesktopWindow(hwnd))
+        if (IsTransientCaptureOverlay(hwnd, pid))
+        {
+            // Keep prior fullscreen state untouched so Win+Shift+S / Snipping Tool never flaps the bar
+            // when triggered either on the desktop or over an active fullscreen game/video.
+            return previousState;
+        }
+
+        if (IsShellOrDesktopWindow(hwnd, pid))
         {
             return new FullscreenState(false, 0, (nint)hwnd.Value, "ShellOrDesktop");
         }
@@ -360,8 +375,34 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
         return new FullscreenState(false, (nint)hMonitor.Value, (nint)hwnd.Value, isZoomed ? "MaximizedWindow" : "Normal");
     }
 
-    private static unsafe bool IsShellOrDesktopWindow(HWND hwnd)
+    private static unsafe bool IsTransientCaptureOverlay(HWND hwnd, uint pid)
     {
+        if (IsTransientCaptureProcess(pid))
+        {
+            return true;
+        }
+
+        char* buffer = stackalloc char[128];
+        int length = PInvoke.GetClassName(hwnd, new PWSTR(buffer), 128);
+        if (length <= 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> className = new(buffer, length);
+        return className.Equals("ScreenClippingHost", StringComparison.OrdinalIgnoreCase)
+            || className.Equals("Microsoft.ScreenSketch", StringComparison.OrdinalIgnoreCase)
+            || className.Equals("SnippingTool", StringComparison.OrdinalIgnoreCase)
+            || className.Equals("Microsoft-Windows-SnipperToolbar", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static unsafe bool IsShellOrDesktopWindow(HWND hwnd, uint pid)
+    {
+        if (IsTransientShellProcess(pid))
+        {
+            return true;
+        }
+
         char* buffer = stackalloc char[128];
         int length = PInvoke.GetClassName(hwnd, new PWSTR(buffer), 128);
         if (length <= 0)
@@ -379,7 +420,51 @@ public sealed class FullscreenDetectorService : IFullscreenDetector
             || className.Equals("ForegroundStaging", StringComparison.Ordinal)
             || className.Equals("MultitaskingViewFrame", StringComparison.Ordinal)
             || className.Equals("NotifyIconOverflowWindow", StringComparison.Ordinal)
-            || className.Equals("TaskListThumbnailWnd", StringComparison.Ordinal);
+            || className.Equals("TaskListThumbnailWnd", StringComparison.Ordinal)
+            || className.Equals("Shell_InputSwitchTopLevelWindow", StringComparison.Ordinal)
+            || className.Equals("Windows.UI.Input.InputSite.WindowClass", StringComparison.Ordinal);
+    }
+
+    private static bool IsTransientCaptureProcess(uint pid)
+    {
+        if (pid == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using Process process = Process.GetProcessById((int)pid);
+            string name = process.ProcessName;
+            return name.Equals("ScreenClippingHost", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("SnippingTool", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("ScreenSketch", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsTransientShellProcess(uint pid)
+    {
+        if (pid == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using Process process = Process.GetProcessById((int)pid);
+            string name = process.ProcessName;
+            return name.Equals("SearchHost", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return false;
+        }
     }
 
     public void Dispose()

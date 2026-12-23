@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Shared;
 
 namespace Runic.Modules.ClipboardModule;
 
@@ -523,8 +524,12 @@ public sealed class ClipboardPopoverContent : IPopoverContent, IDisposable
             bool cpyHot = string.Equals(_hoveredKey, string.Concat("cpy:", idKey), StringComparison.Ordinal);
             bool delHot = string.Equals(_hoveredKey, string.Concat("del:", idKey), StringComparison.Ordinal);
 
-            DrawMiniActionButton(context, pinBtn, entry.IsPinned ? "●" : "○", entry.IsPinned || pinHot ? tokens.AccentHex : tokens.TextSecondaryHex, entry.IsPinned ? 0.24f : (pinHot ? 0.22f : 0.12f));
-            DrawMiniActionButton(context, copyBtn, "⎘", cpyHot ? tokens.AccentHex : tokens.TextPrimaryHex, cpyHot ? 0.24f : 0.12f);
+            context.DrawRoundedRect(pinBtn, 6f * dpi, entry.IsPinned || pinHot ? tokens.AccentHex : tokens.BorderColorHex, entry.IsPinned ? 0.24f : (pinHot ? 0.22f : 0.12f));
+            ModuleVectorIcons.DrawPin(context, pinBtn.X + (pinBtn.Width * 0.5f), pinBtn.Y + (pinBtn.Height * 0.5f), 11f * dpi, entry.IsPinned || pinHot ? tokens.AccentHex : tokens.TextSecondaryHex, entry.IsPinned, 0.96f);
+
+            context.DrawRoundedRect(copyBtn, 6f * dpi, cpyHot ? tokens.AccentHex : tokens.BorderColorHex, cpyHot ? 0.24f : 0.12f);
+            ModuleVectorIcons.DrawCopy(context, copyBtn.X + (copyBtn.Width * 0.5f), copyBtn.Y + (copyBtn.Height * 0.5f), 11f * dpi, cpyHot ? tokens.AccentHex : tokens.TextPrimaryHex, 0.96f);
+
             DrawMiniActionButton(context, removeBtn, "×", delHot ? tokens.AlertCriticalHex : tokens.TextSecondaryHex, delHot ? 0.28f : 0.12f);
 
             rightLimit = pinBtn.X - (6f * dpi);

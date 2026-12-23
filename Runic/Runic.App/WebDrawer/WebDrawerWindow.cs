@@ -1,31 +1,56 @@
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
+using Runic.App.Customizer;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Platform.Win32.Windowing;
 
 namespace Runic.App.WebDrawer;
 
 /// <summary>
-/// Lightweight, lazy-loaded Web Drawer mini window with zero extra NuGet packages.
-/// Holds zero idle RAM when closed; displays pinned bookmarks, URL entry,
-/// Open in Browser, and Copy URL actions styled with the active Runic theme.
+/// Lightweight borderless dark-glass Web Drawer mini-window styled directly from
+/// <c>CustomizerStyles.xaml</c> and live <see cref="IThemeProvider.ActiveTokens"/>.
+/// Features a seamless custom caption bar, compact rounded URL bar with Open/Copy pills,
+/// category-grouped rounded site cards with cached favicons and subtle accent tints,
+/// hover Open/Copy actions, and a slim dark scrollbar.
 /// </summary>
 internal sealed class WebDrawerWindow : Window
 {
+    private const int WmGetMinMaxInfo = 0x0024;
+
     private readonly IWebDrawerService _webDrawerService;
     private readonly IThemeProvider _themeProvider;
     private readonly TextBox _urlBox;
     private readonly StackPanel _bookmarksPanel;
     private readonly TextBlock _statusText;
-    private readonly SolidColorBrush _bgBrush;
-    private readonly SolidColorBrush _cardBrush;
-    private readonly SolidColorBrush _controlBrush;
-    private readonly SolidColorBrush _borderBrush;
-    private readonly SolidColorBrush _textPrimaryBrush;
-    private readonly SolidColorBrush _textSecondaryBrush;
-    private readonly SolidColorBrush _accentBrush;
+    private readonly Border _brandBadge;
+    private readonly Button _minBtn;
+    private readonly Button _maxRestoreBtn;
+    private readonly Button _closeBtn;
+    private HwndSource? _hwndSource;
+    private bool _isClosed;
+
+    private SolidColorBrush _appBgBrush = new(Color.FromRgb(10, 12, 16));
+    private SolidColorBrush _chromeBgBrush = new(Color.FromRgb(14, 17, 23));
+    private SolidColorBrush _cardBgBrush = new(Color.FromRgb(19, 23, 32));
+    private SolidColorBrush _cardHoverBgBrush = new(Color.FromRgb(26, 32, 44));
+    private SolidColorBrush _inputBgBrush = new(Color.FromRgb(15, 19, 27));
+    private SolidColorBrush _borderSubtleBrush = new(Color.FromArgb(36, 255, 255, 255));
+    private SolidColorBrush _borderStrongBrush = new(Color.FromArgb(61, 255, 255, 255));
+    private SolidColorBrush _textPrimaryBrush = new(Color.FromRgb(243, 246, 251));
+    private SolidColorBrush _textSecondaryBrush = new(Color.FromRgb(154, 164, 183));
+    private SolidColorBrush _textMutedBrush = new(Color.FromRgb(104, 115, 135));
+    private SolidColorBrush _accentBrush = new(Color.FromRgb(108, 166, 255));
+    private SolidColorBrush _accentSoftBrush = new(Color.FromArgb(38, 108, 166, 255));
+    private SolidColorBrush _accentTextBrush = new(Color.FromRgb(11, 18, 32));
 
     public WebDrawerWindow(IWebDrawerService webDrawerService, IThemeProvider themeProvider, string? initialUrl = null)
     {
@@ -35,54 +60,120 @@ internal sealed class WebDrawerWindow : Window
         _webDrawerService = webDrawerService;
         _themeProvider = themeProvider;
 
-        ThemeTokens tokens = themeProvider.ActiveTokens;
-        _bgBrush = CreateBrush(tokens.SurfaceTintHex, Color.FromRgb(22, 24, 29));
-        _cardBrush = CreateBrush(tokens.IsDarkMode ? "#21242D" : "#F0F2F6", Color.FromRgb(33, 36, 45));
-        _controlBrush = CreateBrush(tokens.IsDarkMode ? "#2B2F3A" : "#E4E8F0", Color.FromRgb(43, 47, 58));
-        _borderBrush = CreateBrush(tokens.BorderColorHex, Color.FromRgb(64, 70, 84));
-        _textPrimaryBrush = CreateBrush(tokens.TextPrimaryHex, Colors.White);
-        _textSecondaryBrush = CreateBrush(tokens.TextSecondaryHex, Color.FromRgb(166, 173, 190));
-        _accentBrush = CreateBrush(tokens.AccentHex, Color.FromRgb(108, 166, 255));
+        Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/Runic.App;component/Customizer/CustomizerStyles.xaml", UriKind.Relative),
+        });
 
         Title = "Runic Web Drawer";
-        Width = 430;
-        Height = 460;
-        MinWidth = 340;
-        MinHeight = 280;
+        Width = 448;
+        Height = 520;
+        MinWidth = 360;
+        MinHeight = 320;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = _bgBrush;
-        Foreground = _textPrimaryBrush;
-        FontFamily = new FontFamily(tokens.FontFamily);
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.CanResize;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
 
-        Grid root = new() { Margin = new Thickness(16) };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 38,
+            CornerRadius = new CornerRadius(10),
+            GlassFrameThickness = new Thickness(0),
+            ResizeBorderThickness = new Thickness(6),
+            UseAeroCaptionButtons = false,
+        });
 
-        TextBlock heading = new()
+        ApplyThemeTokens(themeProvider.ActiveTokens);
+        SetResourceReference(BackgroundProperty, "AppBgBrush");
+        SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
+
+        Border rootBorder = new()
+        {
+            BorderThickness = new Thickness(1),
+        };
+        rootBorder.SetResourceReference(Border.BackgroundProperty, "AppBgBrush");
+        rootBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSubtle");
+
+        Grid shell = new();
+        shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(38) });
+        shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        // Row 0: Seamless custom caption bar matching CustomizerWindow
+        Border captionBar = new()
+        {
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        };
+        captionBar.SetResourceReference(Border.BackgroundProperty, "ChromeBgBrush");
+        captionBar.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSubtle");
+
+        Grid captionGrid = new();
+        captionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        captionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        StackPanel titleCluster = new()
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+        };
+
+        _brandBadge = new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 9, 0),
+            Child = CustomizerIcons.Create(CustomizerIcons.Globe, 12, _accentBrush, 1.8),
+        };
+        _brandBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+        _brandBadge.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSubtle");
+        titleCluster.Children.Add(_brandBadge);
+
+        TextBlock titleText = new()
         {
             Text = "Web Drawer",
-            FontSize = 16,
+            FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = _textPrimaryBrush,
-            Margin = new Thickness(0, 0, 0, 2),
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        Grid.SetRow(heading, 0);
-        root.Children.Add(heading);
+        titleText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        titleCluster.Children.Add(titleText);
 
-        TextBlock subtitle = new()
+        Grid.SetColumn(titleCluster, 0);
+        captionGrid.Children.Add(titleCluster);
+
+        StackPanel winBtns = new()
         {
-            Text = "Open pinned links or any URL in your default browser.",
-            FontSize = 12,
-            Foreground = _textSecondaryBrush,
-            Margin = new Thickness(0, 0, 0, 12),
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Stretch,
         };
-        Grid.SetRow(subtitle, 1);
-        root.Children.Add(subtitle);
 
-        Grid urlBar = new() { Margin = new Thickness(0, 0, 0, 12) };
+        _minBtn = CreateCaptionButton(CustomizerIcons.WinMin, "CaptionButtonStyle", () => WindowState = WindowState.Minimized);
+        _maxRestoreBtn = CreateCaptionButton(CustomizerIcons.WinMax, "CaptionButtonStyle", ToggleMaximize);
+        _closeBtn = CreateCaptionButton(CustomizerIcons.WinClose, "CaptionCloseButtonStyle", Close);
+
+        winBtns.Children.Add(_minBtn);
+        winBtns.Children.Add(_maxRestoreBtn);
+        winBtns.Children.Add(_closeBtn);
+        Grid.SetColumn(winBtns, 1);
+        captionGrid.Children.Add(winBtns);
+
+        captionBar.Child = captionGrid;
+        Grid.SetRow(captionBar, 0);
+        shell.Children.Add(captionBar);
+
+        // Row 1: Body
+        Grid body = new() { Margin = new Thickness(16, 14, 16, 12) };
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // Compact rounded URL bar + Open/Copy pills
+        Grid urlBar = new() { Margin = new Thickness(0, 0, 0, 14) };
         urlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         urlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         urlBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -90,57 +181,90 @@ internal sealed class WebDrawerWindow : Window
         _urlBox = new TextBox
         {
             Text = initialUrl ?? "https://",
-            Padding = new Thickness(8, 6, 8, 6),
-            Background = _controlBrush,
-            Foreground = _textPrimaryBrush,
-            BorderBrush = _borderBrush,
-            CaretBrush = _textPrimaryBrush,
-            FontSize = 12.5,
+            Style = (Style)FindResource("DarkTextBoxStyle"),
+            Height = 32,
+            Padding = new Thickness(10, 5, 10, 5),
             VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 12,
         };
         _urlBox.KeyDown += OnUrlBoxKeyDown;
         Grid.SetColumn(_urlBox, 0);
         urlBar.Children.Add(_urlBox);
 
-        Button openBtn = CreateActionButton("Open", _accentBrush, Colors.Black, () => OpenEnteredUrl(_urlBox.Text));
-        openBtn.Margin = new Thickness(8, 0, 0, 0);
+        Button openBtn = new()
+        {
+            Content = "Open",
+            Style = (Style)FindResource("PrimaryButtonStyle"),
+            Height = 32,
+            Padding = new Thickness(13, 0, 13, 0),
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        openBtn.Click += (_, _) => OpenEnteredUrl(_urlBox.Text);
         Grid.SetColumn(openBtn, 1);
         urlBar.Children.Add(openBtn);
 
-        Button copyBtn = CreateActionButton("Copy", _controlBrush, _textPrimaryBrush.Color, () => CopyUrl(_urlBox.Text));
-        copyBtn.Margin = new Thickness(6, 0, 0, 0);
+        Button copyBtn = new()
+        {
+            Content = "Copy",
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Height = 32,
+            Padding = new Thickness(11, 0, 11, 0),
+            Margin = new Thickness(6, 0, 0, 0),
+        };
+        copyBtn.Click += (_, _) => CopyUrl(_urlBox.Text);
         Grid.SetColumn(copyBtn, 2);
         urlBar.Children.Add(copyBtn);
 
-        Grid.SetRow(urlBar, 2);
-        root.Children.Add(urlBar);
+        Grid.SetRow(urlBar, 0);
+        body.Children.Add(urlBar);
 
+        // Scrollable category-grouped site cards with slim dark scrollbar
         ScrollViewer scroller = new()
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0),
         };
         _bookmarksPanel = new StackPanel();
         scroller.Content = _bookmarksPanel;
-        Grid.SetRow(scroller, 3);
-        root.Children.Add(scroller);
+        Grid.SetRow(scroller, 1);
+        body.Children.Add(scroller);
 
+        // Subtle footer status line
         _statusText = new TextBlock
         {
-            Text = string.Empty,
-            FontSize = 11.5,
-            Foreground = _textSecondaryBrush,
-            Margin = new Thickness(0, 10, 0, 0),
+            Text = "Open pinned sites or enter any URL to launch in your default browser.",
+            FontSize = 11,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(2, 10, 2, 0),
         };
-        Grid.SetRow(_statusText, 4);
-        root.Children.Add(_statusText);
+        _statusText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        Grid.SetRow(_statusText, 2);
+        body.Children.Add(_statusText);
 
-        Content = root;
+        Grid.SetRow(body, 1);
+        shell.Children.Add(body);
 
+        rootBorder.Child = shell;
+        Content = rootBorder;
+
+        PreviewKeyDown += OnWindowPreviewKeyDown;
+        StateChanged += OnWindowStateChanged;
+        _themeProvider.ThemeChanged += OnThemeChanged;
         _webDrawerService.Changed += OnBookmarksChanged;
         Closed += OnWindowClosed;
 
         RebuildBookmarks(_webDrawerService.Bookmarks);
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+        {
+            _hwndSource = source;
+            _hwndSource.AddHook(WndProcHook);
+        }
     }
 
     public void SetUrl(string? url)
@@ -152,16 +276,153 @@ internal sealed class WebDrawerWindow : Window
         }
     }
 
+    private Button CreateCaptionButton(Geometry icon, string styleKey, Action onClick)
+    {
+        Button button = new()
+        {
+            Style = (Style)FindResource(styleKey),
+            Width = 42,
+            Height = 38,
+            Content = CustomizerIcons.Create(icon, 11, _textSecondaryBrush, 1.5),
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private void ToggleMaximize()
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        _maxRestoreBtn.Content = CustomizerIcons.Create(
+            WindowState == WindowState.Maximized ? CustomizerIcons.WinRestore : CustomizerIcons.WinMax,
+            11,
+            _textSecondaryBrush,
+            1.5);
+    }
+
+    private void OnThemeChanged(object? sender, ThemeTokens tokens)
+    {
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            ApplyThemeTokens(tokens);
+            RebuildBookmarks(_webDrawerService.Bookmarks);
+        });
+    }
+
+    private void ApplyThemeTokens(ThemeTokens tokens)
+    {
+        bool dark = tokens.IsDarkMode;
+        Color surfaceBase = ParseColor(tokens.SurfaceTintHex, dark ? Color.FromRgb(14, 17, 23) : Color.FromRgb(242, 245, 250));
+        Color accent = ParseColor(tokens.AccentHex, Color.FromRgb(108, 166, 255));
+        Color textPrimary = ParseColor(tokens.TextPrimaryHex, dark ? Color.FromRgb(243, 246, 251) : Color.FromRgb(17, 24, 39));
+        Color textSecondary = ParseColor(tokens.TextSecondaryHex, dark ? Color.FromRgb(154, 164, 183) : Color.FromRgb(75, 85, 99));
+
+        Color appBg = dark ? BlendColor(surfaceBase, Color.FromRgb(9, 11, 16), 0.72f) : BlendColor(surfaceBase, Color.FromRgb(246, 248, 252), 0.65f);
+        Color chromeBg = dark ? BlendColor(appBg, Colors.White, 0.03f) : BlendColor(appBg, Colors.Black, 0.03f);
+        Color cardBg = dark ? BlendColor(appBg, Colors.White, 0.055f) : Colors.White;
+        Color cardHover = dark ? BlendColor(appBg, Colors.White, 0.095f) : Color.FromRgb(239, 243, 249);
+        Color inputBg = dark ? BlendColor(appBg, Colors.Black, 0.22f) : Color.FromRgb(236, 240, 247);
+        Color accentText = GetLuminance(accent) > 0.45 ? Color.FromRgb(11, 18, 32) : Colors.White;
+
+        _appBgBrush = FreezeBrush(appBg);
+        _chromeBgBrush = FreezeBrush(chromeBg);
+        _cardBgBrush = FreezeBrush(cardBg);
+        _cardHoverBgBrush = FreezeBrush(cardHover);
+        _inputBgBrush = FreezeBrush(inputBg);
+        _borderSubtleBrush = FreezeBrush(dark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(26, 15, 23, 42));
+        _borderStrongBrush = FreezeBrush(dark ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(48, 15, 23, 42));
+        _textPrimaryBrush = FreezeBrush(textPrimary);
+        _textSecondaryBrush = FreezeBrush(textSecondary);
+        _textMutedBrush = FreezeBrush(Color.FromArgb(180, textSecondary.R, textSecondary.G, textSecondary.B));
+        _accentBrush = FreezeBrush(accent);
+        _accentSoftBrush = FreezeBrush(Color.FromArgb(38, accent.R, accent.G, accent.B));
+        _accentTextBrush = FreezeBrush(accentText);
+
+        Resources["AppBgBrush"] = _appBgBrush;
+        Resources["ChromeBgBrush"] = _chromeBgBrush;
+        Resources["CardBgBrush"] = _cardBgBrush;
+        Resources["CardHoverBgBrush"] = _cardHoverBgBrush;
+        Resources["InputBgBrush"] = _inputBgBrush;
+        Resources["BorderBrushSubtle"] = _borderSubtleBrush;
+        Resources["BorderBrushStrong"] = _borderStrongBrush;
+        Resources["TextPrimaryBrush"] = _textPrimaryBrush;
+        Resources["TextSecondaryBrush"] = _textSecondaryBrush;
+        Resources["TextMutedBrush"] = _textMutedBrush;
+        Resources["AccentBrush"] = _accentBrush;
+        Resources["AccentSoftBrush"] = _accentSoftBrush;
+        Resources["AccentTextBrush"] = _accentTextBrush;
+
+        if (_brandBadge is not null)
+        {
+            _brandBadge.Child = CustomizerIcons.Create(CustomizerIcons.Globe, 12, _accentBrush, 1.8);
+        }
+
+        if (_minBtn is not null)
+        {
+            _minBtn.Content = CustomizerIcons.Create(CustomizerIcons.WinMin, 11, _textSecondaryBrush, 1.5);
+        }
+
+        if (_maxRestoreBtn is not null)
+        {
+            _maxRestoreBtn.Content = CustomizerIcons.Create(
+                WindowState == WindowState.Maximized ? CustomizerIcons.WinRestore : CustomizerIcons.WinMax,
+                11,
+                _textSecondaryBrush,
+                1.5);
+        }
+
+        if (_closeBtn is not null)
+        {
+            _closeBtn.Content = CustomizerIcons.Create(CustomizerIcons.WinClose, 11, _textSecondaryBrush, 1.5);
+        }
+    }
+
     private void OnBookmarksChanged(object? sender, IReadOnlyList<BookmarkEntry> bookmarks)
     {
-        _ = Dispatcher.BeginInvoke(() => RebuildBookmarks(bookmarks));
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            RebuildBookmarks(bookmarks);
+        });
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _isClosed = true;
+        if (_hwndSource is not null)
+        {
+            _hwndSource.RemoveHook(WndProcHook);
+            _hwndSource = null;
+        }
+
+        PreviewKeyDown -= OnWindowPreviewKeyDown;
+        StateChanged -= OnWindowStateChanged;
+        _themeProvider.ThemeChanged -= OnThemeChanged;
         _webDrawerService.Changed -= OnBookmarksChanged;
         _urlBox.KeyDown -= OnUrlBoxKeyDown;
         Closed -= OnWindowClosed;
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            Close();
+            e.Handled = true;
+        }
     }
 
     private void OnUrlBoxKeyDown(object sender, KeyEventArgs e)
@@ -169,11 +430,6 @@ internal sealed class WebDrawerWindow : Window
         if (e.Key == Key.Enter)
         {
             OpenEnteredUrl(_urlBox.Text);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            Close();
             e.Handled = true;
         }
     }
@@ -184,110 +440,264 @@ internal sealed class WebDrawerWindow : Window
 
         if (bookmarks.Count == 0)
         {
-            _bookmarksPanel.Children.Add(new TextBlock
+            Border emptyCard = new()
             {
-                Text = "No pinned bookmarks configured.",
-                FontSize = 12,
-                Foreground = _textSecondaryBrush,
-                Margin = new Thickness(2, 8, 2, 8),
+                Background = _cardBgBrush,
+                BorderBrush = _borderSubtleBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16, 20, 16, 20),
+            };
+            StackPanel emptyStack = new() { HorizontalAlignment = HorizontalAlignment.Center };
+            emptyStack.Children.Add(CustomizerIcons.Create(CustomizerIcons.Globe, 20, _textMutedBrush, 1.5));
+            emptyStack.Children.Add(new TextBlock
+            {
+                Text = "No pinned sites yet",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _textPrimaryBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 2),
             });
+            emptyStack.Children.Add(new TextBlock
+            {
+                Text = "Add bookmarks from the Web Drawer bar popover.",
+                FontSize = 11,
+                Foreground = _textMutedBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            emptyCard.Child = emptyStack;
+            _bookmarksPanel.Children.Add(emptyCard);
             return;
         }
 
-        string? lastCategory = null;
+        Dictionary<string, List<BookmarkEntry>> grouped = new(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < bookmarks.Count; i++)
         {
             BookmarkEntry entry = bookmarks[i];
-            if (!string.Equals(lastCategory, entry.Category, StringComparison.OrdinalIgnoreCase))
+            string category = string.IsNullOrWhiteSpace(entry.Category) ? "General" : entry.Category.Trim();
+            if (!grouped.TryGetValue(category, out List<BookmarkEntry>? list))
             {
-                lastCategory = entry.Category;
-                _bookmarksPanel.Children.Add(new TextBlock
-                {
-                    Text = string.IsNullOrWhiteSpace(entry.Category) ? "General" : entry.Category,
-                    FontSize = 11,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = _textSecondaryBrush,
-                    Margin = new Thickness(2, i == 0 ? 0 : 10, 2, 6),
-                });
+                list = [];
+                grouped[category] = list;
             }
 
-            _bookmarksPanel.Children.Add(BuildBookmarkCard(entry));
+            list.Add(entry);
+        }
+
+        bool firstGroup = true;
+        foreach (KeyValuePair<string, List<BookmarkEntry>> group in grouped)
+        {
+            TextBlock heading = new()
+            {
+                Text = group.Key.ToUpperInvariant(),
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _textMutedBrush,
+                Margin = new Thickness(4, firstGroup ? 0 : 12, 4, 6),
+            };
+            firstGroup = false;
+            _bookmarksPanel.Children.Add(heading);
+
+            foreach (BookmarkEntry entry in group.Value)
+            {
+                _bookmarksPanel.Children.Add(BuildBookmarkCard(entry));
+            }
         }
     }
 
     private Border BuildBookmarkCard(BookmarkEntry entry)
     {
+        string? tintHex = entry.ColorHex ?? _webDrawerService.GetFaviconTintHex(entry.Url);
+        Color accent = ParseColor(tintHex ?? string.Empty, _accentBrush.Color);
+        Color badgeFgColor = !_themeProvider.ActiveTokens.IsDarkMode && GetLuminance(accent) > 0.55
+            ? BlendColor(accent, Color.FromRgb(15, 23, 42), 0.55f)
+            : accent;
+        SolidColorBrush cardIdleBg = FreezeBrush(BlendColor(_cardBgBrush.Color, accent, 0.08f));
+        SolidColorBrush cardHotBg = FreezeBrush(BlendColor(_cardHoverBgBrush.Color, accent, 0.16f));
+        SolidColorBrush cardHotBorder = FreezeBrush(Color.FromArgb(140, accent.R, accent.G, accent.B));
+        SolidColorBrush badgeBg = FreezeBrush(Color.FromArgb(44, accent.R, accent.G, accent.B));
+        SolidColorBrush badgeFg = FreezeBrush(badgeFgColor);
+
         Border card = new()
         {
-            Background = _cardBrush,
-            BorderBrush = _borderBrush,
+            Background = cardIdleBg,
+            BorderBrush = _borderSubtleBrush,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 8, 10, 8),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10, 9, 10, 9),
             Margin = new Thickness(0, 0, 0, 6),
+            Cursor = Cursors.Hand,
         };
 
         Grid row = new();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        // Favicon or crisp initial+globe fallback badge
+        Border iconHost = BuildFaviconBadge(entry, badgeBg, badgeFg);
+        iconHost.Margin = new Thickness(0, 0, 10, 0);
+        Grid.SetColumn(iconHost, 0);
+        row.Children.Add(iconHost);
 
         StackPanel textCol = new() { VerticalAlignment = VerticalAlignment.Center };
         textCol.Children.Add(new TextBlock
         {
             Text = entry.Title,
-            FontSize = 13,
-            FontWeight = FontWeights.Medium,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         textCol.Children.Add(new TextBlock
         {
-            Text = entry.Url,
-            FontSize = 11,
+            Text = ExtractHost(entry.Url),
+            FontSize = 10.5,
             Foreground = _textSecondaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 1, 0, 0),
         });
-        Grid.SetColumn(textCol, 0);
+        Grid.SetColumn(textCol, 1);
         row.Children.Add(textCol);
 
-        Button openBtn = CreateActionButton("Open", _accentBrush, Colors.Black, () => OpenEnteredUrl(entry.Url));
-        openBtn.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(openBtn, 1);
-        row.Children.Add(openBtn);
+        StackPanel actions = new()
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0.0,
+        };
 
-        Button copyBtn = CreateActionButton("Copy", _controlBrush, _textPrimaryBrush.Color, () => CopyUrl(entry.Url));
-        copyBtn.Margin = new Thickness(6, 0, 0, 0);
-        Grid.SetColumn(copyBtn, 2);
-        row.Children.Add(copyBtn);
+        Button openBtn = new()
+        {
+            Content = "Open",
+            Style = (Style)FindResource("PrimaryButtonStyle"),
+            Padding = new Thickness(10, 4, 10, 4),
+            FontSize = 11,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        openBtn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            OpenEnteredUrl(entry.Url);
+        };
+
+        Button copyBtn = new()
+        {
+            Content = "Copy",
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Padding = new Thickness(9, 4, 9, 4),
+            FontSize = 11,
+            Margin = new Thickness(5, 0, 0, 0),
+        };
+        copyBtn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            CopyUrl(entry.Url);
+        };
+
+        actions.Children.Add(openBtn);
+        actions.Children.Add(copyBtn);
+        Grid.SetColumn(actions, 2);
+        row.Children.Add(actions);
+
+        card.MouseEnter += (_, _) =>
+        {
+            card.Background = cardHotBg;
+            card.BorderBrush = cardHotBorder;
+            actions.Opacity = 1.0;
+        };
+        card.MouseLeave += (_, _) =>
+        {
+            card.Background = cardIdleBg;
+            card.BorderBrush = _borderSubtleBrush;
+            actions.Opacity = 0.0;
+        };
+        card.MouseLeftButtonUp += (_, _) => OpenEnteredUrl(entry.Url);
 
         card.Child = row;
         return card;
     }
 
-    private Button CreateActionButton(string label, Brush background, Color foreground, Action onClick)
+    private Border BuildFaviconBadge(BookmarkEntry entry, SolidColorBrush badgeBg, SolidColorBrush badgeFg)
     {
-        Button button = new()
+        Border badge = new()
         {
-            Content = label,
-            Padding = new Thickness(10, 5, 10, 5),
-            Background = background,
-            Foreground = new SolidColorBrush(foreground),
-            BorderBrush = _borderBrush,
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(8),
+            Background = badgeBg,
+            BorderBrush = _borderSubtleBrush,
             BorderThickness = new Thickness(1),
-            FontSize = 12,
-            Cursor = Cursors.Hand,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        button.Click += (_, _) => onClick();
-        return button;
+
+        string? iconPath = _webDrawerService.GetFaviconPath(entry.Url);
+        if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+        {
+            try
+            {
+                BitmapImage bmp = new();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 32;
+                bmp.UriSource = new Uri(iconPath, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+
+                badge.Child = new Image
+                {
+                    Source = bmp,
+                    Width = 18,
+                    Height = 18,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                RenderOptions.SetBitmapScalingMode(badge.Child, BitmapScalingMode.HighQuality);
+                return badge;
+            }
+            catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // Fall back to initial badge below.
+            }
+        }
+
+        string initial = string.IsNullOrWhiteSpace(entry.Title)
+            ? "?"
+            : entry.Title.Trim()[0].ToString(CultureInfo.InvariantCulture).ToUpperInvariant();
+        if (string.Equals(initial, "?", StringComparison.Ordinal))
+        {
+            badge.Child = CustomizerIcons.Create(CustomizerIcons.Globe, 14, badgeFg, 1.7);
+        }
+        else
+        {
+            badge.Child = new TextBlock
+            {
+                Text = initial,
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = badgeFg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+
+        return badge;
     }
 
     private void OpenEnteredUrl(string rawUrl)
     {
-        if (_webDrawerService.OpenUrl(rawUrl, out string? error))
+        if (!TryNormalizeSafeHttpUrl(rawUrl, out string normalized, out string? validationError))
         {
-            _statusText.Text = $"Opened {rawUrl}";
-            _urlBox.Text = rawUrl;
+            _statusText.Text = validationError ?? "Only http/https URLs are supported.";
+            return;
+        }
+
+        if (_webDrawerService.OpenUrl(normalized, out string? error))
+        {
+            _statusText.Text = $"Opened {ExtractHost(normalized)}";
+            _urlBox.Text = normalized;
         }
         else
         {
@@ -297,37 +707,140 @@ internal sealed class WebDrawerWindow : Window
 
     private void CopyUrl(string rawUrl)
     {
-        if (string.IsNullOrWhiteSpace(rawUrl))
+        if (!TryNormalizeSafeHttpUrl(rawUrl, out string normalized, out string? validationError))
         {
-            _statusText.Text = "Enter a URL first.";
+            _statusText.Text = validationError ?? "Enter a valid http/https URL first.";
             return;
         }
 
         try
         {
-            Clipboard.SetText(rawUrl.Trim());
+            Clipboard.SetText(normalized);
             _statusText.Text = "Copied URL to clipboard.";
         }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
             _statusText.Text = $"Could not copy URL: {ex.Message}";
         }
     }
 
-    private static SolidColorBrush CreateBrush(string hex, Color fallback)
+    private static bool TryNormalizeSafeHttpUrl(string? rawUrl, out string normalized, out string? error)
     {
+        normalized = string.Empty;
+        error = null;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            error = "Enter a URL first.";
+            return false;
+        }
+
+        string trimmed = rawUrl.Trim();
+        if (!trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            trimmed = "https://" + trimmed;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            error = "Only http/https URLs are supported.";
+            return false;
+        }
+
+        normalized = uri.AbsoluteUri;
+        return true;
+    }
+
+    private static string ExtractHost(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+        }
+
+        return url;
+    }
+
+    private static Color ParseColor(string hex, Color fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return fallback;
+        }
+
         try
         {
             if (ColorConverter.ConvertFromString(hex) is Color parsed)
             {
-                return new SolidColorBrush(parsed);
+                return parsed;
             }
         }
         catch (FormatException)
         {
-            // Fall back to default brush color.
+            // Ignore malformed hex string and use fallback.
         }
 
-        return new SolidColorBrush(fallback);
+        return fallback;
+    }
+
+    private static Color BlendColor(Color a, Color b, float amount)
+    {
+        float t = Math.Clamp(amount, 0f, 1f);
+        byte r = (byte)Math.Clamp((int)Math.Round(a.R + ((b.R - a.R) * t)), 0, 255);
+        byte g = (byte)Math.Clamp((int)Math.Round(a.G + ((b.G - a.G) * t)), 0, 255);
+        byte bl = (byte)Math.Clamp((int)Math.Round(a.B + ((b.B - a.B) * t)), 0, 255);
+        return Color.FromRgb(r, g, bl);
+    }
+
+    private static double GetLuminance(Color c) =>
+        ((0.2126 * c.R) + (0.7152 * c.G) + (0.0722 * c.B)) / 255.0;
+
+    private static SolidColorBrush FreezeBrush(Color color)
+    {
+        SolidColorBrush brush = new(color);
+        if (brush.CanFreeze)
+        {
+            brush.Freeze();
+        }
+
+        return brush;
+    }
+
+    private static nint WndProcHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == WmGetMinMaxInfo && lParam != 0)
+        {
+            if (LayeredPopoverWindow.TryGetMonitorBoundsForWindow(hwnd, out RectI workArea, out RectI monitorBounds))
+            {
+                NativeMinMaxInfo mmi = Marshal.PtrToStructure<NativeMinMaxInfo>(lParam);
+                mmi.MaxPosition.X = workArea.X - monitorBounds.X;
+                mmi.MaxPosition.Y = workArea.Y - monitorBounds.Y;
+                mmi.MaxSize.X = workArea.Width;
+                mmi.MaxSize.Y = workArea.Height;
+                Marshal.StructureToPtr(mmi, lParam, fDeleteOld: false);
+                handled = true;
+            }
+        }
+
+        return 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMinMaxInfo
+    {
+        public NativePoint Reserved;
+        public NativePoint MaxSize;
+        public NativePoint MaxPosition;
+        public NativePoint MinTrackSize;
+        public NativePoint MaxTrackSize;
     }
 }

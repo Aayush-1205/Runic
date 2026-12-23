@@ -57,7 +57,9 @@ internal sealed class CustomizerViewModel
     [
         new("runic.activewindow", "Active Window", "Focused app name and truncated title with zero polling.", LayoutZone.Left, "Shell", "#38BDF8"),
         new("runic.clock", "Clock & Calendar", "Tabular clock with minute-boundary wakes, world clocks, and month-grid popover.", LayoutZone.Right, "System", "#6CA6FF"),
-        new("runic.system", "System Status", "Audio wheel, network, battery, privacy dot, mic mute, and quick controls.", LayoutZone.Right, "System", "#818CF8"),
+        new("runic.volume", "Volume", "Standalone speaker icon with live % or Muted readout, wheel scroll, and audio flyout.", LayoutZone.Right, "System", "#38BDF8"),
+        new("runic.battery", "Battery", "Semantic-colored battery icon with live % readout (auto-hidden on desktops).", LayoutZone.Right, "System", "#22C55E"),
+        new("runic.system", "System Status", "Network/Wi-Fi icon, muted mic indicator, privacy dot, and Quick Controls panel.", LayoutZone.Right, "System", "#818CF8"),
         new("runic.media", "Live Media Pill", "SMTC now-playing pill with lazy album art, lyrics, visualizer, and transport popover.", LayoutZone.Center, "Media", "#F472B6"),
         new("runic.clipboard", "Clipboard History", "Privacy-aware clipboard history with text, images, files, and hex color swatches.", LayoutZone.Right, "Productivity", "#34D399"),
         new("runic.fileshelf", "File Shelf", "Path-only drop zone for quick Open, Reveal in Explorer, and Add File.", LayoutZone.Right, "Productivity", "#FBBF24"),
@@ -367,8 +369,12 @@ internal sealed class CustomizerViewModel
             static (b, src) => b with { General = b.General with { HorizontalPaddingDip = src.General.HorizontalPaddingDip } });
         AddIfDiff(FloatDiff(c.General.IslandGapDip, d.General.IslandGapDip), "geo.igap", "Layout", "Island Gap", $"{FormatFloat(c.General.IslandGapDip)} -> {FormatFloat(d.General.IslandGapDip)} dp",
             static (b, src) => b with { General = b.General with { IslandGapDip = src.General.IslandGapDip } });
+        AddIfDiff(FloatDiff(c.General.ItemGapDip, d.General.ItemGapDip), "geo.itemgap", "Layout", "Plugin Spacing", $"{FormatFloat(c.General.ItemGapDip)} -> {FormatFloat(d.General.ItemGapDip)} dp",
+            static (b, src) => b with { General = b.General with { ItemGapDip = src.General.ItemGapDip } });
         AddIfDiff(FloatDiff(c.General.ZoneGapDip, d.General.ZoneGapDip), "geo.zgap", "Layout", "Zone Gap", $"{FormatFloat(c.General.ZoneGapDip)} -> {FormatFloat(d.General.ZoneGapDip)} dp",
             static (b, src) => b with { General = b.General with { ZoneGapDip = src.General.ZoneGapDip } });
+        AddIfDiff(c.General.ShowZoneSeparators != d.General.ShowZoneSeparators, "geo.zsep", "Layout", "Zone Separators", BoolSummary(d.General.ShowZoneSeparators),
+            static (b, src) => b with { General = b.General with { ShowZoneSeparators = src.General.ShowZoneSeparators } });
         AddIfDiff(c.General.OledHoverOnly != d.General.OledHoverOnly, "beh.oled", "Behavior", "OLED Hover-Only", d.General.OledHoverOnly.Enabled ? $"Enabled ({d.General.OledHoverOnly.TriggerHeightPx}px)" : "Disabled",
             static (b, src) => b with { General = b.General with { OledHoverOnly = src.General.OledHoverOnly } });
 

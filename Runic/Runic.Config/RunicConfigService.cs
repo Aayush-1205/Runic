@@ -121,16 +121,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             }
             else
             {
-                if (parsed.SchemaVersion < 2)
-                {
-                    parsed = parsed with
-                    {
-                        SchemaVersion = 2,
-                        General = parsed.General with { AnchorMode = Runic.Core.Models.BarAnchorMode.DockedAppBar },
-                    };
-                    migratedSchema = true;
-                }
-
+                parsed = MigrateSchemaIfNeeded(parsed, out migratedSchema);
                 parsed = ClampAndValidate(parsed);
             }
         }
@@ -224,6 +215,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         RunicConfig parsed = JsonSerializer.Deserialize(configJson, RunicConfigJsonContext.Default.RunicConfig)
             ?? throw new InvalidDataException("Configuration JSON deserialized to null.");
 
+        parsed = MigrateSchemaIfNeeded(parsed, out _);
         return await SaveAsync(parsed, cancellationToken).ConfigureAwait(false);
     }
 
@@ -251,6 +243,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         RunicConfig parsed = JsonSerializer.Deserialize(json, RunicConfigJsonContext.Default.RunicConfig)
             ?? throw new InvalidDataException("Preset JSON deserialized to null.");
 
+        parsed = MigrateSchemaIfNeeded(parsed, out _);
         return ClampAndValidate(parsed);
     }
 
@@ -385,6 +378,209 @@ public sealed class RunicConfigService : IConfigService, IDisposable
         }
     }
 
+    private static RunicConfig MigrateSchemaIfNeeded(RunicConfig parsed, out bool migrated)
+    {
+        migrated = false;
+        if (parsed.SchemaVersion < 2)
+        {
+            parsed = parsed with
+            {
+                SchemaVersion = 2,
+                General = parsed.General with { AnchorMode = Runic.Core.Models.BarAnchorMode.DockedAppBar },
+            };
+            migrated = true;
+        }
+
+        if (parsed.SchemaVersion < 3)
+        {
+            parsed = MigrateSplitSystemModules(parsed);
+            migrated = true;
+        }
+
+        return parsed;
+    }
+
+    private static RunicConfig MigrateSplitSystemModules(RunicConfig cfg)
+    {
+        List<string> enabled = ExpandSystemEntry(cfg.Modules.Enabled, hasExistingVolume: false, hasExistingBattery: false);
+
+        bool layoutHasVolume = ContainsId(cfg.Layout.Left, "runic.volume")
+            || ContainsId(cfg.Layout.Center, "runic.volume")
+            || ContainsId(cfg.Layout.Right, "runic.volume");
+        bool layoutHasBattery = ContainsId(cfg.Layout.Left, "runic.battery")
+            || ContainsId(cfg.Layout.Center, "runic.battery")
+            || ContainsId(cfg.Layout.Right, "runic.battery");
+
+        LayoutConfig layout = cfg.Layout with
+        {
+            Left = ExpandSystemEntry(cfg.Layout.Left, layoutHasVolume, layoutHasBattery),
+            Center = ExpandSystemEntry(cfg.Layout.Center, layoutHasVolume, layoutHasBattery),
+            Right = ExpandSystemEntry(cfg.Layout.Right, layoutHasVolume, layoutHasBattery),
+            LayoutGroups = cfg.Layout.LayoutGroups is null ? null : ExpandGroups(cfg.Layout.LayoutGroups),
+            SavedPresets = ExpandPresets(cfg.Layout.SavedPresets),
+        };
+
+        return cfg with
+        {
+            SchemaVersion = 3,
+            Layout = layout,
+            Modules = cfg.Modules with { Enabled = enabled },
+        };
+    }
+
+    private static bool ContainsId(IReadOnlyList<string>? source, string targetId)
+    {
+        if (source is null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < source.Count; i++)
+        {
+            if (string.Equals(source[i], targetId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<string> ExpandSystemEntry(
+        IReadOnlyList<string>? source,
+        bool hasExistingVolume,
+        bool hasExistingBattery)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return [];
+        }
+
+        bool hasSystem = false;
+        bool hasVolume = hasExistingVolume;
+        bool hasBattery = hasExistingBattery;
+        for (int i = 0; i < source.Count; i++)
+        {
+            string id = source[i];
+            if (string.Equals(id, "runic.system", StringComparison.OrdinalIgnoreCase)) hasSystem = true;
+            else if (string.Equals(id, "runic.volume", StringComparison.OrdinalIgnoreCase)) hasVolume = true;
+            else if (string.Equals(id, "runic.battery", StringComparison.OrdinalIgnoreCase)) hasBattery = true;
+        }
+
+        if (!hasSystem)
+        {
+            return [.. source];
+        }
+
+        List<string> result = new(source.Count + 2);
+        for (int i = 0; i < source.Count; i++)
+        {
+            string id = source[i];
+            if (string.Equals(id, "runic.system", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!hasVolume)
+                {
+                    result.Add("runic.volume");
+                    hasVolume = true;
+                }
+
+                if (!hasBattery)
+                {
+                    result.Add("runic.battery");
+                    hasBattery = true;
+                }
+
+                result.Add(id);
+            }
+            else
+            {
+                result.Add(id);
+            }
+        }
+
+        return result;
+    }
+
+    private static LayoutGroupsConfig ExpandGroups(LayoutGroupsConfig groups)
+    {
+        bool hasVol = GroupsContainId(groups.Left, "runic.volume")
+            || GroupsContainId(groups.Center, "runic.volume")
+            || GroupsContainId(groups.Right, "runic.volume");
+        bool hasBat = GroupsContainId(groups.Left, "runic.battery")
+            || GroupsContainId(groups.Center, "runic.battery")
+            || GroupsContainId(groups.Right, "runic.battery");
+
+        return new LayoutGroupsConfig
+        {
+            Left = ExpandGroupList(groups.Left, hasVol, hasBat),
+            Center = ExpandGroupList(groups.Center, hasVol, hasBat),
+            Right = ExpandGroupList(groups.Right, hasVol, hasBat),
+        };
+    }
+
+    private static bool GroupsContainId(IReadOnlyList<PillGroupConfig>? groups, string targetId)
+    {
+        if (groups is null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < groups.Count; i++)
+        {
+            if (ContainsId(groups[i].ModuleIds, targetId))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<PillGroupConfig> ExpandGroupList(
+        IReadOnlyList<PillGroupConfig>? groups,
+        bool hasExistingVolume,
+        bool hasExistingBattery)
+    {
+        if (groups is null || groups.Count == 0)
+        {
+            return [];
+        }
+
+        List<PillGroupConfig> result = new(groups.Count);
+        for (int i = 0; i < groups.Count; i++)
+        {
+            PillGroupConfig g = groups[i];
+            result.Add(g with { ModuleIds = ExpandSystemEntry(g.ModuleIds, hasExistingVolume, hasExistingBattery) });
+        }
+
+        return result;
+    }
+
+    private static List<SavedLayoutPreset> ExpandPresets(IReadOnlyList<SavedLayoutPreset>? presets)
+    {
+        if (presets is null || presets.Count == 0)
+        {
+            return [];
+        }
+
+        List<SavedLayoutPreset> result = new(presets.Count);
+        for (int i = 0; i < presets.Count; i++)
+        {
+            SavedLayoutPreset p = presets[i];
+            bool pHasVol = ContainsId(p.Left, "runic.volume") || ContainsId(p.Center, "runic.volume") || ContainsId(p.Right, "runic.volume");
+            bool pHasBat = ContainsId(p.Left, "runic.battery") || ContainsId(p.Center, "runic.battery") || ContainsId(p.Right, "runic.battery");
+            result.Add(p with
+            {
+                Left = ExpandSystemEntry(p.Left, pHasVol, pHasBat),
+                Center = ExpandSystemEntry(p.Center, pHasVol, pHasBat),
+                Right = ExpandSystemEntry(p.Right, pHasVol, pHasBat),
+                LayoutGroups = p.LayoutGroups is null ? null : ExpandGroups(p.LayoutGroups),
+            });
+        }
+
+        return result;
+    }
+
     private static RunicConfig ClampAndValidate(RunicConfig cfg)
     {
         RunicConfig defaults = RunicConfigDefaults.CreateDarkDefault();
@@ -398,6 +594,7 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                 BottomGapDip = Math.Clamp(cfg.General.BottomGapDip, 0f, 24f),
                 HorizontalPaddingDip = Math.Clamp(cfg.General.HorizontalPaddingDip, 0f, 64f),
                 ZoneGapDip = Math.Clamp(cfg.General.ZoneGapDip, 0f, 48f),
+                ItemGapDip = Math.Clamp(cfg.General.ItemGapDip, 0f, 24f),
                 IslandGapDip = Math.Clamp(cfg.General.IslandGapDip, 4f, 32f),
                 LogLevel = string.Equals(cfg.General.LogLevel, "Debug", StringComparison.OrdinalIgnoreCase) ? "Debug" : "Info",
                 OledHoverOnly = cfg.General.OledHoverOnly with

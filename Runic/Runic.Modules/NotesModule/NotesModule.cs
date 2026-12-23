@@ -124,8 +124,13 @@ public sealed class NotesPopoverContent : IPopoverContent
                     line = line[..48];
                 }
 
-                string suffix = i == lines.Length - 1 ? "▏" : string.Empty;
-                context.DrawText(line + suffix, _padRectPx.X + (10f * dpi), ly, tokens.TextPrimaryHex, 0.95f, font - 1f, 400, false);
+                context.DrawText(line, _padRectPx.X + (10f * dpi), ly, tokens.TextPrimaryHex, 0.95f, font - 1f, 400, false);
+                if (i == lines.Length - 1)
+                {
+                    float caretX = _padRectPx.X + (10f * dpi) + context.MeasureTextWidth(line, font - 1f, 400, false) + (1.5f * dpi);
+                    context.DrawLine(caretX, ly - (6f * dpi), caretX, ly + (6f * dpi), Math.Max(1.2f, 1.3f * dpi), tokens.AccentHex, 0.95f);
+                }
+
                 ly += lineH;
             }
         }

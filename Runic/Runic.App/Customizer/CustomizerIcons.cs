@@ -47,6 +47,8 @@ internal static class CustomizerIcons
     public static readonly Geometry Globe = Freeze("M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3Z M3 12H21 M12 3C9 7 9 17 12 21C15 17 15 7 12 3Z");
     public static readonly Geometry Camera = Freeze("M4 8H7L9 5H15L17 8H20A1 1 0 0 1 21 9V18A1 1 0 0 1 20 19H4A1 1 0 0 1 3 18V9A1 1 0 0 1 4 8Z M12 10.5A3 3 0 1 0 12 16.5A3 3 0 1 0 12 10.5Z");
     public static readonly Geometry Power = Freeze("M12 3V11 M7.5 5.8A7.5 7.5 0 1 0 16.5 5.8");
+    public static readonly Geometry Volume = Freeze("M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4Z M15.5 9A4 4 0 0 1 15.5 15 M18 6.8A7 7 0 0 1 18 17.2");
+    public static readonly Geometry Battery = Freeze("M3 8A2 2 0 0 1 5 6H17A2 2 0 0 1 19 8V16A2 2 0 0 1 17 18H5A2 2 0 0 1 3 16Z M21 10.5V13.5 M6.5 9.5H13.5V14.5H6.5Z");
     public static readonly Geometry Spark = Freeze("M12 3L14 9L20 11L14 13L12 19L10 13L4 11L10 9Z");
     public static readonly Geometry Keyboard = Freeze("M3 7A2 2 0 0 1 5 5H19A2 2 0 0 1 21 7V17A2 2 0 0 1 19 19H5A2 2 0 0 1 3 17Z M7 9H8 M11 9H12 M15 9H16 M7 13H17");
 
@@ -79,6 +81,8 @@ internal static class CustomizerIcons
     {
         "runic.clock" => Clock,
         "runic.media" => Music,
+        "runic.volume" => Volume,
+        "runic.battery" => Battery,
         "runic.system" => Sliders,
         "runic.activewindow" => Layout,
         "runic.clipboard" => Clipboard,

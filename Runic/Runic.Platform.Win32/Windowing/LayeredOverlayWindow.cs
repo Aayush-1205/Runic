@@ -23,7 +23,7 @@ namespace Runic.Platform.Win32.Windowing;
 /// - WM_MOUSEACTIVATE returning MA_NOACTIVATE to preserve foreground focus
 /// - Optional SHAppBarMessage top-edge Docked AppBar reservation
 /// </summary>
-public sealed class LayeredOverlayWindow : IOverlaySurface
+public sealed partial class LayeredOverlayWindow : IOverlaySurface
 {
     private const string WindowClassName = "Runic.OverlayWindow";
     private const uint AcSrcOver = 0x00;
@@ -32,7 +32,10 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private const nint HtTransparent = -1;
     private const nint HtClient = 1;
     private const nint MaNoActivate = 3;
+    private const nint IdcArrow = 32512;
+    private const nint IdcHand = 32649;
     private const uint SpiSetWorkArea = 0x002F;
+    private const uint WmSetCursor = 0x0020;
     private const uint WmMouseLeave = 0x02A3;
     private const uint WmMouseWheel = 0x020A;
     private const uint WmDropFiles = 0x0233;
@@ -47,6 +50,8 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private static readonly Dictionary<nint, LayeredOverlayWindow> s_windows = [];
     private static int s_classRefCount;
     private static HMODULE s_module;
+    private static nint s_arrowCursor;
+    private static nint s_handCursor;
 
     private readonly AppBarController _appBarController;
     private readonly Lock _hitGate = new();
@@ -71,6 +76,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
     private bool _alwaysOnTop = true;
     private bool _visible;
     private bool _isMouseInside;
+    private volatile bool _cursorIsHand;
     private bool _disposed;
 
     private HWND TargetZOrder => _alwaysOnTop ? HwndTopmost : HwndNoTopmost;
@@ -284,6 +290,31 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         lock (_hitGate)
         {
             _interactiveRegions = copy;
+        }
+    }
+
+    public void SetPointerCursor(bool isHand)
+    {
+        if (_disposed || _cursorIsHand == isHand)
+        {
+            return;
+        }
+
+        _cursorIsHand = isHand;
+        if (_visible && _isMouseInside && !_hwnd.IsNull)
+        {
+            ApplyCursor(isHand);
+        }
+    }
+
+    private static void ApplyCursor(bool isHand)
+    {
+        nint cursor = isHand
+            ? (s_handCursor != 0 ? s_handCursor : (s_handCursor = LoadCursorW(0, IdcHand)))
+            : (s_arrowCursor != 0 ? s_arrowCursor : (s_arrowCursor = LoadCursorW(0, IdcArrow)));
+        if (cursor != 0)
+        {
+            _ = SetCursor(cursor);
         }
     }
 
@@ -638,6 +669,18 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                         return new LRESULT(self.IsInsideInteractiveRegion(localX, localY) ? HtClient : HtTransparent);
                     }
 
+                    case WmSetCursor:
+                    {
+                        int hitTest = unchecked((short)(lParam.Value & 0xFFFF));
+                        if (hitTest == HtClient)
+                        {
+                            ApplyCursor(self._cursorIsHand);
+                            return new LRESULT(1);
+                        }
+
+                        break;
+                    }
+
                     case PInvoke.WM_MOUSEACTIVATE:
                         return self._allowFocus
                             ? PInvoke.DefWindowProc(hWnd, msg, wParam, lParam)
@@ -674,6 +717,7 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
                         if (self._isMouseInside)
                         {
                             self._isMouseInside = false;
+                            self._cursorIsHand = false;
                             self.RaisePointer(PointerEventKind.Leave, default, button: -1);
                         }
 
@@ -870,6 +914,12 @@ public sealed class LayeredOverlayWindow : IOverlaySurface
         ReleaseDibResources();
         ReleaseClassRegistration();
     }
+
+    [LibraryImport("user32.dll", EntryPoint = "LoadCursorW")]
+    private static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetCursor")]
+    private static partial nint SetCursor(nint hCursor);
 
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct NativeWindowPos

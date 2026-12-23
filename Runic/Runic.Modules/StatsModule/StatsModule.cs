@@ -137,17 +137,18 @@ public sealed class StatsModule : IRunicModule, IPopoverModule
     }
 }
 
-public sealed class StatsPopoverContent : IPopoverContent
+public sealed class StatsPopoverContent : IPopoverContent, IDetachablePopoverContent
 {
     private const float PreferredWidthDip = 336f;
 
     private readonly ISystemStatsService _statsService;
-    private readonly Func<bool>? _isPinned;
-    private readonly Action<bool>? _setPinned;
+    private Func<bool>? _isPinned;
+    private Action<bool>? _setPinned;
     private readonly List<TelemetryTab> _tabs = [];
     private readonly List<(TelemetryTab Tab, RectF Bounds)> _tabHits = [];
     private TelemetryTab _activeTab;
     private RectF _pinBtnPx = RectF.Empty;
+    private RectF _closeBtnPx = RectF.Empty;
     private RectF _resetBtnPx = RectF.Empty;
 
     public string Id => StatsModule.PopoverId;
@@ -180,6 +181,12 @@ public sealed class StatsPopoverContent : IPopoverContent
         }
 
         _activeTab = _tabs[0];
+    }
+
+    public void BindPinCallbacks(Func<bool> isPinned, Action<bool> setPinned)
+    {
+        _isPinned = isPinned;
+        _setPinned = setPinned;
     }
 
     public void OnOpened() => _statsService.SampleNow();
@@ -223,9 +230,19 @@ public sealed class StatsPopoverContent : IPopoverContent
         context.DrawText(title, x, y + (11f * dpi), tokens.TextPrimaryHex, 1f, Math.Max(13f, font + 1f), 600, false);
 
         float rightX = contentBoundsPx.Right;
+        bool pinned = _isPinned?.Invoke() ?? false;
+        if (pinned && _setPinned is not null)
+        {
+            _closeBtnPx = TelemetryDrawing.DrawCloseButton(context, rightX, y, tokens);
+            rightX = _closeBtnPx.X - (6f * dpi);
+        }
+        else
+        {
+            _closeBtnPx = RectF.Empty;
+        }
+
         if (_setPinned is not null)
         {
-            bool pinned = _isPinned?.Invoke() ?? false;
             _pinBtnPx = TelemetryDrawing.DrawPinButton(context, rightX, y, pinned, tokens);
             rightX = _pinBtnPx.X - (6f * dpi);
         }
@@ -289,11 +306,40 @@ public sealed class StatsPopoverContent : IPopoverContent
         }
     }
 
+    public bool IsHeaderControlAt(float x, float y) =>
+        TelemetryDrawing.Contains(_pinBtnPx, x, y)
+        || TelemetryDrawing.Contains(_closeBtnPx, x, y)
+        || TelemetryDrawing.Contains(_resetBtnPx, x, y);
+
+    public bool IsInteractiveAt(float x, float y)
+    {
+        if (IsHeaderControlAt(x, y))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < _tabHits.Count; i++)
+        {
+            if (TelemetryDrawing.Contains(_tabHits[i].Bounds, x, y))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public PointerResult OnPointerEvent(PointerInput input)
     {
         if (input.Kind != PointerEventKind.Down || input.Button != 0)
         {
             return default;
+        }
+
+        if (_setPinned is not null && TelemetryDrawing.Contains(_closeBtnPx, input.X, input.Y))
+        {
+            _setPinned(false);
+            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
         }
 
         if (_setPinned is not null && TelemetryDrawing.Contains(_pinBtnPx, input.X, input.Y))

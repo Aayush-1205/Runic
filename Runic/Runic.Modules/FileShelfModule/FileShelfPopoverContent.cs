@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Shared;
 
 namespace Runic.Modules.FileShelfModule;
 
@@ -33,6 +34,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
     private readonly Action? _requestAddFolder;
     private readonly Action<string[]>? _beginFileDrag;
     private readonly Action? _requestPopoverInvalidate;
+    private readonly Action? _requestPopoverRelayout;
     private readonly bool _showThumbnails;
     private readonly FileShelfSortMode _sortMode;
     private readonly Lock _thumbGate = new();
@@ -52,6 +54,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
     private float _dragStartX;
     private float _dragStartY;
     private bool _dragStarted;
+    private bool _lastWasEmpty;
     private float _lastDpi = 1f;
 
     private RectF _addBtnPx = RectF.Empty;
@@ -69,6 +72,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
     public string Id => FileShelfModule.PopoverId;
     public float? PreferredMaxWidthDip => PreferredWidthDip;
     public bool RequestTemporaryFocusOnOpen => false;
+    public bool WantsTemporaryFocus => _searchExpanded;
 
     public FileShelfPopoverContent(
         IFileShelfService fileShelfService,
@@ -80,7 +84,8 @@ public sealed class FileShelfPopoverContent : IPopoverContent
         bool showThumbnails = true,
         FileShelfSortMode defaultSort = FileShelfSortMode.DateAdded,
         FileShelfFilterKind defaultFilter = FileShelfFilterKind.All,
-        Action? requestAddFolder = null)
+        Action? requestAddFolder = null,
+        Action? requestPopoverRelayout = null)
     {
         ArgumentNullException.ThrowIfNull(fileShelfService);
         ArgumentNullException.ThrowIfNull(openPath);
@@ -94,9 +99,11 @@ public sealed class FileShelfPopoverContent : IPopoverContent
         _requestAddFolder = requestAddFolder;
         _beginFileDrag = beginFileDrag;
         _requestPopoverInvalidate = requestPopoverInvalidate;
+        _requestPopoverRelayout = requestPopoverRelayout;
         _showThumbnails = showThumbnails;
         _sortMode = defaultSort;
         _activeFilter = defaultFilter;
+        _lastWasEmpty = GetFilteredSortedItems().Count == 0;
     }
 
     public ModuleSize Measure(float maxWidthDip, float maxHeightDip, float dpiScale)
@@ -176,8 +183,13 @@ public sealed class FileShelfPopoverContent : IPopoverContent
         _searchTogglePx = new RectF(right - searchW, btnY, searchW, btnH);
         bool searchHot = string.Equals(_hoveredKey, "searchToggle", StringComparison.Ordinal) || _searchExpanded;
         context.DrawRoundedRect(_searchTogglePx, 6f * dpi, searchHot ? tokens.AccentHex : tokens.BorderColorHex, searchHot ? 0.22f : 0.12f);
-        float sw = context.MeasureTextWidth("⌕", font, 600, false);
-        context.DrawText("⌕", _searchTogglePx.X + ((searchW - sw) * 0.5f), _searchTogglePx.Y + (btnH * 0.5f), searchHot ? tokens.AccentHex : tokens.TextSecondaryHex, 0.96f, font, 600, false);
+        ModuleVectorIcons.DrawSearch(
+            context,
+            _searchTogglePx.X + (searchW * 0.5f),
+            _searchTogglePx.Y + (btnH * 0.5f),
+            12f * dpi,
+            searchHot ? tokens.AccentHex : tokens.TextSecondaryHex,
+            0.96f);
 
         y += (HeaderHeightDip + 6f) * dpi;
 
@@ -231,8 +243,8 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             y += (SearchHeightDip + 8f) * dpi;
         }
 
-        // Shelf horizontal area
-        float shelfH = Math.Max(EmptyHeightDip * dpi, contentBoundsPx.Bottom - y);
+        // Shelf horizontal area — strictly bounded by contentBoundsPx so it can never overshoot the card border
+        float shelfH = Math.Max(0f, contentBoundsPx.Bottom - y);
         _shelfAreaPx = new RectF(contentBoundsPx.X, y, contentBoundsPx.Width, shelfH);
 
         if (items.Count == 0)
@@ -334,8 +346,13 @@ public sealed class FileShelfPopoverContent : IPopoverContent
                 float barY = card.Y + (9f * dpi);
                 removeRect = new RectF(card.Right - (22f * dpi), barY, 18f * dpi, pillH);
                 context.DrawRoundedRect(removeRect, 5f * dpi, tokens.AlertCriticalHex, 0.85f);
-                float xw = context.MeasureTextWidth("×", font - 1f, 700, false);
-                context.DrawText("×", removeRect.X + ((removeRect.Width - xw) * 0.5f), removeRect.Y + (pillH * 0.5f), "#FFFFFF", 1f, font - 1f, 700, false);
+                ModuleVectorIcons.DrawClose(
+                    context,
+                    removeRect.X + (removeRect.Width * 0.5f),
+                    removeRect.Y + (pillH * 0.5f),
+                    9f * dpi,
+                    "#FFFFFF",
+                    1f);
 
                 float actY = thumbRect.Bottom - (22f * dpi);
                 float halfW = (thumbRect.Width - (4f * dpi)) * 0.5f;
@@ -361,8 +378,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             _prevChevronPx = new RectF(area.X + (2f * dpi), cardY + ((cardH - (34f * dpi)) * 0.5f), 22f * dpi, 34f * dpi);
             context.DrawRoundedRect(_prevChevronPx, 8f * dpi, tokens.SurfaceTintHex, 0.84f);
             context.DrawRoundedRectStroke(_prevChevronPx, 8f * dpi, Math.Max(1f, dpi), tokens.BorderColorHex, 0.35f);
-            float lw = context.MeasureTextWidth("‹", font + 3f, 600, false);
-            context.DrawText("‹", _prevChevronPx.X + ((_prevChevronPx.Width - lw) * 0.5f), _prevChevronPx.Y + (_prevChevronPx.Height * 0.5f), tokens.TextPrimaryHex, 0.96f, font + 3f, 600, false);
+            ModuleVectorIcons.DrawChevronLeft(context, _prevChevronPx.X + (_prevChevronPx.Width * 0.5f), _prevChevronPx.Y + (_prevChevronPx.Height * 0.5f), 11f * dpi, tokens.TextPrimaryHex, 0.96f);
         }
 
         if (_scrollIndex < maxScroll)
@@ -370,8 +386,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             _nextChevronPx = new RectF(area.Right - (24f * dpi), cardY + ((cardH - (34f * dpi)) * 0.5f), 22f * dpi, 34f * dpi);
             context.DrawRoundedRect(_nextChevronPx, 8f * dpi, tokens.SurfaceTintHex, 0.84f);
             context.DrawRoundedRectStroke(_nextChevronPx, 8f * dpi, Math.Max(1f, dpi), tokens.BorderColorHex, 0.35f);
-            float rw = context.MeasureTextWidth("›", font + 3f, 600, false);
-            context.DrawText("›", _nextChevronPx.X + ((_nextChevronPx.Width - rw) * 0.5f), _nextChevronPx.Y + (_nextChevronPx.Height * 0.5f), tokens.TextPrimaryHex, 0.96f, font + 3f, 600, false);
+            ModuleVectorIcons.DrawChevronRight(context, _nextChevronPx.X + (_nextChevronPx.Width * 0.5f), _nextChevronPx.Y + (_nextChevronPx.Height * 0.5f), 11f * dpi, tokens.TextPrimaryHex, 0.96f);
         }
     }
 
@@ -499,6 +514,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
                 _clearConfirmUntilUtc = DateTimeOffset.MinValue;
                 _fileShelfService.Clear();
                 _scrollIndex = 0;
+                NotifyIfEmptyTransition();
             }
             else
             {
@@ -516,7 +532,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
                 _searchQuery = string.Empty;
             }
 
-            _requestPopoverInvalidate?.Invoke();
+            RequestRelayoutOrInvalidate();
             return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: _searchExpanded);
         }
 
@@ -531,6 +547,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             {
                 _activeFilter = _filterChips[i].Filter;
                 _scrollIndex = 0;
+                NotifyIfEmptyTransition();
                 return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
             }
         }
@@ -553,6 +570,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             if (Contains(card.RemoveRect, input.X, input.Y))
             {
                 _ = _fileShelfService.RemovePath(card.FullPath);
+                NotifyIfEmptyTransition();
                 return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
             }
 
@@ -581,7 +599,55 @@ public sealed class FileShelfPopoverContent : IPopoverContent
         return default;
     }
 
-    public bool OnKeyInput(int virtualKey, char? character)
+    public bool IsInteractiveAt(float x, float y)
+    {
+        if (_addMenuOpen && (Contains(_addFilesOptPx, x, y) || Contains(_addFolderOptPx, x, y)))
+        {
+            return true;
+        }
+
+        if (Contains(_addBtnPx, x, y) ||
+            Contains(_clearBtnPx, x, y) ||
+            Contains(_searchTogglePx, x, y) ||
+            Contains(_prevChevronPx, x, y) ||
+            Contains(_nextChevronPx, x, y))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < _filterChips.Count; i++)
+        {
+            if (Contains(_filterChips[i].Bounds, x, y))
+            {
+                return true;
+            }
+        }
+
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            if (Contains(_cards[i].CardRect, x, y))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public bool OnTextInput(char ch)
+    {
+        if (!_searchExpanded || char.IsControl(ch) || _searchQuery.Length >= 48)
+        {
+            return false;
+        }
+
+        _searchQuery += ch;
+        _scrollIndex = 0;
+        NotifyIfEmptyTransition();
+        return true;
+    }
+
+    public bool OnKeyDown(int virtualKey)
     {
         if (!_searchExpanded)
         {
@@ -593,6 +659,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             _searchQuery = string.Empty;
             _searchExpanded = false;
             _scrollIndex = 0;
+            RequestRelayoutOrInvalidate();
             return true;
         }
 
@@ -600,21 +667,43 @@ public sealed class FileShelfPopoverContent : IPopoverContent
         {
             if (_searchQuery.Length > 0)
             {
-                _searchQuery = _searchQuery[..^1];
+                int removeCount = _searchQuery.Length >= 2
+                    && char.IsLowSurrogate(_searchQuery[^1])
+                    && char.IsHighSurrogate(_searchQuery[^2])
+                    ? 2
+                    : 1;
+                _searchQuery = _searchQuery[..^removeCount];
                 _scrollIndex = 0;
+                NotifyIfEmptyTransition();
             }
 
             return true;
         }
 
-        if (character is char c && !char.IsControl(c) && _searchQuery.Length < 48)
-        {
-            _searchQuery += c;
-            _scrollIndex = 0;
-            return true;
-        }
-
         return false;
+    }
+
+    private void NotifyIfEmptyTransition()
+    {
+        bool isEmpty = GetFilteredSortedItems().Count == 0;
+        if (isEmpty != _lastWasEmpty)
+        {
+            _lastWasEmpty = isEmpty;
+            RequestRelayoutOrInvalidate();
+        }
+    }
+
+    private void RequestRelayoutOrInvalidate()
+    {
+        _lastWasEmpty = GetFilteredSortedItems().Count == 0;
+        if (_requestPopoverRelayout is not null)
+        {
+            _requestPopoverRelayout();
+        }
+        else
+        {
+            _requestPopoverInvalidate?.Invoke();
+        }
     }
 
     private List<FileShelfItem> GetFilteredSortedItems()

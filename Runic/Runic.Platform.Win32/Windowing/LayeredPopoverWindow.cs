@@ -21,23 +21,29 @@ namespace Runic.Platform.Win32.Windowing;
 /// - Temporary WH_MOUSE_LL outside-click hook installed STRICTLY while open
 /// - Esc dismissal and controlled RequestTemporaryFocus(bool) restoring prior foreground HWND
 /// </summary>
-public sealed class LayeredPopoverWindow : IOverlaySurface
+public sealed partial class LayeredPopoverWindow : IOverlaySurface
 {
     private const string WindowClassName = "Runic.PopoverWindow";
     private const uint AcSrcOver = 0x00;
     private const uint AcSrcAlpha = 0x01;
     private const uint BiRgb = 0;
     private const int WhMouseLl = 14;
+    private const uint WmSetCursor = 0x0020;
+    private const uint WmKillFocus = 0x0008;
+    private const uint WmCancelMode = 0x001F;
     private const uint WmKeyDown = 0x0100;
     private const uint WmChar = 0x0102;
     private const uint WmNcLButtonDown = 0x00A1;
     private const uint WmMButtonDown = 0x0207;
+    private const uint WmCaptureChanged = 0x0215;
     private const uint WmMouseLeave = 0x02A3;
     private const uint WmDropFiles = 0x0233;
     private const uint VkEscape = 0x1B;
     private const nint HtTransparent = -1;
     private const nint HtClient = 1;
     private const nint MaNoActivate = 3;
+    private const nint IdcArrow = 32512;
+    private const nint IdcHand = 32649;
 
     private static readonly HWND HwndTopmost = new((nint)(-1));
     private static readonly Lock s_classGate = new();
@@ -45,6 +51,8 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
     private static LayeredPopoverWindow? s_hookOwner;
     private static int s_classRefCount;
     private static HMODULE s_module;
+    private static nint s_arrowCursor;
+    private static nint s_handCursor;
 
     private readonly Lock _hitGate = new();
 
@@ -68,6 +76,8 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
     private bool _hasTemporaryFocus;
     private bool _visible;
     private bool _isMouseInside;
+    private volatile bool _cursorIsHand;
+    private bool _hasMouseCapture;
     private bool _disposed;
 
     public nint Handle => ToNint(_hwnd);
@@ -77,6 +87,7 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
 
     public event Action<OverlaySystemEvent>? SystemEvent;
     public event Action<PointerInput>? PointerEvent;
+    public event Action? CaptureLost;
     public event Action? OutsideClicked;
     public event Action? EscapePressed;
     public event Action<char>? TextInput;
@@ -139,6 +150,89 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
         lock (_hitGate)
         {
             _interactiveRegions = copy;
+        }
+    }
+
+    public void SetPointerCursor(bool isHand)
+    {
+        if (_disposed || _cursorIsHand == isHand)
+        {
+            return;
+        }
+
+        _cursorIsHand = isHand;
+        if (_visible && _isMouseInside && !_hwnd.IsNull)
+        {
+            ApplyCursor(isHand);
+        }
+    }
+
+    private static void ApplyCursor(bool isHand)
+    {
+        nint cursor = isHand
+            ? (s_handCursor != 0 ? s_handCursor : (s_handCursor = LoadCursorW(0, IdcHand)))
+            : (s_arrowCursor != 0 ? s_arrowCursor : (s_arrowCursor = LoadCursorW(0, IdcArrow)));
+        if (cursor != 0)
+        {
+            _ = SetCursor(cursor);
+        }
+    }
+
+    public static unsafe RectI GetMonitorWorkAreaForPoint(int screenX, int screenY)
+    {
+        Point pt = new(screenX, screenY);
+        HMONITOR hMonitor = PInvoke.MonitorFromPoint(pt, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
+        if (hMonitor.IsNull)
+        {
+            return RectI.Empty;
+        }
+
+        MONITORINFOEXW info = default;
+        info.monitorInfo.cbSize = (uint)sizeof(MONITORINFOEXW);
+        if (!PInvoke.GetMonitorInfo(hMonitor, (MONITORINFO*)&info))
+        {
+            return RectI.Empty;
+        }
+
+        RECT rcWork = info.monitorInfo.rcWork;
+        return new RectI(rcWork.left, rcWork.top, Math.Max(0, rcWork.right - rcWork.left), Math.Max(0, rcWork.bottom - rcWork.top));
+    }
+
+    public static unsafe bool TryGetMonitorBoundsForWindow(nint hwnd, out RectI workArea, out RectI monitorBounds)
+    {
+        workArea = RectI.Empty;
+        monitorBounds = RectI.Empty;
+        if (hwnd == 0)
+        {
+            return false;
+        }
+
+        HMONITOR hMonitor = PInvoke.MonitorFromWindow(new HWND((void*)hwnd), MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
+        if (hMonitor.IsNull)
+        {
+            return false;
+        }
+
+        MONITORINFOEXW info = default;
+        info.monitorInfo.cbSize = (uint)sizeof(MONITORINFOEXW);
+        if (!PInvoke.GetMonitorInfo(hMonitor, (MONITORINFO*)&info))
+        {
+            return false;
+        }
+
+        RECT rcWork = info.monitorInfo.rcWork;
+        RECT rcMonitor = info.monitorInfo.rcMonitor;
+        workArea = new RectI(rcWork.left, rcWork.top, Math.Max(0, rcWork.right - rcWork.left), Math.Max(0, rcWork.bottom - rcWork.top));
+        monitorBounds = new RectI(rcMonitor.left, rcMonitor.top, Math.Max(0, rcMonitor.right - rcMonitor.left), Math.Max(0, rcMonitor.bottom - rcMonitor.top));
+        return true;
+    }
+
+    private void ReleaseMouseCaptureSafe()
+    {
+        if (_hasMouseCapture)
+        {
+            _hasMouseCapture = false;
+            _ = ReleaseCapture();
         }
     }
 
@@ -225,6 +319,8 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
         if (!visible)
         {
             _isMouseInside = false;
+            _cursorIsHand = false;
+            ReleaseMouseCaptureSafe();
             SetOutsideClickHook(enabled: false, RectI.Empty);
             if (_hasTemporaryFocus)
             {
@@ -610,6 +706,18 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
                         return new LRESULT(self.IsInsideInteractiveRegion(localX, localY) ? HtClient : HtTransparent);
                     }
 
+                    case WmSetCursor:
+                    {
+                        int hitTest = unchecked((short)(lParam.Value & 0xFFFF));
+                        if (hitTest == HtClient)
+                        {
+                            ApplyCursor(self._cursorIsHand);
+                            return new LRESULT(1);
+                        }
+
+                        break;
+                    }
+
                     case PInvoke.WM_MOUSEACTIVATE:
                         return self._hasTemporaryFocus
                             ? PInvoke.DefWindowProc(hWnd, msg, wParam, lParam)
@@ -637,12 +745,30 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
                         return new LRESULT(0);
 
                     case PInvoke.WM_LBUTTONDOWN:
+                        if (!self._hasMouseCapture)
+                        {
+                            _ = SetCapture(ToNint(hWnd));
+                            self._hasMouseCapture = true;
+                        }
+
                         self.RaisePointer(PointerEventKind.Down, lParam, button: 0);
                         return new LRESULT(0);
 
                     case PInvoke.WM_LBUTTONUP:
+                        self.ReleaseMouseCaptureSafe();
                         self.RaisePointer(PointerEventKind.Up, lParam, button: 0);
                         return new LRESULT(0);
+
+                    case WmCaptureChanged:
+                        self._hasMouseCapture = false;
+                        self.CaptureLost?.Invoke();
+                        return new LRESULT(0);
+
+                    case WmKillFocus:
+                    case WmCancelMode:
+                        self.ReleaseMouseCaptureSafe();
+                        self.CaptureLost?.Invoke();
+                        break;
 
                     case PInvoke.WM_RBUTTONDOWN:
                         self.RaisePointer(PointerEventKind.Down, lParam, button: 1);
@@ -667,6 +793,7 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
                         if (self._isMouseInside)
                         {
                             self._isMouseInside = false;
+                            self._cursorIsHand = false;
                             self.RaisePointer(PointerEventKind.Leave, default, button: -1);
                         }
 
@@ -774,6 +901,7 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
         }
 
         _disposed = true;
+        ReleaseMouseCaptureSafe();
         UnhookOutsideClick();
 
         if (_hasTemporaryFocus)
@@ -799,4 +927,17 @@ public sealed class LayeredPopoverWindow : IOverlaySurface
         ReleaseDibResources();
         ReleaseClassRegistration();
     }
+
+    [LibraryImport("user32.dll", EntryPoint = "LoadCursorW")]
+    private static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetCursor")]
+    private static partial nint SetCursor(nint hCursor);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetCapture")]
+    private static partial nint SetCapture(nint hWnd);
+
+    [LibraryImport("user32.dll", EntryPoint = "ReleaseCapture")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ReleaseCapture();
 }

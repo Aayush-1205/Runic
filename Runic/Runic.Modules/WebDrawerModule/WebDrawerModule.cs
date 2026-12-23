@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Shared;
 
 namespace Runic.Modules.WebDrawerModule;
 
@@ -239,7 +240,7 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
                 editBtn = new RectF(removeBtn.X - (20f * dpi), tile.Y + (8f * dpi), 16f * dpi, 16f * dpi);
 
                 context.DrawRoundedRect(editBtn, 4f * dpi, tokens.BorderColorHex, 0.28f);
-                context.DrawText("✎", editBtn.X + (3.5f * dpi), editBtn.Y + (8f * dpi), tokens.TextPrimaryHex, 0.92f, Math.Max(8.5f, font - 3f), 600, false);
+                ModuleVectorIcons.DrawEdit(context, editBtn.X + (editBtn.Width * 0.5f), editBtn.Y + (editBtn.Height * 0.5f), 9.5f * dpi, tokens.TextPrimaryHex, 0.94f);
 
                 context.DrawRoundedRect(removeBtn, 4f * dpi, tokens.AlertCriticalHex, 0.30f);
                 context.DrawText("×", removeBtn.X + (4.5f * dpi), removeBtn.Y + (8f * dpi), "#FFFFFF", 0.96f, Math.Max(9.5f, font - 2f), 700, false);

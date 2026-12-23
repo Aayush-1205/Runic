@@ -6,7 +6,7 @@ namespace Runic.Config.Schema;
 
 public sealed record RunicConfig
 {
-    public int SchemaVersion { get; init; } = 2;
+    public int SchemaVersion { get; init; } = 3;
     public GeneralConfig General { get; init; } = new();
     public AppearanceConfig Appearance { get; init; } = new();
     public TypographyConfig Typography { get; init; } = new();
@@ -33,7 +33,9 @@ public sealed record GeneralConfig
     public float BottomGapDip { get; init; } = 4f;
     public float HorizontalPaddingDip { get; init; } = 16f;
     public float ZoneGapDip { get; init; } = 12f;
+    public float ItemGapDip { get; init; } = 10f;
     public float IslandGapDip { get; init; } = 10f;
+    public bool ShowZoneSeparators { get; init; }
     public bool StartWithWindows { get; init; }
     public bool ShowTrayIcon { get; init; } = true;
     public bool AlwaysOnTop { get; init; } = true;
@@ -165,7 +167,7 @@ public sealed record LayoutConfig
 {
     public IReadOnlyList<string> Left { get; init; } = [];
     public IReadOnlyList<string> Center { get; init; } = ["runic.media"];
-    public IReadOnlyList<string> Right { get; init; } = ["runic.system", "runic.clock"];
+    public IReadOnlyList<string> Right { get; init; } = ["runic.volume", "runic.battery", "runic.system", "runic.clock"];
     public LayoutGroupsConfig? LayoutGroups { get; init; }
     public IReadOnlyList<SavedLayoutPreset> SavedPresets { get; init; } = [];
 }
@@ -182,7 +184,7 @@ public sealed record PopoverConfig
 
 public sealed record ModulesConfig
 {
-    public IReadOnlyList<string> Enabled { get; init; } = ["runic.media", "runic.system", "runic.clock"];
+    public IReadOnlyList<string> Enabled { get; init; } = ["runic.media", "runic.volume", "runic.battery", "runic.system", "runic.clock"];
     public ModuleSettingsCollection Settings { get; init; } = new();
 }
 

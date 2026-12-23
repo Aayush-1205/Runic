@@ -292,6 +292,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.FileShelfPeekDismissRequested += OnFileShelfPeekDismissRequested;
         _overlayManager.FilesDropped += OnFilesDropped;
         _popoverManager.FilesDropped += OnFilesDropped;
+        _popoverManager.PinnedWindowsChanged += OnPinnedWindowsChanged;
         _fullscreenDetector.FullscreenChanged += OnFullscreenChanged;
         _fullscreenDetector.ForegroundActivityDetected += OnForegroundActivityDetected;
 
@@ -1017,10 +1018,11 @@ public sealed class RunicHost : IDisposable
 
         bool globallySuspended = _isPaused
             || _lifecycleWatcher.PowerState.IsSessionLocked
-            || _lifecycleWatcher.PowerState.IsSystemSuspended;
+            || _lifecycleWatcher.PowerState.IsSystemSuspended
+            || (cfg.General.PauseOnBatterySaver && _lifecycleWatcher.PowerState.IsBatterySaverActive);
 
         _statsService.SampleIntervalMs = cfg.Modules.Settings.Stats.SampleIntervalMs;
-        _statsService.SetSuspended(globallySuspended || !IsAnyTelemetryModuleActive(cfg));
+        _statsService.SetSuspended(globallySuspended || (!IsAnyTelemetryModuleActive(cfg) && !_popoverManager.HasPinnedWindows));
 
         Config.Schema.WeatherSettings weather = cfg.Modules.Settings.Weather;
         _weatherService.Configure(weather.LocationName, weather.Latitude, weather.Longitude, weather.UseCelsius, weather.RefreshMinutes);
@@ -1115,25 +1117,12 @@ public sealed class RunicHost : IDisposable
 
     private void InvalidatePopoverIfOpen(params string[] ownerIds)
     {
-        if (_disposed || !_popoverManager.IsOpen || ownerIds.Length == 0)
+        if (_disposed || ownerIds.Length == 0)
         {
             return;
         }
 
-        string? active = _popoverManager.ActiveOwnerId;
-        if (active is null)
-        {
-            return;
-        }
-
-        for (int i = 0; i < ownerIds.Length; i++)
-        {
-            if (string.Equals(active, ownerIds[i], StringComparison.Ordinal))
-            {
-                _popoverManager.Invalidate();
-                return;
-            }
-        }
+        _popoverManager.InvalidateOwners(ownerIds);
     }
 
     private void OnPopoverModuleRequested(IPopoverModule module, MonitorSnapshot monitor, RectI anchorScreenRect)
@@ -1211,13 +1200,31 @@ public sealed class RunicHost : IDisposable
             _popoverManager.Close();
         }
 
-        bool suspended = state.IsSessionLocked || state.IsSystemSuspended;
         Config.Schema.RunicConfig cfg = _configService.Current;
+        bool suspended = state.IsSessionLocked
+            || state.IsSystemSuspended
+            || (cfg.General.PauseOnBatterySaver && state.IsBatterySaverActive);
         _bluetoothBatteryService.SetSuspended(suspended);
-        _statsService.SetSuspended(suspended || _isPaused || !IsAnyTelemetryModuleActive(cfg));
+        _statsService.SetSuspended(suspended || _isPaused || (!IsAnyTelemetryModuleActive(cfg) && !_popoverManager.HasPinnedWindows));
         _weatherService.SetSuspended(suspended || _isPaused || !IsModuleActive(cfg, WeatherModule.ModuleId));
         _notificationInboxService.SetSuspended(suspended || _isPaused);
         _overlayManager.SetPowerState(state);
+    }
+
+    private void OnPinnedWindowsChanged(bool hasPinned)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Config.Schema.RunicConfig cfg = _configService.Current;
+        SystemPowerState state = _lifecycleWatcher.PowerState;
+        bool suspended = _isPaused
+            || state.IsSessionLocked
+            || state.IsSystemSuspended
+            || (cfg.General.PauseOnBatterySaver && state.IsBatterySaverActive);
+        _statsService.SetSuspended(suspended || (!IsAnyTelemetryModuleActive(cfg) && !hasPinned));
     }
 
     private void OnEnvironmentChanged(OverlaySystemEventKind kind)
@@ -1399,9 +1406,12 @@ public sealed class RunicHost : IDisposable
 
         _trayIconService.SetPaused(_isPaused);
         Config.Schema.RunicConfig cfg = _configService.Current;
-        bool powerSuspended = _lifecycleWatcher.PowerState.IsSessionLocked || _lifecycleWatcher.PowerState.IsSystemSuspended;
-        _bluetoothBatteryService.SetSuspended(_isPaused);
-        _statsService.SetSuspended(_isPaused || powerSuspended || !IsAnyTelemetryModuleActive(cfg));
+        SystemPowerState state = _lifecycleWatcher.PowerState;
+        bool powerSuspended = state.IsSessionLocked
+            || state.IsSystemSuspended
+            || (cfg.General.PauseOnBatterySaver && state.IsBatterySaverActive);
+        _bluetoothBatteryService.SetSuspended(_isPaused || powerSuspended);
+        _statsService.SetSuspended(_isPaused || powerSuspended || (!IsAnyTelemetryModuleActive(cfg) && !_popoverManager.HasPinnedWindows));
         _weatherService.SetSuspended(_isPaused || powerSuspended || !IsModuleActive(cfg, WeatherModule.ModuleId));
         _notificationInboxService.SetSuspended(_isPaused || powerSuspended);
         _overlayManager.SetPaused(_isPaused);
@@ -1538,6 +1548,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.FileShelfPeekDismissRequested -= OnFileShelfPeekDismissRequested;
         _overlayManager.FilesDropped -= OnFilesDropped;
         _popoverManager.FilesDropped -= OnFilesDropped;
+        _popoverManager.PinnedWindowsChanged -= OnPinnedWindowsChanged;
         _fullscreenDetector.FullscreenChanged -= OnFullscreenChanged;
         _fullscreenDetector.ForegroundActivityDetected -= OnForegroundActivityDetected;
         _lifecycleWatcher.PowerStateChanged -= OnPowerStateChanged;

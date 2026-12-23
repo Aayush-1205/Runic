@@ -5,135 +5,85 @@ using Runic.Core.Models;
 namespace Runic.Modules.SystemModule;
 
 /// <summary>
-/// Upgraded Quick Controls popover: master volume slider, optional display brightness slider,
-/// microphone gain + mute toggle with hotkey hint, output device switcher, connected Bluetooth
-/// battery devices, network/battery/privacy info rows, guarded power action tiles, and system details footer.
+/// Redesigned Windows 11-inspired Control Center panel featuring a 3×2 rounded tile grid
+/// (Wi-Fi, Bluetooth, Night Light, Battery Saver, Cast, Project) with smooth nested sub-pages
+/// (← Back, title, refresh). Volume and Battery are intentionally excluded from this panel
+/// and kept as standalone controls/flyouts.
 /// </summary>
 public sealed class QuickControlsPopoverContent : IPopoverContent
 {
-    private const float PreferredWidthDip = 324f;
-    private const float HeaderHeightDip = 24f;
-    private const float SliderRowHeightDip = 30f;
-    private const float DeviceRowHeightDip = 22f;
-    private const float InfoRowHeightDip = 20f;
-    private const float PowerGridHeightDip = 58f;
-    private const float DetailsFooterHeightDip = 34f;
-    private const int MaxVisibleDevices = 4;
-    private const int MaxVisibleBluetooth = 3;
+    private const float PreferredWidthDip = 352f;
+    private const float TileHeightDip = 58f;
+    private const float TileGapDip = 8f;
+    private const float HeaderHeightDip = 28f;
+    private const float RowHeightDip = 38f;
+    private const float RowGapDip = 5f;
 
-    private readonly IAudioService _audioService;
+    private readonly IControlCenterService? _controlCenter;
     private readonly INetworkService _networkService;
-    private readonly IBatteryService _batteryService;
-    private readonly IPrivacyIndicatorService _privacyService;
-    private readonly IBrightnessService? _brightnessService;
-    private readonly IMicService? _micService;
     private readonly IBluetoothBatteryService? _bluetoothBatteryService;
     private readonly IPowerActionService? _powerActionService;
-    private readonly ISystemInfoService? _systemInfoService;
-    private readonly bool _showBrightnessControl;
     private readonly bool _showBluetoothBattery;
-    private readonly bool _showSystemDetails;
-    private readonly bool _showPowerActions;
+    private readonly Action? _requestPopoverInvalidate;
 
-    private RectF _volTrackPx = RectF.Empty;
-    private RectF _volMuteBtnPx = RectF.Empty;
-    private RectF _brightTrackPx = RectF.Empty;
-    private RectF _micTrackPx = RectF.Empty;
-    private RectF _micMuteBtnPx = RectF.Empty;
-    private readonly List<(RectF Bounds, string DeviceId)> _deviceRows = [];
-    private readonly List<(RectF Bounds, PowerActionKind Action)> _powerTiles = [];
+    private ControlCenterPageKind _activePage = ControlCenterPageKind.Home;
+    private bool _refreshing;
+    private bool _draggingWarmth;
+    private string? _hoveredKey;
 
-    private SliderDragTarget _dragTarget;
-    private PowerActionKind? _confirmPendingAction;
-    private DateTimeOffset _confirmExpiresUtc;
-    private string? _statusMessage;
-    private bool _statusIsError;
-    private SystemInfoSnapshot? _sampledInfo;
+    private RectF _backBtnPx = RectF.Empty;
+    private RectF _refreshBtnPx = RectF.Empty;
+    private RectF _settingsLinkPx = RectF.Empty;
+    private RectF _subTogglePx = RectF.Empty;
+    private RectF _warmthTrackPx = RectF.Empty;
+    private readonly List<TileHit> _tiles = [];
+    private readonly List<RowHit> _rows = [];
+    private readonly List<(RectF Bounds, PowerModeKind Mode)> _powerModes = [];
 
-    public string Id => "runic.system.quickcontrols";
+    public string Id => SystemStatusModule.ControlCenterPopoverId;
+    public float? PreferredMaxWidthDip => PreferredWidthDip;
 
     public QuickControlsPopoverContent(
-        IAudioService audioService,
+        IControlCenterService? controlCenter,
         INetworkService networkService,
         IBatteryService batteryService,
-        IPrivacyIndicatorService privacyService,
-        IBrightnessService? brightnessService = null,
-        IMicService? micService = null,
         IBluetoothBatteryService? bluetoothBatteryService = null,
         IPowerActionService? powerActionService = null,
-        ISystemInfoService? systemInfoService = null,
-        bool showBrightnessControl = true,
         bool showBluetoothBattery = true,
-        bool showSystemDetails = true,
-        bool showPowerActions = true)
+        Action? requestPopoverInvalidate = null)
     {
-        _audioService = audioService;
+        ArgumentNullException.ThrowIfNull(networkService);
+        ArgumentNullException.ThrowIfNull(batteryService);
+
+        _ = batteryService;
+        _controlCenter = controlCenter;
         _networkService = networkService;
-        _batteryService = batteryService;
-        _privacyService = privacyService;
-        _brightnessService = brightnessService;
-        _micService = micService;
         _bluetoothBatteryService = bluetoothBatteryService;
         _powerActionService = powerActionService;
-        _systemInfoService = systemInfoService;
-        _showBrightnessControl = showBrightnessControl;
         _showBluetoothBattery = showBluetoothBattery;
-        _showSystemDetails = showSystemDetails;
-        _showPowerActions = showPowerActions;
+        _requestPopoverInvalidate = requestPopoverInvalidate;
     }
 
     public void OnOpened()
     {
-        _confirmPendingAction = null;
-        _statusMessage = null;
-        _statusIsError = false;
-        _sampledInfo = _showSystemDetails ? _systemInfoService?.Sample() : null;
-        _bluetoothBatteryService?.Refresh();
+        _activePage = ControlCenterPageKind.Home;
+        TriggerRefresh(ControlCenterPageKind.Home);
     }
 
     public ModuleSize Measure(float maxWidthDip, float maxHeightDip, float dpiScale)
     {
         _ = dpiScale;
-        AudioSnapshot audio = _audioService.Current;
-        BatterySnapshot battery = _batteryService.Current;
-        bool hasBrightness = _showBrightnessControl && _brightnessService?.Current.IsSupported == true;
-        bool hasMic = _micService?.Current.IsAvailable == true;
-        int btCount = GetVisibleBluetoothDevices().Count;
-        int deviceCount = Math.Min(MaxVisibleDevices, audio.OutputDevices.Count);
-
-        float height = HeaderHeightDip + SliderRowHeightDip + 4f;
-        if (hasBrightness)
+        float height = _activePage switch
         {
-            height += SliderRowHeightDip + 4f;
-        }
-
-        if (hasMic)
-        {
-            height += SliderRowHeightDip + 4f;
-        }
-
-        height += 4f;
-        if (deviceCount > 0)
-        {
-            height += 18f + (deviceCount * DeviceRowHeightDip) + 6f;
-        }
-
-        if (btCount > 0)
-        {
-            height += 18f + (btCount * InfoRowHeightDip) + 6f;
-        }
-
-        height += InfoRowHeightDip * (battery.HasBattery ? 3f : 2f) + 8f;
-
-        if (_showPowerActions && _powerActionService is not null)
-        {
-            height += PowerGridHeightDip + 8f;
-        }
-
-        if (_showSystemDetails && _systemInfoService is not null)
-        {
-            height += DetailsFooterHeightDip + 4f;
-        }
+            ControlCenterPageKind.Home => (TileHeightDip * 3f) + (TileGapDip * 2f) + (HasStatusMessage() ? 22f : 4f),
+            ControlCenterPageKind.Wifi => HeaderHeightDip + 8f + (Math.Max(2, Math.Min(6, GetWifiNetworks().Count)) * (RowHeightDip + RowGapDip)) + 30f,
+            ControlCenterPageKind.Bluetooth => HeaderHeightDip + 8f + (Math.Max(2, Math.Min(6, GetBluetoothDevices().Count)) * (RowHeightDip + RowGapDip)) + 30f,
+            ControlCenterPageKind.NightLight => HeaderHeightDip + 126f,
+            ControlCenterPageKind.BatterySaver => HeaderHeightDip + 132f,
+            ControlCenterPageKind.Cast => HeaderHeightDip + 8f + (Math.Max(2, Math.Min(4, GetCastTargets().Count)) * (RowHeightDip + RowGapDip)) + 30f,
+            ControlCenterPageKind.Project => HeaderHeightDip + 10f + (4 * (RowHeightDip + RowGapDip)) + 6f,
+            _ => 210f,
+        };
 
         return new ModuleSize(Math.Min(maxWidthDip, PreferredWidthDip), Math.Min(maxHeightDip, height));
     }
@@ -141,244 +91,546 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
     public void Render(IRenderContext context, RectF contentBoundsPx)
     {
         ArgumentNullException.ThrowIfNull(context);
-        _deviceRows.Clear();
-        _powerTiles.Clear();
+        _tiles.Clear();
+        _rows.Clear();
+        _powerModes.Clear();
+        _backBtnPx = RectF.Empty;
+        _refreshBtnPx = RectF.Empty;
+        _settingsLinkPx = RectF.Empty;
+        _subTogglePx = RectF.Empty;
+        _warmthTrackPx = RectF.Empty;
 
-        if (_confirmPendingAction.HasValue && DateTimeOffset.UtcNow > _confirmExpiresUtc)
+        if (_activePage == ControlCenterPageKind.Home)
         {
-            _confirmPendingAction = null;
+            RenderHomeGrid(context, contentBoundsPx);
+            return;
         }
 
+        float bodyY = RenderSubHeader(context, contentBoundsPx);
+        RectF body = new(contentBoundsPx.X, bodyY, contentBoundsPx.Width, Math.Max(0f, contentBoundsPx.Bottom - bodyY));
+
+        switch (_activePage)
+        {
+            case ControlCenterPageKind.Wifi:
+                RenderWifiPage(context, body);
+                break;
+            case ControlCenterPageKind.Bluetooth:
+                RenderBluetoothPage(context, body);
+                break;
+            case ControlCenterPageKind.NightLight:
+                RenderNightLightPage(context, body);
+                break;
+            case ControlCenterPageKind.BatterySaver:
+                RenderBatterySaverPage(context, body);
+                break;
+            case ControlCenterPageKind.Cast:
+                RenderCastPage(context, body);
+                break;
+            case ControlCenterPageKind.Project:
+                RenderProjectPage(context, body);
+                break;
+        }
+    }
+
+    private void RenderHomeGrid(IRenderContext context, RectF bounds)
+    {
         float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;
-        float y = contentBoundsPx.Y;
-        float fontDip = tokens.BaseFontSizeDip;
-
-        context.DrawText("Quick Controls", contentBoundsPx.X, y + (HeaderHeightDip * 0.42f * dpi), tokens.TextPrimaryHex, 1f, Math.Max(12f, fontDip + 0.5f), 600, false);
-        if (!string.IsNullOrWhiteSpace(_statusMessage))
-        {
-            float statusW = context.MeasureTextWidth(_statusMessage, Math.Max(9.5f, fontDip - 2f), 500, false);
-            context.DrawText(
-                _statusMessage,
-                contentBoundsPx.Right - statusW,
-                y + (HeaderHeightDip * 0.42f * dpi),
-                _statusIsError ? tokens.AlertCriticalHex : tokens.AccentHex,
-                0.95f,
-                Math.Max(9.5f, fontDip - 2f),
-                500,
-                false);
-        }
-
-        y += HeaderHeightDip * dpi;
-
-        // 1. Volume slider
-        AudioSnapshot audio = _audioService.Current;
-        string volLabel = audio.IsMuted ? "Muted" : string.Create(CultureInfo.InvariantCulture, $"{Math.Round(audio.VolumeScalar * 100f):0}%");
-        (_volTrackPx, _volMuteBtnPx) = DrawSliderRow(
-            context,
-            contentBoundsPx,
-            y,
-            "Vol",
-            Math.Clamp(audio.VolumeScalar, 0f, 1f),
-            audio.IsMuted,
-            volLabel,
-            fontDip,
-            tokens.AccentHex,
-            showButton: true);
-        y += (SliderRowHeightDip + 4f) * dpi;
-
-        // 2. Display brightness slider (only when supported)
-        if (_showBrightnessControl && _brightnessService?.Current is { IsSupported: true } bright)
-        {
-            string bLabel = string.Create(CultureInfo.InvariantCulture, $"{bright.Percentage}%");
-            (_brightTrackPx, _) = DrawSliderRow(
-                context,
-                contentBoundsPx,
-                y,
-                "Bri",
-                Math.Clamp(bright.Percentage / 100f, 0f, 1f),
-                isMuted: false,
-                bLabel,
-                fontDip,
-                tokens.AccentHex,
-                showButton: true,
-                buttonInteractive: false);
-            y += (SliderRowHeightDip + 4f) * dpi;
-        }
-        else
-        {
-            _brightTrackPx = RectF.Empty;
-        }
-
-        // 3. Microphone slider + mute toggle
-        if (_micService?.Current is { IsAvailable: true } mic)
-        {
-            string mLabel = mic.IsMuted ? "Off" : string.Create(CultureInfo.InvariantCulture, $"{Math.Round(mic.VolumeScalar * 100f):0}%");
-            (_micTrackPx, _micMuteBtnPx) = DrawSliderRow(
-                context,
-                contentBoundsPx,
-                y,
-                "Mic",
-                Math.Clamp(mic.VolumeScalar, 0f, 1f),
-                mic.IsMuted,
-                mLabel,
-                fontDip,
-                tokens.AlertWarningHex,
-                showButton: true);
-            y += (SliderRowHeightDip + 4f) * dpi;
-        }
-        else
-        {
-            _micTrackPx = RectF.Empty;
-            _micMuteBtnPx = RectF.Empty;
-        }
-
-        y += 4f * dpi;
-
-        // 4. Output device switcher
-        int deviceCount = Math.Min(MaxVisibleDevices, audio.OutputDevices.Count);
-        if (deviceCount > 0)
-        {
-            float labelH = 18f * dpi;
-            context.DrawText("Output", contentBoundsPx.X, y + (labelH * 0.45f), tokens.TextSecondaryHex, 0.80f, Math.Max(10f, fontDip - 2f), 500, false);
-            y += labelH;
-
-            float devRowH = DeviceRowHeightDip * dpi;
-            for (int i = 0; i < deviceCount; i++)
-            {
-                AudioDeviceInfo dev = audio.OutputDevices[i];
-                RectF rowRect = new(contentBoundsPx.X, y, contentBoundsPx.Width, devRowH);
-                _deviceRows.Add((rowRect, dev.Id));
-
-                if (dev.IsDefault)
-                {
-                    context.DrawRoundedRect(rowRect, 5f * dpi, tokens.AccentHex, 0.16f);
-                }
-
-                context.DrawCircle(rowRect.X + (8f * dpi), y + (devRowH * 0.5f), 2.5f * dpi, dev.IsDefault ? tokens.AccentHex : tokens.TextSecondaryHex, dev.IsDefault ? 1f : 0.45f);
-                string name = ClipText(context, dev.Name, rowRect.Width - (24f * dpi), fontDip - 1f, tokens.FontWeight, false);
-                context.DrawText(name, rowRect.X + (18f * dpi), y + (devRowH * 0.5f), dev.IsDefault ? tokens.TextPrimaryHex : tokens.TextSecondaryHex, dev.IsDefault ? 1f : 0.88f, fontDip - 1f, dev.IsDefault ? 600 : tokens.FontWeight, false);
-                y += devRowH;
-            }
-
-            y += 6f * dpi;
-        }
-
-        // 5. Connected Bluetooth device batteries
-        List<BluetoothBatteryDevice> btDevices = GetVisibleBluetoothDevices();
-        if (btDevices.Count > 0)
-        {
-            float labelH = 18f * dpi;
-            context.DrawText("Bluetooth", contentBoundsPx.X, y + (labelH * 0.45f), tokens.TextSecondaryHex, 0.80f, Math.Max(10f, fontDip - 2f), 500, false);
-            y += labelH;
-
-            for (int i = 0; i < btDevices.Count; i++)
-            {
-                BluetoothBatteryDevice bt = btDevices[i];
-                string dotHex = bt.BatteryPercent <= 20 ? tokens.AlertCriticalHex : tokens.AccentHex;
-                string val = string.Create(CultureInfo.InvariantCulture, $"{bt.BatteryPercent}%");
-                DrawInfoRow(context, contentBoundsPx, y, bt.Name, val, dotHex, fontDip - 0.5f);
-                y += InfoRowHeightDip * dpi;
-            }
-
-            y += 6f * dpi;
-        }
-
-        // 6. Network / Battery / Privacy rows
+        ControlCenterSnapshot snap = _controlCenter?.Current ?? ControlCenterSnapshot.Empty;
         NetworkSnapshot net = _networkService.Current;
-        string netText = net.State switch
+
+        float gap = TileGapDip * dpi;
+        float tileW = (bounds.Width - gap) * 0.5f;
+        float tileH = TileHeightDip * dpi;
+
+        bool wifiOn = _controlCenter is not null ? snap.WifiEnabled : net.State == NetworkConnectionState.Wifi;
+        string wifiSub = wifiOn
+            ? (string.IsNullOrWhiteSpace(net.Ssid) ? (net.State == NetworkConnectionState.Ethernet ? "Ethernet" : "On") : net.Ssid)
+            : (net.State == NetworkConnectionState.Ethernet ? "Ethernet" : "Off");
+
+        int btCount = Math.Max(snap.ConnectedBluetoothCount, _showBluetoothBattery ? (_bluetoothBatteryService?.Current.Devices.Count ?? 0) : 0);
+        bool btOn = snap.BluetoothEnabled || btCount > 0;
+        string btSub = btOn
+            ? (btCount > 0 ? string.Create(CultureInfo.InvariantCulture, $"{btCount} connected") : "Ready")
+            : "Off";
+
+        string nightSub = snap.NightLightEnabled
+            ? string.Create(CultureInfo.InvariantCulture, $"Warmth {snap.NightLightWarmthPercent}%")
+            : "Off";
+
+        string saverSub = snap.BatterySaverEnabled
+            ? "Power saver"
+            : snap.PowerMode switch
+            {
+                PowerModeKind.Battery => "Best battery",
+                PowerModeKind.Performance => "Performance",
+                _ => "Balanced",
+            };
+
+        string castSub = snap.CastTargets.Count > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{snap.CastTargets.Count} displays")
+            : "Wireless display";
+
+        string projectSub = snap.ProjectMode switch
         {
-            NetworkConnectionState.Disconnected => "Disconnected",
-            NetworkConnectionState.Wifi => string.IsNullOrWhiteSpace(net.Ssid) ? "Wi-Fi" : $"Wi-Fi · {net.Ssid}",
-            NetworkConnectionState.Ethernet => "Ethernet",
-            _ => string.IsNullOrWhiteSpace(net.InterfaceName) ? "Connected" : net.InterfaceName,
+            ProjectModeKind.Duplicate => "Duplicate",
+            ProjectModeKind.Extend => "Extend",
+            ProjectModeKind.SecondScreenOnly => "Second only",
+            _ => "PC only",
         };
-        if (net.SignalStrength.HasValue)
+
+        DrawControlTile(context, new RectF(bounds.X, bounds.Y, tileW, tileH), ControlCenterPageKind.Wifi, "Wi-Fi", wifiSub, wifiOn, toggleable: true, hasChevron: true);
+        DrawControlTile(context, new RectF(bounds.X + tileW + gap, bounds.Y, tileW, tileH), ControlCenterPageKind.Bluetooth, "Bluetooth", btSub, btOn, toggleable: true, hasChevron: true);
+
+        float r2Y = bounds.Y + tileH + gap;
+        DrawControlTile(context, new RectF(bounds.X, r2Y, tileW, tileH), ControlCenterPageKind.NightLight, "Night Light", nightSub, snap.NightLightEnabled, toggleable: true, hasChevron: true);
+        DrawControlTile(context, new RectF(bounds.X + tileW + gap, r2Y, tileW, tileH), ControlCenterPageKind.BatterySaver, "Battery Saver", saverSub, snap.BatterySaverEnabled, toggleable: true, hasChevron: true);
+
+        float r3Y = r2Y + tileH + gap;
+        DrawControlTile(context, new RectF(bounds.X, r3Y, tileW, tileH), ControlCenterPageKind.Cast, "Cast", castSub, false, toggleable: false, hasChevron: true);
+        DrawControlTile(context, new RectF(bounds.X + tileW + gap, r3Y, tileW, tileH), ControlCenterPageKind.Project, "Project", projectSub, snap.ProjectMode != ProjectModeKind.PcScreenOnly, toggleable: false, hasChevron: true);
+
+        if (!string.IsNullOrWhiteSpace(snap.StatusMessage))
         {
-            netText = string.Create(CultureInfo.InvariantCulture, $"{netText} ({net.SignalStrength.Value}%)");
+            float msgY = r3Y + tileH + (11f * dpi);
+            string clipped = ClipText(context, snap.StatusMessage, bounds.Width, Math.Max(9f, tokens.BaseFontSizeDip - 2.5f), 500);
+            context.DrawText(clipped, bounds.X + (2f * dpi), msgY, tokens.TextSecondaryHex, 0.78f, Math.Max(9f, tokens.BaseFontSizeDip - 2.5f), 500, false);
+        }
+    }
+
+    private void DrawControlTile(
+        IRenderContext context,
+        RectF rect,
+        ControlCenterPageKind kind,
+        string title,
+        string subtitle,
+        bool isActive,
+        bool toggleable,
+        bool hasChevron)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+
+        string tileKey = string.Create(CultureInfo.InvariantCulture, $"tile:{kind}");
+        string chevKey = string.Create(CultureInfo.InvariantCulture, $"chev:{kind}");
+        bool hotTile = string.Equals(_hoveredKey, tileKey, StringComparison.Ordinal);
+        bool hotChev = string.Equals(_hoveredKey, chevKey, StringComparison.Ordinal);
+
+        string bgHex = isActive ? tokens.AccentHex : tokens.BorderColorHex;
+        float bgAlpha = isActive
+            ? (hotTile ? 0.34f : 0.24f)
+            : (hotTile ? 0.17f : 0.11f);
+        context.DrawRoundedRect(rect, 11f * dpi, bgHex, bgAlpha);
+        context.DrawRoundedRectStroke(rect, 11f * dpi, Math.Max(1f, dpi), isActive ? tokens.AccentHex : tokens.BorderColorHex, isActive ? 0.52f : 0.18f);
+
+        // Right chevron split zone
+        RectF chevronRect = RectF.Empty;
+        float textRight = rect.Right - (10f * dpi);
+        if (hasChevron)
+        {
+            float chevW = 28f * dpi;
+            chevronRect = new RectF(rect.Right - chevW, rect.Y, chevW, rect.Height);
+            if (toggleable)
+            {
+                context.DrawLine(chevronRect.X, rect.Y + (12f * dpi), chevronRect.X, rect.Bottom - (12f * dpi), Math.Max(1f, dpi), isActive ? tokens.AccentHex : tokens.BorderColorHex, isActive ? 0.35f : 0.18f);
+            }
+
+            if (hotChev)
+            {
+                context.DrawRoundedRect(new RectF(chevronRect.X + (2f * dpi), rect.Y + (4f * dpi), chevW - (6f * dpi), rect.Height - (8f * dpi)), 7f * dpi, tokens.BorderColorHex, 0.18f);
+            }
+
+            float cw = context.MeasureTextWidth("›", font + 2f, 500, false);
+            context.DrawText("›", chevronRect.X + ((chevW - cw) * 0.5f), rect.Y + (rect.Height * 0.5f), isActive ? tokens.TextPrimaryHex : tokens.TextSecondaryHex, isActive ? 0.92f : 0.72f, font + 2f, 500, false);
+            textRight = chevronRect.X - (4f * dpi);
         }
 
-        DrawInfoRow(context, contentBoundsPx, y, "Network", netText, net.HasInternetAccess ? tokens.AccentHex : tokens.AlertWarningHex, fontDip - 0.5f);
-        y += InfoRowHeightDip * dpi;
+        // Geometric icon circle
+        float iconR = 12f * dpi;
+        float iconCx = rect.X + (20f * dpi);
+        float iconCy = rect.Y + (rect.Height * 0.5f);
+        context.DrawCircle(iconCx, iconCy, iconR, isActive ? tokens.AccentHex : tokens.BorderColorHex, isActive ? 0.92f : 0.22f);
+        DrawTileIcon(context, kind, iconCx, iconCy, 11f * dpi, isActive ? "#FFFFFF" : tokens.TextPrimaryHex);
 
-        BatterySnapshot battery = _batteryService.Current;
-        if (battery.HasBattery)
+        // Title + subtitle
+        float textX = iconCx + iconR + (9f * dpi);
+        float maxTextW = Math.Max(20f * dpi, textRight - textX);
+        string titleClip = ClipText(context, title, maxTextW, font - 0.8f, 600);
+        string subClip = ClipText(context, subtitle, maxTextW, Math.Max(9f, font - 2.6f), 400);
+
+        context.DrawText(titleClip, textX, rect.Y + (rect.Height * 0.36f), tokens.TextPrimaryHex, 0.98f, font - 0.8f, 600, false);
+        context.DrawText(subClip, textX, rect.Y + (rect.Height * 0.67f), isActive ? tokens.TextPrimaryHex : tokens.TextSecondaryHex, isActive ? 0.82f : 0.70f, Math.Max(9f, font - 2.6f), 400, false);
+
+        RectF mainHit = toggleable && !chevronRect.IsEmpty
+            ? new RectF(rect.X, rect.Y, chevronRect.X - rect.X, rect.Height)
+            : rect;
+        _tiles.Add(new TileHit(mainHit, chevronRect, kind, toggleable));
+    }
+
+    private float RenderSubHeader(IRenderContext context, RectF bounds)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+        float h = HeaderHeightDip * dpi;
+
+        _backBtnPx = new RectF(bounds.X, bounds.Y, 26f * dpi, h - (2f * dpi));
+        bool backHot = string.Equals(_hoveredKey, "back", StringComparison.Ordinal);
+        context.DrawRoundedRect(_backBtnPx, 7f * dpi, tokens.BorderColorHex, backHot ? 0.24f : 0.12f);
+        float bw = context.MeasureTextWidth("←", font + 0.5f, 600, false);
+        context.DrawText("←", _backBtnPx.X + ((_backBtnPx.Width - bw) * 0.5f), _backBtnPx.Y + (_backBtnPx.Height * 0.5f), tokens.TextPrimaryHex, 0.96f, font + 0.5f, 600, false);
+
+        string title = _activePage switch
         {
-            string batState = battery.IsCharging ? "Charging" : (battery.IsOnAcPower ? "Plugged in" : "On battery");
-            string batText = string.Create(CultureInfo.InvariantCulture, $"{battery.Percentage}% · {batState}");
-            string batHex = battery.Percentage <= 20 && !battery.IsCharging ? tokens.AlertCriticalHex : tokens.AccentHex;
-            DrawInfoRow(context, contentBoundsPx, y, "Battery", batText, batHex, fontDip - 0.5f);
-            y += InfoRowHeightDip * dpi;
+            ControlCenterPageKind.Wifi => "Wi-Fi",
+            ControlCenterPageKind.Bluetooth => "Bluetooth",
+            ControlCenterPageKind.NightLight => "Night Light",
+            ControlCenterPageKind.BatterySaver => "Battery Saver",
+            ControlCenterPageKind.Cast => "Cast",
+            ControlCenterPageKind.Project => "Project",
+            _ => "Control Center",
+        };
+        context.DrawText(title, _backBtnPx.Right + (9f * dpi), _backBtnPx.Y + (_backBtnPx.Height * 0.5f), tokens.TextPrimaryHex, 1f, Math.Max(12f, font + 0.5f), 600, false);
+
+        bool canRefresh = _activePage is ControlCenterPageKind.Wifi or ControlCenterPageKind.Bluetooth or ControlCenterPageKind.Cast;
+        if (canRefresh)
+        {
+            _refreshBtnPx = new RectF(bounds.Right - (26f * dpi), bounds.Y, 26f * dpi, h - (2f * dpi));
+            bool refHot = string.Equals(_hoveredKey, "refresh", StringComparison.Ordinal);
+            context.DrawRoundedRect(_refreshBtnPx, 7f * dpi, tokens.BorderColorHex, refHot ? 0.24f : 0.12f);
+            float rw = context.MeasureTextWidth("↻", font + 0.5f, 600, false);
+            context.DrawText("↻", _refreshBtnPx.X + ((_refreshBtnPx.Width - rw) * 0.5f), _refreshBtnPx.Y + (_refreshBtnPx.Height * 0.5f), _refreshing ? tokens.AccentHex : tokens.TextSecondaryHex, 0.95f, font + 0.5f, 600, false);
         }
 
-        PrivacySnapshot privacy = _privacyService.Current;
-        string privacyText = !privacy.IsMicrophoneInUse && !privacy.IsCameraInUse
-            ? "Idle"
-            : (privacy.ActiveApps.Count == 0
-                ? (privacy.IsCameraInUse ? "Cam active" : "Mic active")
-                : string.Join(", ", privacy.ActiveApps));
-        DrawInfoRow(context, contentBoundsPx, y, "Privacy", privacyText, (privacy.IsMicrophoneInUse || privacy.IsCameraInUse) ? tokens.AlertCriticalHex : tokens.TextSecondaryHex, fontDip - 0.5f);
-        y += (InfoRowHeightDip + 8f) * dpi;
+        context.DrawLine(bounds.X, bounds.Y + h + (2f * dpi), bounds.Right, bounds.Y + h + (2f * dpi), Math.Max(1f, dpi), tokens.BorderColorHex, 0.16f);
+        return bounds.Y + h + (8f * dpi);
+    }
 
-        // 7. Power Action Tiles (Restart / Shut Down have a 2-click confirm guard)
-        if (_showPowerActions && _powerActionService is not null)
+    private void RenderWifiPage(IRenderContext context, RectF bounds)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+        float y = bounds.Y;
+
+        List<WifiNetworkInfo> nets = GetWifiNetworks();
+        if (nets.Count == 0)
         {
-            float gap = 6f * dpi;
-            float tileW = (contentBoundsPx.Width - (gap * 2f)) / 3f;
-            float tileH = 26f * dpi;
-            (PowerActionKind Action, string Label)[] row1 =
-            [
-                (PowerActionKind.Lock, "Lock"),
-                (PowerActionKind.Sleep, "Sleep"),
-                (PowerActionKind.ToggleSystemTheme, "Theme"),
-            ];
-            (PowerActionKind Action, string Label)[] row2 =
-            [
-                (PowerActionKind.OpenNightLightSettings, "Night Light"),
-                (PowerActionKind.Restart, _confirmPendingAction == PowerActionKind.Restart ? "Confirm?" : "Restart"),
-                (PowerActionKind.ShutDown, _confirmPendingAction == PowerActionKind.ShutDown ? "Confirm?" : "Shut Down"),
-            ];
+            string msg = _refreshing ? "Scanning Wi-Fi networks…" : "No Wi-Fi networks found";
+            context.DrawText(msg, bounds.X + (4f * dpi), y + (22f * dpi), tokens.TextSecondaryHex, 0.78f, font - 1f, 400, false);
+            y += (RowHeightDip + RowGapDip) * 1.5f * dpi;
+        }
+        else
+        {
+            int count = Math.Min(6, nets.Count);
+            for (int i = 0; i < count; i++)
+            {
+                WifiNetworkInfo net = nets[i];
+                RectF row = new(bounds.X, y, bounds.Width, RowHeightDip * dpi);
+                bool hot = string.Equals(_hoveredKey, string.Create(CultureInfo.InvariantCulture, $"row:{i}"), StringComparison.Ordinal);
+                context.DrawRoundedRect(row, 8f * dpi, net.IsConnected ? tokens.AccentHex : tokens.BorderColorHex, net.IsConnected ? 0.22f : (hot ? 0.16f : 0.08f));
 
-            DrawPowerRow(context, contentBoundsPx.X, y, tileW, tileH, gap, row1, fontDip - 1.5f);
-            y += tileH + gap;
-            DrawPowerRow(context, contentBoundsPx.X, y, tileW, tileH, gap, row2, fontDip - 1.5f);
-            y += tileH + (8f * dpi);
+                DrawSignalBars(context, row.X + (10f * dpi), row.Y + (row.Height * 0.5f), 12f * dpi, net.SignalStrength, net.IsConnected ? tokens.AccentHex : tokens.TextPrimaryHex);
+                float nameX = row.X + (30f * dpi);
+                string badge = net.IsConnected ? "Disconnect" : "Connect";
+                float btnW = 68f * dpi;
+                RectF actionRect = new(row.Right - btnW - (6f * dpi), row.Y + (7f * dpi), btnW, row.Height - (14f * dpi));
+                context.DrawRoundedRect(actionRect, 6f * dpi, net.IsConnected ? tokens.BorderColorHex : tokens.AccentHex, net.IsConnected ? 0.20f : 0.26f);
+                float bw = context.MeasureTextWidth(badge, Math.Max(9f, font - 2.4f), 600, false);
+                context.DrawText(badge, actionRect.X + ((btnW - bw) * 0.5f), actionRect.Y + (actionRect.Height * 0.5f), net.IsConnected ? tokens.TextPrimaryHex : tokens.AccentHex, 0.96f, Math.Max(9f, font - 2.4f), 600, false);
+
+                float maxW = Math.Max(32f * dpi, actionRect.X - nameX - (8f * dpi));
+                string ssid = ClipText(context, net.Ssid, maxW, font - 0.8f, net.IsConnected ? 600 : 500);
+                context.DrawText(ssid, nameX, row.Y + (row.Height * 0.36f), tokens.TextPrimaryHex, 0.96f, font - 0.8f, net.IsConnected ? 600 : 500, false);
+                string sub = net.IsConnected
+                    ? "Connected"
+                    : string.Create(CultureInfo.InvariantCulture, $"{(net.IsSecured ? "Secured" : "Open")} · {net.SignalStrength}%");
+                context.DrawText(sub, nameX, row.Y + (row.Height * 0.69f), net.IsConnected ? tokens.AccentHex : tokens.TextSecondaryHex, net.IsConnected ? 0.90f : 0.72f, Math.Max(9f, font - 2.6f), 400, true);
+
+                _rows.Add(new RowHit(row, actionRect, net.Ssid, net.IsConnected));
+                y += (RowHeightDip + RowGapDip) * dpi;
+            }
         }
 
-        // 8. System Details Footer
-        if (_showSystemDetails && _systemInfoService is not null)
+        RenderSettingsFooter(context, bounds.X, Math.Min(bounds.Bottom - (22f * dpi), y + (2f * dpi)), bounds.Width, "Open Wi-Fi Settings");
+    }
+
+    private void RenderBluetoothPage(IRenderContext context, RectF bounds)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+        float y = bounds.Y;
+
+        List<BluetoothDeviceInfo> devices = GetBluetoothDevices();
+        if (devices.Count == 0)
         {
-            SystemInfoSnapshot info = _sampledInfo ?? _systemInfoService.Current;
-            context.DrawLine(contentBoundsPx.X, y, contentBoundsPx.Right, y, Math.Max(1f, dpi), tokens.BorderColorHex, 0.14f);
-            y += 6f * dpi;
-
-            float footFont = Math.Max(9.5f, fontDip - 2f);
-            string osLine = string.IsNullOrWhiteSpace(info.OsBuild)
-                ? info.OsDisplayName
-                : $"{info.OsDisplayName} · Build {info.OsBuild}";
-            string clippedOs = ClipText(context, osLine, contentBoundsPx.Width, footFont, 500, true);
-            context.DrawText(clippedOs, contentBoundsPx.X, y + (6f * dpi), tokens.TextSecondaryHex, 0.85f, footFont, 500, true);
-
-            string statsLine = string.Create(
-                CultureInfo.InvariantCulture,
-                $"Up {FormatUptime(info.Uptime)} · {info.LogicalCpuCount}C · RAM {info.MemoryUsedGb:0.0}/{info.MemoryTotalGb:0.0} GB ({info.MemoryUsedPercent:0}%)");
-            string clippedStats = ClipText(context, statsLine, contentBoundsPx.Width, footFont, 400, true);
-            context.DrawText(clippedStats, contentBoundsPx.X, y + (20f * dpi), tokens.TextSecondaryHex, 0.72f, footFont, 400, true);
+            string msg = _refreshing ? "Loading paired devices…" : "No paired Bluetooth devices";
+            context.DrawText(msg, bounds.X + (4f * dpi), y + (22f * dpi), tokens.TextSecondaryHex, 0.78f, font - 1f, 400, false);
+            y += (RowHeightDip + RowGapDip) * 1.5f * dpi;
         }
+        else
+        {
+            int count = Math.Min(6, devices.Count);
+            for (int i = 0; i < count; i++)
+            {
+                BluetoothDeviceInfo dev = devices[i];
+                RectF row = new(bounds.X, y, bounds.Width, RowHeightDip * dpi);
+                bool hot = string.Equals(_hoveredKey, string.Create(CultureInfo.InvariantCulture, $"row:{i}"), StringComparison.Ordinal);
+                context.DrawRoundedRect(row, 8f * dpi, dev.IsConnected ? tokens.AccentHex : tokens.BorderColorHex, dev.IsConnected ? 0.20f : (hot ? 0.16f : 0.08f));
+
+                float dotCx = row.X + (15f * dpi);
+                float dotCy = row.Y + (row.Height * 0.5f);
+                context.DrawCircle(dotCx, dotCy, 9f * dpi, dev.IsConnected ? tokens.AccentHex : tokens.BorderColorHex, dev.IsConnected ? 0.30f : 0.16f);
+                string glyph = dev.Category switch
+                {
+                    "Audio" => "♪",
+                    "Input" => "⌖",
+                    "Controller" => "◈",
+                    _ => "●",
+                };
+                float gw = context.MeasureTextWidth(glyph, Math.Max(9f, font - 2f), 600, false);
+                context.DrawText(glyph, dotCx - (gw * 0.5f), dotCy, dev.IsConnected ? tokens.AccentHex : tokens.TextSecondaryHex, 0.96f, Math.Max(9f, font - 2f), 600, false);
+
+                string btnText = dev.IsConnected ? "Disconnect" : "Connect";
+                float btnW = 68f * dpi;
+                RectF actionRect = new(row.Right - btnW - (6f * dpi), row.Y + (7f * dpi), btnW, row.Height - (14f * dpi));
+                context.DrawRoundedRect(actionRect, 6f * dpi, tokens.BorderColorHex, 0.18f);
+                float bw = context.MeasureTextWidth(btnText, Math.Max(9f, font - 2.4f), 600, false);
+                context.DrawText(btnText, actionRect.X + ((btnW - bw) * 0.5f), actionRect.Y + (actionRect.Height * 0.5f), tokens.TextPrimaryHex, 0.90f, Math.Max(9f, font - 2.4f), 600, false);
+
+                float nameX = row.X + (31f * dpi);
+                float maxW = Math.Max(32f * dpi, actionRect.X - nameX - (8f * dpi));
+                string name = ClipText(context, dev.Name, maxW, font - 0.8f, dev.IsConnected ? 600 : 500);
+                context.DrawText(name, nameX, row.Y + (row.Height * 0.36f), tokens.TextPrimaryHex, 0.96f, font - 0.8f, dev.IsConnected ? 600 : 500, false);
+
+                string sub = dev.BatteryPercent.HasValue
+                    ? string.Create(CultureInfo.InvariantCulture, $"{(dev.IsConnected ? "Connected" : "Paired")} · {dev.BatteryPercent.Value}%")
+                    : (dev.IsConnected ? "Connected" : "Paired");
+                context.DrawText(sub, nameX, row.Y + (row.Height * 0.69f), dev.IsConnected ? tokens.AccentHex : tokens.TextSecondaryHex, dev.IsConnected ? 0.88f : 0.70f, Math.Max(9f, font - 2.6f), 400, true);
+
+                _rows.Add(new RowHit(row, actionRect, dev.Id, dev.IsConnected));
+                y += (RowHeightDip + RowGapDip) * dpi;
+            }
+        }
+
+        RenderSettingsFooter(context, bounds.X, Math.Min(bounds.Bottom - (22f * dpi), y + (2f * dpi)), bounds.Width, "Open Bluetooth Settings");
+    }
+
+    private void RenderNightLightPage(IRenderContext context, RectF bounds)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+        ControlCenterSnapshot snap = _controlCenter?.Current ?? ControlCenterSnapshot.Empty;
+        float y = bounds.Y;
+
+        _subTogglePx = RenderToggleCard(context, new RectF(bounds.X, y, bounds.Width, 38f * dpi), "Night Light", snap.NightLightEnabled ? "Enabled" : "Off", snap.NightLightEnabled);
+        y += 50f * dpi;
+
+        context.DrawText("Warmth strength", bounds.X, y + (8f * dpi), tokens.TextPrimaryHex, 0.92f, font - 1f, 500, false);
+        string pct = string.Create(CultureInfo.InvariantCulture, $"{snap.NightLightWarmthPercent}%");
+        float pw = context.MeasureTextWidth(pct, font - 1f, 600, true);
+        context.DrawText(pct, bounds.Right - pw, y + (8f * dpi), tokens.AlertWarningHex, 0.95f, font - 1f, 600, true);
+        y += 22f * dpi;
+
+        _warmthTrackPx = new RectF(bounds.X, y, bounds.Width, 24f * dpi);
+        float trackH = 6f * dpi;
+        float trackY = y + ((_warmthTrackPx.Height - trackH) * 0.5f);
+        context.DrawRoundedRect(new RectF(bounds.X, trackY, bounds.Width, trackH), trackH * 0.5f, tokens.BorderColorHex, 0.24f);
+        float fillW = bounds.Width * Math.Clamp(snap.NightLightWarmthPercent / 100f, 0f, 1f);
+        if (fillW > 1f)
+        {
+            context.DrawRoundedRect(new RectF(bounds.X, trackY, fillW, trackH), trackH * 0.5f, tokens.AlertWarningHex, snap.NightLightEnabled ? 0.96f : 0.45f);
+        }
+
+        context.DrawCircle(bounds.X + fillW, y + (_warmthTrackPx.Height * 0.5f), 7f * dpi, tokens.TextPrimaryHex, 1f);
+        y += 32f * dpi;
+
+        RenderSettingsFooter(context, bounds.X, y, bounds.Width, "Schedule in Settings (ms-settings:nightlight)");
+    }
+
+    private void RenderBatterySaverPage(IRenderContext context, RectF bounds)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+        ControlCenterSnapshot snap = _controlCenter?.Current ?? ControlCenterSnapshot.Empty;
+        float y = bounds.Y;
+
+        _subTogglePx = RenderToggleCard(context, new RectF(bounds.X, y, bounds.Width, 38f * dpi), "Battery Saver", snap.BatterySaverEnabled ? "On" : "Off", snap.BatterySaverEnabled);
+        y += 50f * dpi;
+
+        context.DrawText("POWER MODE", bounds.X, y + (6f * dpi), tokens.TextSecondaryHex, 0.68f, Math.Max(9f, font - 2.6f), 600, false);
+        y += 18f * dpi;
+
+        float segGap = 6f * dpi;
+        float segW = (bounds.Width - (segGap * 2f)) / 3f;
+        PowerModeKind[] modes = [PowerModeKind.Battery, PowerModeKind.Balanced, PowerModeKind.Performance];
+        string[] labels = ["Battery", "Balanced", "Performance"];
+
+        for (int i = 0; i < 3; i++)
+        {
+            RectF seg = new(bounds.X + (i * (segW + segGap)), y, segW, 30f * dpi);
+            bool active = snap.PowerMode == modes[i];
+            context.DrawRoundedRect(seg, 8f * dpi, active ? tokens.AccentHex : tokens.BorderColorHex, active ? 0.28f : 0.12f);
+            context.DrawRoundedRectStroke(seg, 8f * dpi, Math.Max(1f, dpi), active ? tokens.AccentHex : tokens.BorderColorHex, active ? 0.56f : 0.18f);
+            float lw = context.MeasureTextWidth(labels[i], Math.Max(9f, font - 2f), active ? 600 : 500, false);
+            context.DrawText(labels[i], seg.X + ((segW - lw) * 0.5f), seg.Y + (seg.Height * 0.5f), active ? tokens.AccentHex : tokens.TextPrimaryHex, active ? 1f : 0.85f, Math.Max(9f, font - 2f), active ? 600 : 500, false);
+            _powerModes.Add((seg, modes[i]));
+        }
+
+        y += 40f * dpi;
+        RenderSettingsFooter(context, bounds.X, y, bounds.Width, "Open Power & Battery Settings");
+    }
+
+    private void RenderCastPage(IRenderContext context, RectF bounds)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+        float y = bounds.Y;
+
+        List<CastTargetInfo> targets = GetCastTargets();
+        if (targets.Count == 0)
+        {
+            string msg = _refreshing ? "Looking for wireless displays…" : "No nearby cast displays found";
+            context.DrawText(msg, bounds.X + (4f * dpi), y + (22f * dpi), tokens.TextSecondaryHex, 0.78f, font - 1f, 400, false);
+            y += (RowHeightDip + RowGapDip) * 1.5f * dpi;
+        }
+        else
+        {
+            int count = Math.Min(4, targets.Count);
+            for (int i = 0; i < count; i++)
+            {
+                CastTargetInfo t = targets[i];
+                RectF row = new(bounds.X, y, bounds.Width, RowHeightDip * dpi);
+                context.DrawRoundedRect(row, 8f * dpi, t.IsConnected ? tokens.AccentHex : tokens.BorderColorHex, t.IsConnected ? 0.18f : 0.08f);
+                string name = ClipText(context, t.Name, row.Width - (88f * dpi), font - 0.8f, 500);
+                context.DrawText(name, row.X + (12f * dpi), row.Y + (row.Height * 0.38f), tokens.TextPrimaryHex, 0.96f, font - 0.8f, 500, false);
+                context.DrawText(t.Kind, row.X + (12f * dpi), row.Y + (row.Height * 0.70f), tokens.TextSecondaryHex, 0.70f, Math.Max(9f, font - 2.6f), 400, false);
+
+                float btnW = 60f * dpi;
+                RectF actionRect = new(row.Right - btnW - (6f * dpi), row.Y + (7f * dpi), btnW, row.Height - (14f * dpi));
+                context.DrawRoundedRect(actionRect, 6f * dpi, tokens.AccentHex, 0.22f);
+                float cw = context.MeasureTextWidth("Cast", Math.Max(9f, font - 2.4f), 600, false);
+                context.DrawText("Cast", actionRect.X + ((btnW - cw) * 0.5f), actionRect.Y + (actionRect.Height * 0.5f), tokens.AccentHex, 0.98f, Math.Max(9f, font - 2.4f), 600, false);
+                _rows.Add(new RowHit(row, actionRect, t.Id, t.IsConnected));
+                y += (RowHeightDip + RowGapDip) * dpi;
+            }
+        }
+
+        RenderSettingsFooter(context, bounds.X, Math.Min(bounds.Bottom - (22f * dpi), y + (2f * dpi)), bounds.Width, "Open Cast & Connected Devices");
+    }
+
+    private void RenderProjectPage(IRenderContext context, RectF bounds)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+        ControlCenterSnapshot snap = _controlCenter?.Current ?? ControlCenterSnapshot.Empty;
+        float y = bounds.Y;
+
+        (ProjectModeKind Mode, string Title, string Desc)[] options =
+        [
+            (ProjectModeKind.PcScreenOnly, "PC screen only", "Show only on primary display"),
+            (ProjectModeKind.Duplicate, "Duplicate", "Mirror primary screen"),
+            (ProjectModeKind.Extend, "Extend", "Span desktop across displays"),
+            (ProjectModeKind.SecondScreenOnly, "Second screen only", "Show only on external display"),
+        ];
+
+        for (int i = 0; i < options.Length; i++)
+        {
+            var opt = options[i];
+            bool active = snap.ProjectMode == opt.Mode;
+            RectF row = new(bounds.X, y, bounds.Width, RowHeightDip * dpi);
+            context.DrawRoundedRect(row, 8f * dpi, active ? tokens.AccentHex : tokens.BorderColorHex, active ? 0.24f : 0.08f);
+            context.DrawRoundedRectStroke(row, 8f * dpi, Math.Max(1f, dpi), active ? tokens.AccentHex : tokens.BorderColorHex, active ? 0.52f : 0.14f);
+
+            DrawProjectIcon(context, row.X + (12f * dpi), row.Y + (row.Height * 0.5f), opt.Mode, active ? tokens.AccentHex : tokens.TextSecondaryHex);
+            context.DrawText(opt.Title, row.X + (36f * dpi), row.Y + (row.Height * 0.36f), tokens.TextPrimaryHex, 0.98f, font - 0.8f, active ? 600 : 500, false);
+            context.DrawText(opt.Desc, row.X + (36f * dpi), row.Y + (row.Height * 0.69f), tokens.TextSecondaryHex, 0.72f, Math.Max(9f, font - 2.6f), 400, false);
+
+            if (active)
+            {
+                context.DrawCircle(row.Right - (14f * dpi), row.Y + (row.Height * 0.5f), 3.5f * dpi, tokens.AccentHex, 1f);
+            }
+
+            _rows.Add(new RowHit(row, row, ((int)opt.Mode).ToString(CultureInfo.InvariantCulture), active));
+            y += (RowHeightDip + RowGapDip) * dpi;
+        }
+    }
+
+    private RectF RenderToggleCard(IRenderContext context, RectF rect, string label, string state, bool enabled)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = tokens.BaseFontSizeDip;
+
+        context.DrawRoundedRect(rect, 9f * dpi, enabled ? tokens.AccentHex : tokens.BorderColorHex, enabled ? 0.22f : 0.10f);
+        context.DrawText(label, rect.X + (12f * dpi), rect.Y + (rect.Height * 0.5f), tokens.TextPrimaryHex, 0.98f, font - 0.5f, 600, false);
+
+        float pillW = 36f * dpi;
+        float pillH = 20f * dpi;
+        RectF pill = new(rect.Right - pillW - (10f * dpi), rect.Y + ((rect.Height - pillH) * 0.5f), pillW, pillH);
+        context.DrawRoundedRect(pill, pillH * 0.5f, enabled ? tokens.AccentHex : tokens.BorderColorHex, enabled ? 0.92f : 0.30f);
+        float knobX = enabled ? pill.Right - (pillH * 0.5f) : pill.X + (pillH * 0.5f);
+        context.DrawCircle(knobX, pill.Y + (pillH * 0.5f), (pillH * 0.36f), "#FFFFFF", 0.98f);
+
+        float sw = context.MeasureTextWidth(state, Math.Max(9f, font - 2.2f), 500, false);
+        context.DrawText(state, pill.X - sw - (8f * dpi), rect.Y + (rect.Height * 0.5f), enabled ? tokens.AccentHex : tokens.TextSecondaryHex, 0.88f, Math.Max(9f, font - 2.2f), 500, false);
+        return rect;
+    }
+
+    private void RenderSettingsFooter(IRenderContext context, float x, float y, float width, string label)
+    {
+        float dpi = context.DpiScale;
+        ThemeTokens tokens = context.Tokens;
+        float font = Math.Max(9.5f, tokens.BaseFontSizeDip - 2f);
+        _settingsLinkPx = new RectF(x, y, width, 24f * dpi);
+        bool hot = string.Equals(_hoveredKey, "settings", StringComparison.Ordinal);
+        context.DrawRoundedRect(_settingsLinkPx, 7f * dpi, tokens.BorderColorHex, hot ? 0.16f : 0.08f);
+        float lw = context.MeasureTextWidth(label, font, 500, false);
+        context.DrawText(label, x + ((width - lw) * 0.5f), y + (12f * dpi), hot ? tokens.TextPrimaryHex : tokens.TextSecondaryHex, 0.88f, font, 500, false);
     }
 
     public PointerResult OnPointerEvent(PointerInput input)
     {
-        if (input.Kind == PointerEventKind.Up)
+        if (input.Kind == PointerEventKind.Move)
         {
-            _dragTarget = SliderDragTarget.None;
+            if (_draggingWarmth && _activePage == ControlCenterPageKind.NightLight)
+            {
+                ApplyWarmthFromX(input.X);
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
+
+            string? hit = FindHoverKey(input.X, input.Y);
+            if (!string.Equals(hit, _hoveredKey, StringComparison.Ordinal))
+            {
+                _hoveredKey = hit;
+                return new PointerResult(Handled: false, RequestRepaint: true, RequestFocus: false);
+            }
+
             return default;
         }
 
-        if (input.Kind == PointerEventKind.Move && _dragTarget != SliderDragTarget.None)
+        if (input.Kind == PointerEventKind.Leave)
         {
-            ApplyDragX(input.X);
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            _draggingWarmth = false;
+            if (_hoveredKey is not null)
+            {
+                _hoveredKey = null;
+                return new PointerResult(Handled: false, RequestRepaint: true, RequestFocus: false);
+            }
+
+            return default;
+        }
+
+        if (input.Kind == PointerEventKind.Up)
+        {
+            _draggingWarmth = false;
+            return default;
         }
 
         if (input.Kind != PointerEventKind.Down || input.Button != 0)
@@ -386,53 +638,98 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
             return default;
         }
 
-        if (Contains(_volMuteBtnPx, input.X, input.Y))
+        if (_activePage == ControlCenterPageKind.Home)
         {
-            _audioService.ToggleMute();
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
-        }
-
-        if (ContainsExpanded(_volTrackPx, input.X, input.Y))
-        {
-            _dragTarget = SliderDragTarget.Volume;
-            ApplyDragX(input.X);
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
-        }
-
-        if (ContainsExpanded(_brightTrackPx, input.X, input.Y))
-        {
-            _dragTarget = SliderDragTarget.Brightness;
-            ApplyDragX(input.X);
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
-        }
-
-        if (Contains(_micMuteBtnPx, input.X, input.Y))
-        {
-            _micService?.ToggleMute();
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
-        }
-
-        if (ContainsExpanded(_micTrackPx, input.X, input.Y))
-        {
-            _dragTarget = SliderDragTarget.Mic;
-            ApplyDragX(input.X);
-            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
-        }
-
-        for (int i = 0; i < _deviceRows.Count; i++)
-        {
-            if (Contains(_deviceRows[i].Bounds, input.X, input.Y))
+            for (int i = 0; i < _tiles.Count; i++)
             {
-                _ = _audioService.SetDefaultOutputDevice(_deviceRows[i].DeviceId);
+                TileHit tile = _tiles[i];
+                if (Contains(tile.ChevronRect, input.X, input.Y) || (!tile.Toggleable && Contains(tile.MainRect, input.X, input.Y)))
+                {
+                    NavigateTo(tile.Kind);
+                    return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+                }
+
+                if (tile.Toggleable && Contains(tile.MainRect, input.X, input.Y))
+                {
+                    ToggleTile(tile.Kind);
+                    return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+                }
+            }
+
+            return default;
+        }
+
+        if (Contains(_backBtnPx, input.X, input.Y))
+        {
+            _activePage = ControlCenterPageKind.Home;
+            _hoveredKey = null;
+            _requestPopoverInvalidate?.Invoke();
+            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+        }
+
+        if (Contains(_refreshBtnPx, input.X, input.Y))
+        {
+            TriggerRefresh(_activePage);
+            return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+        }
+
+        if (Contains(_settingsLinkPx, input.X, input.Y))
+        {
+            if (_controlCenter is not null)
+            {
+                _ = _controlCenter.OpenSettingsPage(_activePage, out _);
+            }
+            else if (_activePage == ControlCenterPageKind.NightLight)
+            {
+                _ = _powerActionService?.Execute(PowerActionKind.OpenNightLightSettings, out _);
+            }
+
+            return new PointerResult(Handled: true, RequestRepaint: false, RequestFocus: false);
+        }
+
+        if (_activePage == ControlCenterPageKind.NightLight)
+        {
+            if (Contains(_subTogglePx, input.X, input.Y) && _controlCenter is not null)
+            {
+                _ = _controlCenter.SetNightLightEnabled(!_controlCenter.Current.NightLightEnabled, out _);
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
+
+            if (Contains(_warmthTrackPx, input.X, input.Y))
+            {
+                _draggingWarmth = true;
+                ApplyWarmthFromX(input.X);
                 return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
             }
         }
-
-        for (int i = 0; i < _powerTiles.Count; i++)
+        else if (_activePage == ControlCenterPageKind.BatterySaver)
         {
-            if (Contains(_powerTiles[i].Bounds, input.X, input.Y))
+            if (Contains(_subTogglePx, input.X, input.Y) && _controlCenter is not null)
             {
-                HandlePowerTileClick(_powerTiles[i].Action);
+                _ = _controlCenter.SetBatterySaverEnabled(!_controlCenter.Current.BatterySaverEnabled, out _);
+                return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+            }
+
+            for (int i = 0; i < _powerModes.Count; i++)
+            {
+                if (Contains(_powerModes[i].Bounds, input.X, input.Y) && _controlCenter is not null)
+                {
+                    _ = _controlCenter.SetPowerMode(_powerModes[i].Mode, out _);
+                    return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
+                }
+            }
+        }
+        else
+        {
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                RowHit row = _rows[i];
+                if (!Contains(row.RowRect, input.X, input.Y))
+                {
+                    continue;
+                }
+
+                HandleRowClick(row);
                 return new PointerResult(Handled: true, RequestRepaint: true, RequestFocus: false);
             }
         }
@@ -440,220 +737,294 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         return default;
     }
 
-    private void HandlePowerTileClick(PowerActionKind action)
+    private void NavigateTo(ControlCenterPageKind page)
     {
-        if (_powerActionService is null)
+        _activePage = page;
+        _hoveredKey = null;
+        TriggerRefresh(page);
+        _requestPopoverInvalidate?.Invoke();
+    }
+
+    private void ToggleTile(ControlCenterPageKind kind)
+    {
+        if (_controlCenter is null)
+        {
+            if (kind == ControlCenterPageKind.NightLight)
+            {
+                _ = _powerActionService?.Execute(PowerActionKind.OpenNightLightSettings, out _);
+            }
+
+            return;
+        }
+
+        ControlCenterSnapshot cur = _controlCenter.Current;
+        switch (kind)
+        {
+            case ControlCenterPageKind.Wifi:
+                _ = Task.Run(async () =>
+                {
+                    _ = await _controlCenter.SetWifiEnabledAsync(!cur.WifiEnabled).ConfigureAwait(false);
+                    _requestPopoverInvalidate?.Invoke();
+                });
+                break;
+            case ControlCenterPageKind.Bluetooth:
+                _ = Task.Run(async () =>
+                {
+                    _ = await _controlCenter.SetBluetoothEnabledAsync(!cur.BluetoothEnabled).ConfigureAwait(false);
+                    _requestPopoverInvalidate?.Invoke();
+                });
+                break;
+            case ControlCenterPageKind.NightLight:
+                _ = _controlCenter.SetNightLightEnabled(!cur.NightLightEnabled, out _);
+                break;
+            case ControlCenterPageKind.BatterySaver:
+                _ = _controlCenter.SetBatterySaverEnabled(!cur.BatterySaverEnabled, out _);
+                break;
+        }
+    }
+
+    private void HandleRowClick(RowHit row)
+    {
+        if (_controlCenter is null)
         {
             return;
         }
 
-        if (action is PowerActionKind.Restart or PowerActionKind.ShutDown)
+        switch (_activePage)
         {
-            bool confirmed = _confirmPendingAction == action && DateTimeOffset.UtcNow <= _confirmExpiresUtc;
-            if (!confirmed)
-            {
-                _confirmPendingAction = action;
-                _confirmExpiresUtc = DateTimeOffset.UtcNow.AddSeconds(4);
-                _statusMessage = action == PowerActionKind.Restart ? "Click again to restart" : "Click again to shut down";
-                _statusIsError = false;
-                return;
-            }
-        }
+            case ControlCenterPageKind.Wifi:
+                if (row.IsActive)
+                {
+                    _ = _controlCenter.DisconnectWifi(out _);
+                }
+                else
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        _ = await _controlCenter.ConnectWifiAsync(row.Id).ConfigureAwait(false);
+                        _requestPopoverInvalidate?.Invoke();
+                    });
+                }
 
-        _confirmPendingAction = null;
-        bool ok = _powerActionService.Execute(action, out string? error);
-        if (!ok)
-        {
-            _statusMessage = error ?? "Action failed";
-            _statusIsError = true;
-        }
-        else if (action == PowerActionKind.ToggleSystemTheme)
-        {
-            _statusMessage = "Theme toggled";
-            _statusIsError = false;
-        }
-        else
-        {
-            _statusMessage = null;
-            _statusIsError = false;
-        }
-    }
-
-    private void ApplyDragX(float x)
-    {
-        switch (_dragTarget)
-        {
-            case SliderDragTarget.Volume when _volTrackPx.Width > 0f:
-                _audioService.SetVolume(Math.Clamp((x - _volTrackPx.X) / _volTrackPx.Width, 0f, 1f));
                 break;
 
-            case SliderDragTarget.Brightness when _brightTrackPx.Width > 0f && _brightnessService is not null:
-                float bRatio = Math.Clamp((x - _brightTrackPx.X) / _brightTrackPx.Width, 0f, 1f);
-                _brightnessService.SetBrightness((int)Math.Round(bRatio * 100f));
+            case ControlCenterPageKind.Bluetooth:
+                _ = _controlCenter.ToggleBluetoothDevice(row.Id, row.IsActive, out _);
                 break;
 
-            case SliderDragTarget.Mic when _micTrackPx.Width > 0f && _micService is not null:
-                _micService.SetVolume(Math.Clamp((x - _micTrackPx.X) / _micTrackPx.Width, 0f, 1f));
+            case ControlCenterPageKind.Cast:
+                _ = _controlCenter.ConnectCastTarget(row.Id, out _);
+                break;
+
+            case ControlCenterPageKind.Project:
+                if (int.TryParse(row.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out int modeVal)
+                    && Enum.IsDefined((ProjectModeKind)modeVal))
+                {
+                    _ = _controlCenter.SetProjectMode((ProjectModeKind)modeVal, out _);
+                }
+
                 break;
         }
     }
 
-    private static (RectF TrackPx, RectF ButtonPx) DrawSliderRow(
-        IRenderContext context,
-        RectF bounds,
-        float y,
-        string label,
-        float ratio,
-        bool isMuted,
-        string valueText,
-        float fontDip,
-        string fillHex,
-        bool showButton,
-        bool buttonInteractive = true)
+    private void ApplyWarmthFromX(float x)
     {
-        float dpi = context.DpiScale;
-        ThemeTokens tokens = context.Tokens;
-        float rowH = SliderRowHeightDip * dpi;
-        float rowMidY = y + (rowH * 0.5f);
-        float labelW = 30f * dpi;
-
-        context.DrawText(label, bounds.X, rowMidY, tokens.TextSecondaryHex, 0.88f, Math.Max(10f, fontDip - 1.5f), 600, false);
-
-        RectF btnRect = RectF.Empty;
-        float trackRight = bounds.Right;
-        if (showButton)
+        if (_controlCenter is null || _warmthTrackPx.IsEmpty || _warmthTrackPx.Width <= 1f)
         {
-            float btnW = 48f * dpi;
-            float btnH = 21f * dpi;
-            btnRect = new RectF(bounds.Right - btnW, rowMidY - (btnH * 0.5f), btnW, btnH);
-            string bgHex = isMuted ? tokens.AlertWarningHex : tokens.BorderColorHex;
-            context.DrawRoundedRect(btnRect, 5f * dpi, bgHex, isMuted ? 0.25f : (buttonInteractive ? 0.12f : 0.06f));
-            float tw = context.MeasureTextWidth(valueText, Math.Max(9.5f, fontDip - 1.5f), 500, true);
-            context.DrawText(valueText, btnRect.X + ((btnW - tw) * 0.5f), rowMidY, isMuted ? tokens.AlertWarningHex : tokens.TextPrimaryHex, 0.96f, Math.Max(9.5f, fontDip - 1.5f), 500, true);
-            trackRight = btnRect.X - (10f * dpi);
+            return;
         }
 
-        float trackX = bounds.X + labelW;
-        float trackH = 5.5f * dpi;
-        float trackW = Math.Max(40f * dpi, trackRight - trackX);
-        RectF trackRect = new(trackX, rowMidY - (trackH * 0.5f), trackW, trackH);
-        context.DrawRoundedRect(trackRect, trackH * 0.5f, tokens.BorderColorHex, 0.18f);
-
-        if (ratio > 0.005f)
-        {
-            context.DrawRoundedRect(
-                new RectF(trackRect.X, trackRect.Y, trackW * ratio, trackH),
-                trackH * 0.5f,
-                isMuted ? tokens.TextSecondaryHex : fillHex,
-                0.95f);
-        }
-
-        context.DrawCircle(trackRect.X + (trackW * ratio), rowMidY, 5.8f * dpi, tokens.TextPrimaryHex, 1f);
-        return (trackRect, buttonInteractive ? btnRect : RectF.Empty);
+        float pct = Math.Clamp((x - _warmthTrackPx.X) / _warmthTrackPx.Width, 0f, 1f);
+        _controlCenter.SetNightLightWarmth((int)Math.Round(pct * 100f));
     }
 
-    private void DrawPowerRow(
-        IRenderContext context,
-        float startX,
-        float y,
-        float tileW,
-        float tileH,
-        float gap,
-        (PowerActionKind Action, string Label)[] items,
-        float fontDip)
+    private void TriggerRefresh(ControlCenterPageKind page)
     {
-        float dpi = context.DpiScale;
-        ThemeTokens tokens = context.Tokens;
-        for (int i = 0; i < items.Length; i++)
+        if (_controlCenter is null || _refreshing)
         {
-            (PowerActionKind action, string label) = items[i];
-            RectF rect = new(startX + (i * (tileW + gap)), y, tileW, tileH);
-            _powerTiles.Add((rect, action));
+            return;
+        }
 
-            bool isConfirm = _confirmPendingAction == action;
-            string bgHex = isConfirm ? tokens.AlertCriticalHex : tokens.BorderColorHex;
-            float bgAlpha = isConfirm ? 0.30f : 0.11f;
-            string fgHex = isConfirm ? tokens.AlertCriticalHex : tokens.TextPrimaryHex;
-
-            context.DrawRoundedRect(rect, 6f * dpi, bgHex, bgAlpha);
-            if (isConfirm)
+        _refreshing = true;
+        _ = Task.Run(async () =>
+        {
+            try
             {
-                context.DrawRoundedRectStroke(rect, 6f * dpi, Math.Max(1f, dpi), tokens.AlertCriticalHex, 0.65f);
+                await _controlCenter.RefreshAsync(page).ConfigureAwait(false);
+            }
+            finally
+            {
+                _refreshing = false;
+                _requestPopoverInvalidate?.Invoke();
+            }
+        });
+    }
+
+    private bool HasStatusMessage() =>
+        !string.IsNullOrWhiteSpace(_controlCenter?.Current.StatusMessage);
+
+    private List<WifiNetworkInfo> GetWifiNetworks()
+    {
+        if (_controlCenter is { Current.WifiNetworks.Count: > 0 } cc)
+        {
+            return [.. cc.Current.WifiNetworks];
+        }
+
+        NetworkSnapshot net = _networkService.Current;
+        if (net.State == NetworkConnectionState.Wifi && !string.IsNullOrWhiteSpace(net.Ssid))
+        {
+            return [new WifiNetworkInfo(net.Ssid, net.SignalStrength ?? 80, IsSecured: true, IsConnected: true)];
+        }
+
+        return [];
+    }
+
+    private List<BluetoothDeviceInfo> GetBluetoothDevices()
+    {
+        if (_controlCenter is { Current.BluetoothDevices.Count: > 0 } cc)
+        {
+            return [.. cc.Current.BluetoothDevices];
+        }
+
+        if (_showBluetoothBattery && _bluetoothBatteryService is not null)
+        {
+            IReadOnlyList<BluetoothBatteryDevice> bat = _bluetoothBatteryService.Current.Devices;
+            List<BluetoothDeviceInfo> fallback = new(bat.Count);
+            for (int i = 0; i < bat.Count; i++)
+            {
+                fallback.Add(new BluetoothDeviceInfo(bat[i].Id, bat[i].Name, bat[i].Category, bat[i].IsConnected, bat[i].BatteryPercent));
             }
 
-            float tw = context.MeasureTextWidth(label, fontDip, 500, false);
-            context.DrawText(label, rect.X + ((tileW - tw) * 0.5f), rect.Y + (tileH * 0.5f), fgHex, 0.95f, fontDip, 500, false);
+            return fallback;
         }
+
+        return [];
     }
 
-    private List<BluetoothBatteryDevice> GetVisibleBluetoothDevices()
+    private List<CastTargetInfo> GetCastTargets() =>
+        _controlCenter is { Current.CastTargets.Count: > 0 } cc ? [.. cc.Current.CastTargets] : [];
+
+    private string? FindHoverKey(float x, float y)
     {
-        if (!_showBluetoothBattery || _bluetoothBatteryService is null)
+        if (_activePage == ControlCenterPageKind.Home)
         {
-            return [];
-        }
-
-        IReadOnlyList<BluetoothBatteryDevice> all = _bluetoothBatteryService.Current.Devices;
-        if (all.Count == 0)
-        {
-            return [];
-        }
-
-        List<BluetoothBatteryDevice> list = [];
-        for (int i = 0; i < all.Count && list.Count < MaxVisibleBluetooth; i++)
-        {
-            if (all[i].IsConnected)
+            for (int i = 0; i < _tiles.Count; i++)
             {
-                list.Add(all[i]);
+                if (Contains(_tiles[i].ChevronRect, x, y))
+                {
+                    return string.Create(CultureInfo.InvariantCulture, $"chev:{_tiles[i].Kind}");
+                }
+
+                if (Contains(_tiles[i].MainRect, x, y))
+                {
+                    return string.Create(CultureInfo.InvariantCulture, $"tile:{_tiles[i].Kind}");
+                }
+            }
+
+            return null;
+        }
+
+        if (Contains(_backBtnPx, x, y)) return "back";
+        if (Contains(_refreshBtnPx, x, y)) return "refresh";
+        if (Contains(_settingsLinkPx, x, y)) return "settings";
+
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            if (Contains(_rows[i].RowRect, x, y))
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"row:{i}");
             }
         }
 
-        return list;
+        return null;
     }
 
-    private static void DrawInfoRow(IRenderContext context, RectF bounds, float y, string label, string value, string dotHex, float fontDip)
+    private static void DrawTileIcon(IRenderContext context, ControlCenterPageKind kind, float cx, float cy, float sizePx, string colorHex)
     {
         float dpi = context.DpiScale;
-        ThemeTokens tokens = context.Tokens;
-        float rowH = InfoRowHeightDip * dpi;
-        float midY = y + (rowH * 0.5f);
+        float stroke = Math.Max(1.2f, 1.3f * dpi);
 
-        context.DrawCircle(bounds.X + (3f * dpi), midY, 2.5f * dpi, dotHex, 1f);
-        float maxLabelW = Math.Min(bounds.Width * 0.52f, 140f * dpi);
-        string clippedLabel = ClipText(context, label, maxLabelW, fontDip, 500, false);
-        context.DrawText(clippedLabel, bounds.X + (11f * dpi), midY, tokens.TextSecondaryHex, 0.88f, fontDip, 500, false);
-
-        float maxValW = Math.Max(36f * dpi, bounds.Width - maxLabelW - (24f * dpi));
-        string clipped = ClipText(context, value, maxValW, fontDip, tokens.FontWeight, true);
-        float valW = context.MeasureTextWidth(clipped, fontDip, tokens.FontWeight, true);
-        context.DrawText(clipped, bounds.Right - valW, midY, tokens.TextPrimaryHex, 0.96f, fontDip, tokens.FontWeight, true);
-    }
-
-    private static string FormatUptime(TimeSpan uptime)
-    {
-        if (uptime.TotalDays >= 1d)
+        switch (kind)
         {
-            return string.Create(CultureInfo.InvariantCulture, $"{(int)uptime.TotalDays}d {uptime.Hours}h {uptime.Minutes}m");
-        }
+            case ControlCenterPageKind.Wifi:
+                DrawSignalBars(context, cx - (sizePx * 0.45f), cy, sizePx * 0.9f, 100, colorHex);
+                break;
 
-        return uptime.TotalHours >= 1d
-            ? string.Create(CultureInfo.InvariantCulture, $"{uptime.Hours}h {uptime.Minutes}m")
-            : string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, uptime.Minutes)}m");
+            case ControlCenterPageKind.Bluetooth:
+                context.DrawLine(cx, cy - (sizePx * 0.45f), cx, cy + (sizePx * 0.45f), stroke, colorHex, 0.96f);
+                context.DrawLine(cx, cy - (sizePx * 0.45f), cx + (sizePx * 0.34f), cy - (sizePx * 0.16f), stroke, colorHex, 0.96f);
+                context.DrawLine(cx + (sizePx * 0.34f), cy - (sizePx * 0.16f), cx - (sizePx * 0.28f), cy + (sizePx * 0.24f), stroke, colorHex, 0.96f);
+                context.DrawLine(cx, cy + (sizePx * 0.45f), cx + (sizePx * 0.34f), cy + (sizePx * 0.16f), stroke, colorHex, 0.96f);
+                context.DrawLine(cx + (sizePx * 0.34f), cy + (sizePx * 0.16f), cx - (sizePx * 0.28f), cy - (sizePx * 0.24f), stroke, colorHex, 0.96f);
+                break;
+
+            case ControlCenterPageKind.NightLight:
+                context.DrawCircle(cx, cy, sizePx * 0.30f, colorHex, 0.96f);
+                context.DrawLine(cx, cy - (sizePx * 0.50f), cx, cy - (sizePx * 0.40f), stroke, colorHex, 0.85f);
+                context.DrawLine(cx, cy + (sizePx * 0.40f), cx, cy + (sizePx * 0.50f), stroke, colorHex, 0.85f);
+                context.DrawLine(cx - (sizePx * 0.50f), cy, cx - (sizePx * 0.40f), cy, stroke, colorHex, 0.85f);
+                context.DrawLine(cx + (sizePx * 0.40f), cy, cx + (sizePx * 0.50f), cy, stroke, colorHex, 0.85f);
+                break;
+
+            case ControlCenterPageKind.BatterySaver:
+                context.DrawCircle(cx, cy, sizePx * 0.36f, colorHex, 0.30f);
+                context.DrawLine(cx - (sizePx * 0.22f), cy + (sizePx * 0.24f), cx + (sizePx * 0.26f), cy - (sizePx * 0.26f), stroke, colorHex, 0.98f);
+                context.DrawCircle(cx + (sizePx * 0.14f), cy - (sizePx * 0.14f), 2.2f * dpi, colorHex, 0.98f);
+                break;
+
+            case ControlCenterPageKind.Cast:
+                context.DrawRoundedRectStroke(new RectF(cx - (sizePx * 0.48f), cy - (sizePx * 0.34f), sizePx * 0.96f, sizePx * 0.68f), 2f * dpi, stroke, colorHex, 0.94f);
+                context.DrawCircle(cx - (sizePx * 0.26f), cy + (sizePx * 0.16f), 1.8f * dpi, colorHex, 0.98f);
+                break;
+
+            case ControlCenterPageKind.Project:
+                context.DrawRoundedRectStroke(new RectF(cx - (sizePx * 0.52f), cy - (sizePx * 0.28f), sizePx * 0.50f, sizePx * 0.56f), 1.6f * dpi, stroke, colorHex, 0.95f);
+                context.DrawRoundedRectStroke(new RectF(cx + (sizePx * 0.04f), cy - (sizePx * 0.28f), sizePx * 0.48f, sizePx * 0.56f), 1.6f * dpi, stroke, colorHex, 0.72f);
+                break;
+        }
     }
 
-    private static string ClipText(IRenderContext context, string text, float maxWidthPx, float fontSizeDip, int weight, bool tabular)
+    private static void DrawSignalBars(IRenderContext context, float x, float midY, float sizePx, int signalPct, string colorHex)
     {
-        if (context.MeasureTextWidth(text, fontSizeDip, weight, tabular) <= maxWidthPx || text.Length <= 4)
+        float dpi = context.DpiScale;
+        int activeBars = Math.Clamp((int)Math.Ceiling(signalPct / 33.3f), 1, 3);
+        float barW = Math.Max(2f, 2.1f * dpi);
+        float gap = (sizePx - (3f * barW)) * 0.5f;
+        float bottom = midY + (sizePx * 0.38f);
+        for (int i = 0; i < 3; i++)
+        {
+            float bh = sizePx * (i == 0 ? 0.30f : (i == 1 ? 0.54f : 0.78f));
+            context.DrawRoundedRect(new RectF(x + (i * (barW + gap)), bottom - bh, barW, bh), 1f * dpi, colorHex, i < activeBars ? 0.96f : 0.28f);
+        }
+    }
+
+    private static void DrawProjectIcon(IRenderContext context, float x, float midY, ProjectModeKind mode, string colorHex)
+    {
+        float dpi = context.DpiScale;
+        float stroke = Math.Max(1.1f, 1.2f * dpi);
+        RectF left = new(x, midY - (6f * dpi), 8f * dpi, 12f * dpi);
+        RectF right = new(x + (10f * dpi), midY - (6f * dpi), 8f * dpi, 12f * dpi);
+        bool leftFill = mode is ProjectModeKind.PcScreenOnly or ProjectModeKind.Duplicate or ProjectModeKind.Extend;
+        bool rightFill = mode is ProjectModeKind.SecondScreenOnly or ProjectModeKind.Duplicate or ProjectModeKind.Extend;
+
+        if (leftFill) context.DrawRoundedRect(left, 1.6f * dpi, colorHex, 0.32f);
+        context.DrawRoundedRectStroke(left, 1.6f * dpi, stroke, colorHex, leftFill ? 0.96f : 0.40f);
+        if (rightFill) context.DrawRoundedRect(right, 1.6f * dpi, colorHex, 0.32f);
+        context.DrawRoundedRectStroke(right, 1.6f * dpi, stroke, colorHex, rightFill ? 0.96f : 0.40f);
+    }
+
+    private static string ClipText(IRenderContext context, string text, float maxW, float fontDip, int weight)
+    {
+        if (context.MeasureTextWidth(text, fontDip, weight, false) <= maxW || text.Length <= 4)
         {
             return text;
         }
 
-        const string ellipsis = "...";
-        int len = Math.Min(text.Length - 1, 64);
+        int len = Math.Min(text.Length - 1, 48);
         while (len > 2)
         {
-            string candidate = string.Concat(text.AsSpan(0, len), ellipsis);
-            if (context.MeasureTextWidth(candidate, fontSizeDip, weight, tabular) <= maxWidthPx)
+            string candidate = string.Concat(text.AsSpan(0, len), "…");
+            if (context.MeasureTextWidth(candidate, fontDip, weight, false) <= maxW)
             {
                 return candidate;
             }
@@ -661,20 +1032,12 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
             len--;
         }
 
-        return ellipsis;
+        return "…";
     }
 
-    private static bool Contains(RectF rect, float x, float y) =>
-        !rect.IsEmpty && x >= rect.X && x < rect.Right && y >= rect.Y && y < rect.Bottom;
+    private static bool Contains(RectF r, float x, float y) =>
+        !r.IsEmpty && x >= r.X && x < r.Right && y >= r.Y && y < r.Bottom;
 
-    private static bool ContainsExpanded(RectF rect, float x, float y) =>
-        !rect.IsEmpty && x >= rect.X - 6f && x < rect.Right + 6f && y >= rect.Y - 10f && y < rect.Bottom + 10f;
-
-    private enum SliderDragTarget
-    {
-        None = 0,
-        Volume = 1,
-        Brightness = 2,
-        Mic = 3,
-    }
+    private readonly record struct TileHit(RectF MainRect, RectF ChevronRect, ControlCenterPageKind Kind, bool Toggleable);
+    private readonly record struct RowHit(RectF RowRect, RectF ActionRect, string Id, bool IsActive);
 }

@@ -5,41 +5,47 @@ using Runic.Core.Models;
 namespace Runic.Modules.SystemModule;
 
 /// <summary>
-/// Pure net10.0 System Status &amp; Quick Controls Rune showing compact icons for
-/// Audio (with wheel scroll), optional muted Mic indicator, Network, Battery (auto-hidden on desktops),
-/// and Privacy Dot (only when active). Clicking toggles QuickControlsPopoverContent.
+/// Pure net10.0 System Status Rune with standalone Volume &amp; Battery bar pills/flyouts
+/// plus a separate Control Center trigger (Wi-Fi, Bluetooth, Night Light, Battery Saver, Cast, Project).
+/// Volume and Battery are intentionally kept OUTSIDE the Control Center panel.
 /// </summary>
 public sealed class SystemStatusModule : IRunicModule, IPopoverModule
 {
     public const string ModuleId = "runic.system";
+    public const string ControlCenterPopoverId = "runic.system.quickcontrols";
+    public const string VolumePopoverId = "runic.system.volume";
+    public const string BatteryPopoverId = "runic.system.battery";
 
     private const float IconSizeDip = 14f;
-    private const float IconGapDip = 10f;
+    private const float IconGapDip = 9f;
+    private const float DividerPadDip = 6f;
     private const float PrivacyDotDip = 7f;
 
     private readonly IAudioService _audioService;
     private readonly INetworkService _networkService;
     private readonly IBatteryService _batteryService;
     private readonly IPrivacyIndicatorService _privacyService;
-    private readonly IBrightnessService? _brightnessService;
     private readonly IMicService? _micService;
     private readonly IBluetoothBatteryService? _bluetoothBatteryService;
     private readonly IPowerActionService? _powerActionService;
-    private readonly ISystemInfoService? _systemInfoService;
+    private readonly IControlCenterService? _controlCenterService;
+    private readonly Action? _requestPopoverInvalidate;
 
     private IModuleContext? _context;
     private int _scrollStepPercent = 2;
-    private bool _showBrightnessControl = true;
+    private bool _showVolumePill = true;
+    private bool _showBatteryPill = true;
     private bool _showBluetoothBattery = true;
-    private bool _showSystemDetails = true;
-    private bool _showPowerActions = true;
+
     private RectF _volumeHitBoundsPx = RectF.Empty;
+    private RectF _batteryHitBoundsPx = RectF.Empty;
+    private string _activePopoverTargetId = ControlCenterPopoverId;
     private bool _disposed;
 
     public string Id => ModuleId;
     public LayoutZone Zone => LayoutZone.Right;
     public int Order => 0;
-    public string PopoverOwnerId => "runic.system.quickcontrols";
+    public string PopoverOwnerId => _activePopoverTargetId;
 
     public SystemStatusModule(
         IAudioService audioService,
@@ -50,22 +56,26 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
         IMicService? micService = null,
         IBluetoothBatteryService? bluetoothBatteryService = null,
         IPowerActionService? powerActionService = null,
-        ISystemInfoService? systemInfoService = null)
+        ISystemInfoService? systemInfoService = null,
+        IControlCenterService? controlCenterService = null,
+        Action? requestPopoverInvalidate = null)
     {
         ArgumentNullException.ThrowIfNull(audioService);
         ArgumentNullException.ThrowIfNull(networkService);
         ArgumentNullException.ThrowIfNull(batteryService);
         ArgumentNullException.ThrowIfNull(privacyService);
 
+        _ = brightnessService;
+        _ = systemInfoService;
         _audioService = audioService;
         _networkService = networkService;
         _batteryService = batteryService;
         _privacyService = privacyService;
-        _brightnessService = brightnessService;
         _micService = micService;
         _bluetoothBatteryService = bluetoothBatteryService;
         _powerActionService = powerActionService;
-        _systemInfoService = systemInfoService;
+        _controlCenterService = controlCenterService;
+        _requestPopoverInvalidate = requestPopoverInvalidate;
     }
 
     public void Initialize(IModuleContext context)
@@ -79,10 +89,9 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
             _scrollStepPercent = Math.Clamp(step, 1, 20);
         }
 
-        _showBrightnessControl = ParseBool(context.Settings, "showBrightnessControl", true);
+        _showVolumePill = ParseBool(context.Settings, "showVolumePill", true);
+        _showBatteryPill = ParseBool(context.Settings, "showBatteryPill", true);
         _showBluetoothBattery = ParseBool(context.Settings, "showBluetoothBattery", true);
-        _showSystemDetails = ParseBool(context.Settings, "showSystemDetails", true);
-        _showPowerActions = ParseBool(context.Settings, "showPowerActions", true);
 
         _audioService.Changed += OnAudioChanged;
         _networkService.Changed += OnNetworkChanged;
@@ -94,31 +103,34 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
         }
     }
 
-    public IPopoverContent CreatePopoverContent() =>
-        new QuickControlsPopoverContent(
-            _audioService,
+    public IPopoverContent CreatePopoverContent()
+    {
+        if (string.Equals(_activePopoverTargetId, VolumePopoverId, StringComparison.Ordinal))
+        {
+            return new VolumeFlyoutPopoverContent(_audioService, _micService);
+        }
+
+        if (string.Equals(_activePopoverTargetId, BatteryPopoverId, StringComparison.Ordinal))
+        {
+            return new BatteryFlyoutPopoverContent(_batteryService, _controlCenterService);
+        }
+
+        return new QuickControlsPopoverContent(
+            _controlCenterService,
             _networkService,
             _batteryService,
-            _privacyService,
-            _brightnessService,
-            _micService,
             _bluetoothBatteryService,
             _powerActionService,
-            _systemInfoService,
-            _showBrightnessControl,
             _showBluetoothBattery,
-            _showSystemDetails,
-            _showPowerActions);
+            _requestPopoverInvalidate);
+    }
 
     public void OnSuspended()
     {
         // Event-driven services handle their own low-power/suspension posture.
     }
 
-    public void OnResumed()
-    {
-        _context?.RequestInvalidate();
-    }
+    public void OnResumed() => _context?.RequestInvalidate();
 
     public ModuleSize Measure(float maxWidth, float maxHeight, float dpiScale)
     {
@@ -128,16 +140,22 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
         MicSnapshot? mic = _micService?.Current;
         bool showPrivacy = privacy.IsMicrophoneInUse || privacy.IsCameraInUse;
         bool showMutedMic = mic is { IsAvailable: true, IsMuted: true };
+        bool showBat = _showBatteryPill && battery.HasBattery;
 
-        float width = IconSizeDip + IconGapDip + IconSizeDip;
+        float width = IconSizeDip; // Control center / network icon
+        if (_showVolumePill)
+        {
+            width += IconSizeDip + (DividerPadDip * 2f) + 1f;
+        }
+
         if (showMutedMic)
         {
             width += IconGapDip + (IconSizeDip - 2f);
         }
 
-        if (battery.HasBattery)
+        if (showBat)
         {
-            width += IconGapDip + (IconSizeDip + 4f);
+            width += (DividerPadDip * 2f) + 1f + (IconSizeDip + 4f);
         }
 
         if (showPrivacy)
@@ -157,13 +175,23 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
         float midY = bounds.Y + (bounds.Height * 0.5f);
         float iconPx = IconSizeDip * dpi;
         float gapPx = IconGapDip * dpi;
+        float divPadPx = DividerPadDip * dpi;
         float x = bounds.X;
 
-        // 1. Audio / Volume icon (saves generous hit rect for wheel adjustment)
-        AudioSnapshot audio = _audioService.Current;
-        _volumeHitBoundsPx = new RectF(x - (4f * dpi), bounds.Y, iconPx + (8f * dpi), bounds.Height);
-        DrawVolumeIcon(context, x, midY, iconPx, audio, tokens);
-        x += iconPx + gapPx;
+        // 1. Standalone Volume control pill (wheel scroll + click opens standalone Volume flyout)
+        if (_showVolumePill)
+        {
+            AudioSnapshot audio = _audioService.Current;
+            _volumeHitBoundsPx = new RectF(x - (4f * dpi), bounds.Y, iconPx + divPadPx + (4f * dpi), bounds.Height);
+            DrawVolumeIcon(context, x, midY, iconPx, audio, tokens);
+            x += iconPx + divPadPx;
+            DrawSubtleDivider(context, x, midY, tokens);
+            x += (1f * dpi) + divPadPx;
+        }
+        else
+        {
+            _volumeHitBoundsPx = RectF.Empty;
+        }
 
         // 2. Subtle muted microphone indicator when capture endpoint is muted
         MicSnapshot? mic = _micService?.Current;
@@ -174,33 +202,42 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
             x += micW + gapPx;
         }
 
-        // 3. Network icon
+        // 3. Control Center / Network trigger icon (opens 3×2 tile grid)
         NetworkSnapshot network = _networkService.Current;
         DrawNetworkIcon(context, x, midY, iconPx, network, tokens);
-        x += iconPx + gapPx;
+        x += iconPx;
 
-        // 4. Battery icon (auto-hidden when HasBattery == false)
-        BatterySnapshot battery = _batteryService.Current;
-        if (battery.HasBattery)
-        {
-            float batW = (IconSizeDip + 4f) * dpi;
-            DrawBatteryIcon(context, x, midY, batW, iconPx * 0.72f, battery, tokens);
-            x += batW + gapPx;
-        }
-
-        // 5. Privacy Dot (shown only when mic or camera is actively in use)
+        // 4. Privacy Dot (shown only when mic or camera is actively in use)
         PrivacySnapshot privacy = _privacyService.Current;
         if (privacy.IsMicrophoneInUse || privacy.IsCameraInUse)
         {
+            x += gapPx;
             float dotR = (PrivacyDotDip * 0.5f) * dpi;
             string dotHex = privacy.IsCameraInUse ? tokens.AlertCriticalHex : tokens.AlertWarningHex;
             context.DrawCircle(x + dotR, midY, dotR, dotHex, 1f);
+            x += dotR * 2f;
+        }
+
+        // 5. Standalone Battery pill (auto-hidden when HasBattery == false; click opens standalone Battery flyout)
+        BatterySnapshot battery = _batteryService.Current;
+        if (_showBatteryPill && battery.HasBattery)
+        {
+            x += divPadPx;
+            DrawSubtleDivider(context, x, midY, tokens);
+            x += (1f * dpi) + divPadPx;
+            float batW = (IconSizeDip + 4f) * dpi;
+            _batteryHitBoundsPx = new RectF(x - (4f * dpi), bounds.Y, batW + (8f * dpi), bounds.Height);
+            DrawBatteryIcon(context, x, midY, batW, iconPx * 0.72f, battery, tokens);
+        }
+        else
+        {
+            _batteryHitBoundsPx = RectF.Empty;
         }
     }
 
     public PointerResult OnPointerEvent(PointerInput input)
     {
-        if (input.Kind == PointerEventKind.Wheel)
+        if (input.Kind == PointerEventKind.Wheel && _showVolumePill)
         {
             bool overVolume = !_volumeHitBoundsPx.IsEmpty
                 && input.X >= _volumeHitBoundsPx.X
@@ -221,10 +258,29 @@ public sealed class SystemStatusModule : IRunicModule, IPopoverModule
 
         if (input.Kind == PointerEventKind.Down && input.Button == 0)
         {
+            if (!_volumeHitBoundsPx.IsEmpty && input.X >= _volumeHitBoundsPx.X && input.X <= _volumeHitBoundsPx.Right)
+            {
+                _activePopoverTargetId = VolumePopoverId;
+            }
+            else if (!_batteryHitBoundsPx.IsEmpty && input.X >= _batteryHitBoundsPx.X && input.X <= _batteryHitBoundsPx.Right)
+            {
+                _activePopoverTargetId = BatteryPopoverId;
+            }
+            else
+            {
+                _activePopoverTargetId = ControlCenterPopoverId;
+            }
+
             return new PointerResult(Handled: true, RequestRepaint: false, RequestFocus: false);
         }
 
         return default;
+    }
+
+    private static void DrawSubtleDivider(IRenderContext context, float x, float midY, ThemeTokens tokens)
+    {
+        float dpi = context.DpiScale;
+        context.DrawLine(x, midY - (6f * dpi), x, midY + (6f * dpi), Math.Max(1f, dpi), tokens.BorderColorHex, 0.24f);
     }
 
     private static void DrawMutedMicIcon(IRenderContext context, float x, float midY, float widthPx, float heightPx, ThemeTokens tokens)

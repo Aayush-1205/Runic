@@ -483,6 +483,9 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                         DefaultSort = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.FileShelf.DefaultSort)
                             ? "DateAdded"
                             : cfg.Modules.Settings!.FileShelf.DefaultSort.Trim(),
+                        DefaultFilter = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.FileShelf.DefaultFilter)
+                            ? "All"
+                            : cfg.Modules.Settings!.FileShelf.DefaultFilter.Trim(),
                     },
                     Stats = (cfg.Modules.Settings?.Stats ?? new StatsSettings()) with
                     {
@@ -532,10 +535,13 @@ public sealed class RunicConfigService : IConfigService, IDisposable
                     },
                     Notifications = (cfg.Modules.Settings?.Notifications ?? new NotificationsSettings()) with
                     {
-                        MaxItems = Math.Clamp(cfg.Modules.Settings?.Notifications.MaxItems ?? 40, 10, 200),
+                        MaxItems = Math.Clamp(cfg.Modules.Settings?.Notifications.MaxItems ?? 50, 10, 200),
                     },
                     WebDrawer = (cfg.Modules.Settings?.WebDrawer ?? new WebDrawerSettings()) with
                     {
+                        TintMode = string.IsNullOrWhiteSpace(cfg.Modules.Settings?.WebDrawer.TintMode)
+                            ? "Auto"
+                            : cfg.Modules.Settings!.WebDrawer.TintMode.Trim(),
                         Bookmarks = SanitizeBookmarks(cfg.Modules.Settings?.WebDrawer.Bookmarks),
                     },
                     Launcher = (cfg.Modules.Settings?.Launcher ?? new LauncherSettings()) with
@@ -595,7 +601,8 @@ public sealed class RunicConfigService : IConfigService, IDisposable
             string id = string.IsNullOrWhiteSpace(b.Id) ? string.Create(CultureInfo.InvariantCulture, $"bm.{i}") : b.Id.Trim();
             string title = string.IsNullOrWhiteSpace(b.Title) ? b.Url.Trim() : b.Title.Trim();
             string category = string.IsNullOrWhiteSpace(b.Category) ? "General" : b.Category.Trim();
-            result.Add(new BookmarkConfig { Id = id, Title = title, Url = b.Url.Trim(), Category = category });
+            string? colorHex = string.IsNullOrWhiteSpace(b.ColorHex) ? null : b.ColorHex.Trim();
+            result.Add(new BookmarkConfig { Id = id, Title = title, Url = b.Url.Trim(), Category = category, ColorHex = colorHex });
         }
 
         return result.Count > 0 ? result : [.. new WebDrawerSettings().Bookmarks];

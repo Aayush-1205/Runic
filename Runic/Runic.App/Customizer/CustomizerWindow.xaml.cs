@@ -492,7 +492,11 @@ public sealed partial class CustomizerWindow : Window
                 "runic.media" => "Now Playing",
                 "runic.system" => "84% · Wi-Fi",
                 "runic.weather" => "19°C",
-                "runic.stats" => "CPU 12%",
+                "runic.cpu" => "13%",
+                "runic.ram" => "64%",
+                "runic.gpu" => "15%",
+                "runic.traffic" => "↓2.4M ↑420K",
+                "runic.stats" => "CPU 13%",
                 "runic.timer" => "25:00",
                 _ => desc.DisplayName,
             };

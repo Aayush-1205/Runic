@@ -18,7 +18,28 @@ public sealed record SystemStatsSnapshot(
     float? GpuPercent,
     float? CpuTempCelsius,
     float? GpuTempCelsius,
-    DateTimeOffset SampledAtUtc)
+    DateTimeOffset SampledAtUtc,
+    float CpuFreqMhz = 0f,
+    float CpuMaxFreqMhz = 0f,
+    int PhysicalCores = 0,
+    int LogicalCores = 0,
+    float RamCachedGb = 0f,
+    float RamAvailableGb = 0f,
+    float SwapUsedGb = 0f,
+    float SwapTotalGb = 0f,
+    float? GpuVramUsedGb = null,
+    float? GpuVramTotalGb = null,
+    float? GpuSharedUsedGb = null,
+    float? GpuSharedTotalGb = null,
+    string NetworkInterfaceName = "Auto",
+    bool IsInternetConnected = true,
+    ulong SessionRxBytes = 0,
+    ulong SessionTxBytes = 0,
+    double SessionDurationSeconds = 0,
+    ulong TodayRxBytes = 0,
+    ulong TodayTxBytes = 0,
+    ulong AllTimeRxBytes = 0,
+    ulong AllTimeTxBytes = 0)
 {
     public static readonly SystemStatsSnapshot Empty = new(
         0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, null, null, null, DateTimeOffset.MinValue);
@@ -29,6 +50,7 @@ public interface ISystemStatsService : IDisposable
     SystemStatsSnapshot Current { get; }
     IReadOnlyList<float> CpuHistory { get; }
     IReadOnlyList<float> RamHistory { get; }
+    IReadOnlyList<float> GpuHistory => [];
     IReadOnlyList<float> NetDownHistory { get; }
     IReadOnlyList<float> NetUpHistory { get; }
     int SampleIntervalMs { get; set; }
@@ -37,6 +59,7 @@ public interface ISystemStatsService : IDisposable
     void Start();
     void SetSuspended(bool suspended);
     void SampleNow();
+    void ResetTrafficTotals() { }
 }
 
 // ---------------------------------------------------------------------------
@@ -132,25 +155,41 @@ public enum AiAgentStatusKind
     Error = 4,
 }
 
+public sealed record AiAgentTaskEntry(
+    string Id,
+    string Title,
+    string ActionText,
+    string WorkspaceFolder,
+    string ToolName,
+    AiAgentStatusKind Status,
+    DateTimeOffset StartedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
 public sealed record AiAgentStatusSnapshot(
     AiAgentStatusKind Status,
     string Label,
     string Detail,
     string SourceName,
-    DateTimeOffset UpdatedAtUtc)
+    DateTimeOffset UpdatedAtUtc,
+    IReadOnlyList<AiAgentTaskEntry>? Tasks = null)
 {
     public static readonly AiAgentStatusSnapshot Idle = new(
-        AiAgentStatusKind.Idle, "Idle", "No active agent task", string.Empty, DateTimeOffset.MinValue);
+        AiAgentStatusKind.Idle, "Idle", "No active agent task", string.Empty, DateTimeOffset.MinValue, []);
+
+    public IReadOnlyList<AiAgentTaskEntry> TaskItems => Tasks ?? [];
 }
 
 public interface IAiAgentStatusService : IDisposable
 {
     AiAgentStatusSnapshot Current { get; }
     string StatusFilePath { get; }
+    bool AutoDetectEnabled { get => true; set { } }
     event EventHandler<AiAgentStatusSnapshot>? Changed;
 
     void Start();
     void ConfigurePath(string? customFilePath);
+    void ClearCompleted() { }
+    void RefreshDetected() { }
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +200,11 @@ public sealed record LocalServerInfo(
     int Port,
     string Address,
     int ProcessId,
-    string ProcessName);
+    string ProcessName,
+    string RuntimeKind = "Generic",
+    int? HttpStatusCode = null,
+    string StatusLabel = "Listening",
+    string? ErrorDetail = null);
 
 public interface ILocalServerService : IDisposable
 {
@@ -208,7 +251,8 @@ public sealed record InboxNotification(
     AlertPriority Priority,
     string Source,
     DateTimeOffset CreatedAtUtc,
-    bool IsRead);
+    bool IsRead,
+    string? Details = null);
 
 public interface INotificationInboxService : IDisposable
 {
@@ -221,6 +265,7 @@ public interface INotificationInboxService : IDisposable
     void Start();
     void SetSuspended(bool suspended);
     void Add(string title, string? subtitle, AlertPriority priority, string source = "Runic");
+    void MarkRead(Guid id) { }
     void MarkAllRead();
     bool Dismiss(Guid id);
     bool Snooze(Guid id, TimeSpan duration);
@@ -235,7 +280,8 @@ public sealed record BookmarkEntry(
     string Id,
     string Title,
     string Url,
-    string Category);
+    string Category,
+    string? ColorHex = null);
 
 public interface IWebDrawerService
 {
@@ -244,6 +290,11 @@ public interface IWebDrawerService
     event Action<string?>? DrawerOpenRequested;
 
     void Configure(IReadOnlyList<BookmarkEntry> bookmarks);
+    void AddBookmark(BookmarkEntry entry) { }
+    void UpdateBookmark(BookmarkEntry entry) { }
+    void RemoveBookmark(string id) { }
+    string? GetFaviconPath(string url) => null;
+    string? GetFaviconTintHex(string url) => null;
     bool OpenUrl(string url, out string? errorMessage);
     void RequestOpenDrawer(string? url = null);
 }

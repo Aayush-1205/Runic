@@ -39,18 +39,16 @@ public sealed partial class CustomizerWindow
                 break;
 
             case "runic.system":
+                target.Children.Add(BuildToggleRow("Standalone Volume pill", "Keep Volume as its own bar pill and flyout outside Control Center.", s.System.ShowVolumePill,
+                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowVolumePill = on } } } })));
+                target.Children.Add(BuildToggleRow("Standalone Battery pill", "Keep Battery as its own bar pill and flyout outside Control Center.", s.System.ShowBatteryPill,
+                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowBatteryPill = on } } } })));
                 target.Children.Add(BuildSliderRow("Volume scroll step", s.System.VolumeScrollStepPercent, 1, 10, 1, "%", true,
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { VolumeScrollStepPercent = (int)Math.Round(v) } } } })));
                 target.Children.Add(BuildSliderRow("Low battery alert", s.System.LowBatteryAlertPercent, 5, 50, 5, "%", true,
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { LowBatteryAlertPercent = (int)Math.Round(v) } } } })));
-                target.Children.Add(BuildToggleRow("Show brightness slider", null, s.System.ShowBrightnessControl,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowBrightnessControl = on } } } })));
-                target.Children.Add(BuildToggleRow("Show Bluetooth battery", null, s.System.ShowBluetoothBattery,
+                target.Children.Add(BuildToggleRow("Show Bluetooth battery", "Show paired device battery % inside the Bluetooth sub-page.", s.System.ShowBluetoothBattery,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowBluetoothBattery = on } } } })));
-                target.Children.Add(BuildToggleRow("Show system details", null, s.System.ShowSystemDetails,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowSystemDetails = on } } } })));
-                target.Children.Add(BuildToggleRow("Show power actions", null, s.System.ShowPowerActions,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { System = c.Modules.Settings.System with { ShowPowerActions = on } } } })));
                 break;
 
             case "runic.media":
@@ -97,19 +95,44 @@ public sealed partial class CustomizerWindow
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { EnableHoverPreview = on } } } })));
                 target.Children.Add(BuildToggleRow("Show thumbnails", null, s.FileShelf.ShowThumbnails,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { ShowThumbnails = on } } } })));
+                target.Children.Add(BuildOptionChipsRow(
+                    hostTarget,
+                    "runic.fileshelf",
+                    "Default filter",
+                    ["All", "Images", "Docs", "Media", "Archives"],
+                    s.FileShelf.DefaultFilter,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { FileShelf = c.Modules.Settings.FileShelf with { DefaultFilter = val } } } })));
                 break;
 
             case "runic.stats":
                 target.Children.Add(BuildSliderRow("Sample interval", s.Stats.SampleIntervalMs, 1000, 5000, 250, " ms", true,
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { SampleIntervalMs = (int)Math.Round(v) } } } })));
-                target.Children.Add(BuildToggleRow("Show RAM", null, s.Stats.ShowRam,
+                target.Children.Add(BuildToggleRow("Show CPU tab & pill", null, s.Stats.ShowCpu,
+                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowCpu = on } } } })));
+                target.Children.Add(BuildToggleRow("Show RAM tab & pill", null, s.Stats.ShowRam,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowRam = on } } } })));
-                target.Children.Add(BuildToggleRow("Show disk", null, s.Stats.ShowDisk,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowDisk = on } } } })));
-                target.Children.Add(BuildToggleRow("Show network", null, s.Stats.ShowNetwork,
-                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowNetwork = on } } } })));
-                target.Children.Add(BuildToggleRow("Show GPU", null, s.Stats.ShowGpu,
+                target.Children.Add(BuildToggleRow("Show GPU tab & pill", null, s.Stats.ShowGpu,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowGpu = on } } } })));
+                target.Children.Add(BuildToggleRow("Show Traffic tab & pill", null, s.Stats.ShowNetwork,
+                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { ShowNetwork = on } } } })));
+                break;
+
+            case "runic.cpu":
+            case "runic.ram":
+            case "runic.gpu":
+            case "runic.traffic":
+                target.Children.Add(BuildSliderRow("Sample interval", s.Stats.SampleIntervalMs, 1000, 5000, 250, " ms", true,
+                    v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Stats = c.Modules.Settings.Stats with { SampleIntervalMs = (int)Math.Round(v) } } } })));
+                break;
+
+            case "runic.webdrawer":
+                target.Children.Add(BuildOptionChipsRow(
+                    hostTarget,
+                    "runic.webdrawer",
+                    "Card tint intensity",
+                    ["Auto", "Muted", "Vibrant"],
+                    s.WebDrawer.TintMode,
+                    val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { WebDrawer = c.Modules.Settings.WebDrawer with { TintMode = val } } } })));
                 break;
 
             case "runic.weather":
@@ -152,7 +175,7 @@ public sealed partial class CustomizerWindow
                 break;
 
             case "runic.notifications":
-                target.Children.Add(BuildSliderRow("Max inbox items", s.Notifications.MaxItems, 10, 200, 10, "", true,
+                target.Children.Add(BuildSliderRow("Max history items", s.Notifications.MaxItems, 10, 200, 10, "", true,
                     v => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Notifications = c.Modules.Settings.Notifications with { MaxItems = (int)Math.Round(v) } } } })));
                 target.Children.Add(BuildToggleRow("Show unread badge", null, s.Notifications.ShowUnreadBadge,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { Notifications = c.Modules.Settings.Notifications with { ShowUnreadBadge = on } } } })));
@@ -170,6 +193,8 @@ public sealed partial class CustomizerWindow
                     val => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { StatusFilePath = val } } } })));
                 target.Children.Add(BuildToggleRow("Show label", null, s.AiAgent.ShowLabel,
                     on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { ShowLabel = on } } } })));
+                target.Children.Add(BuildToggleRow("Auto-detect local IDEs & CLI agents", "Detects VS Code, Cursor, Windsurf, Claude Code, Gemini CLI, and Codex.", s.AiAgent.AutoDetect,
+                    on => _vm.UpdateDraft(c => c with { Modules = c.Modules with { Settings = c.Modules.Settings with { AiAgent = c.Modules.Settings.AiAgent with { AutoDetect = on } } } })));
                 break;
 
             case "debug.status":
@@ -243,6 +268,50 @@ public sealed partial class CustomizerWindow
         tb.TextChanged += (_, _) => onChanged(tb.Text);
         sp.Children.Add(tb);
         return sp;
+    }
+
+    private StackPanel BuildOptionChipsRow(
+        StackPanel hostTarget,
+        string runeId,
+        string label,
+        string[] options,
+        string selectedValue,
+        Action<string> onSelected)
+    {
+        StackPanel root = new() { Margin = new Thickness(0, 6, 0, 8) };
+        root.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            Margin = new Thickness(0, 0, 0, 6),
+        });
+
+        WrapPanel panel = new();
+        for (int i = 0; i < options.Length; i++)
+        {
+            string opt = options[i];
+            bool active = string.Equals(opt, selectedValue, StringComparison.OrdinalIgnoreCase);
+            Button btn = new()
+            {
+                Content = opt,
+                Style = (Style)FindResource(active ? "PrimaryButtonStyle" : "GhostButtonStyle"),
+                FontSize = 11,
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 5, 5),
+            };
+            btn.Click += (_, _) =>
+            {
+                onSelected(opt);
+                hostTarget.Children.Clear();
+                PopulateRuneSettingsPanel(hostTarget, runeId);
+            };
+            panel.Children.Add(btn);
+        }
+
+        root.Children.Add(panel);
+        return root;
     }
 
     private StackPanel BuildClockWorldClocksEditor(StackPanel hostTarget, IReadOnlyList<WorldClockPinConfig> currentPins)

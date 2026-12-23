@@ -40,6 +40,7 @@ public sealed record PopoverOpenRequest(
 public interface IPopoverHost : IDisposable
 {
     bool IsOpen { get; }
+    bool IsPinned => false;
     string? ActiveOwnerId { get; }
 
     event EventHandler<string?>? ActivePopoverChanged;
@@ -49,4 +50,5 @@ public interface IPopoverHost : IDisposable
     void Close(string? ownerId = null);
     void Invalidate();
     void RequestTemporaryFocus(bool enable);
+    void SetPinned(bool pinned) { }
 }

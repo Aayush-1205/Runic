@@ -1,19 +1,30 @@
+using System.IO;
+using System.Text.Json;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 
 namespace Runic.Platform.Win32.Services;
 
 /// <summary>
-/// In-memory unified notification inbox capturing Runic/PriorityAlertQueue alerts
-/// with unread badge count, Dismiss, Snooze (single-timer zero-idle), and Clear All.
+/// Persistent unified notification inbox capturing Runic/PriorityAlertQueue alerts
+/// with unread badge count, per-item MarkRead, Dismiss, Snooze (single-timer zero-idle),
+/// Clear All, and atomic JSON persistence capped cleanly (default 50 items).
 /// </summary>
 public sealed class NotificationInboxService : INotificationInboxService
 {
+    private const int DefaultMaxItems = 50;
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = false,
+    };
+
     private readonly Lock _gate = new();
     private readonly List<InboxNotification> _items = [];
     private readonly List<(InboxNotification Item, DateTimeOffset WakeAtUtc)> _snoozed = [];
     private readonly Timer _snoozeTimer;
-    private int _maxItems = 40;
+    private readonly string _storePath;
+    private int _maxItems = DefaultMaxItems;
     private bool _suspended;
     private bool _disposed;
 
@@ -73,6 +84,7 @@ public sealed class NotificationInboxService : INotificationInboxService
 
             if (snapshot is not null)
             {
+                SaveToDisk(snapshot);
                 Changed?.Invoke(this, snapshot);
             }
         }
@@ -83,12 +95,38 @@ public sealed class NotificationInboxService : INotificationInboxService
 
     public NotificationInboxService()
     {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        _storePath = Path.Combine(localAppData, "Runic", "notifications.json");
         _snoozeTimer = new Timer(_ => OnSnoozeTick(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     public void Start()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        IReadOnlyList<InboxNotification>? loaded = LoadFromDisk();
+        if (loaded is not null && loaded.Count > 0)
+        {
+            IReadOnlyList<InboxNotification> snapshot;
+            lock (_gate)
+            {
+                if (_items.Count > 0)
+                {
+                    return;
+                }
+
+                for (int i = 0; i < loaded.Count && _items.Count < _maxItems; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(loaded[i].Title))
+                    {
+                        _items.Add(loaded[i]);
+                    }
+                }
+
+                snapshot = [.. _items];
+            }
+
+            Changed?.Invoke(this, snapshot);
+        }
     }
 
     public void SetSuspended(bool suspended)
@@ -143,7 +181,31 @@ public sealed class NotificationInboxService : INotificationInboxService
             snapshot = [.. _items];
         }
 
+        SaveToDisk(snapshot);
         Changed?.Invoke(this, snapshot);
+    }
+
+    public void MarkRead(Guid id)
+    {
+        IReadOnlyList<InboxNotification>? snapshot = null;
+        lock (_gate)
+        {
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (_items[i].Id == id && !_items[i].IsRead)
+                {
+                    _items[i] = _items[i] with { IsRead = true };
+                    snapshot = [.. _items];
+                    break;
+                }
+            }
+        }
+
+        if (snapshot is not null)
+        {
+            SaveToDisk(snapshot);
+            Changed?.Invoke(this, snapshot);
+        }
     }
 
     public void MarkAllRead()
@@ -169,6 +231,7 @@ public sealed class NotificationInboxService : INotificationInboxService
 
         if (snapshot is not null)
         {
+            SaveToDisk(snapshot);
             Changed?.Invoke(this, snapshot);
         }
     }
@@ -186,6 +249,7 @@ public sealed class NotificationInboxService : INotificationInboxService
 
         if (snapshot is not null)
         {
+            SaveToDisk(snapshot);
             Changed?.Invoke(this, snapshot);
             return true;
         }
@@ -214,6 +278,7 @@ public sealed class NotificationInboxService : INotificationInboxService
 
         if (snapshot is not null)
         {
+            SaveToDisk(snapshot);
             Changed?.Invoke(this, snapshot);
             return true;
         }
@@ -237,6 +302,7 @@ public sealed class NotificationInboxService : INotificationInboxService
             snapshot = [];
         }
 
+        SaveToDisk(snapshot);
         Changed?.Invoke(this, snapshot);
     }
 
@@ -279,6 +345,7 @@ public sealed class NotificationInboxService : INotificationInboxService
 
         if (snapshot is not null)
         {
+            SaveToDisk(snapshot);
             Changed?.Invoke(this, snapshot);
         }
 
@@ -312,6 +379,45 @@ public sealed class NotificationInboxService : INotificationInboxService
         }
 
         _ = _snoozeTimer.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+
+    private IReadOnlyList<InboxNotification>? LoadFromDisk()
+    {
+        try
+        {
+            if (!File.Exists(_storePath))
+            {
+                return null;
+            }
+
+            string json = File.ReadAllText(_storePath);
+            return JsonSerializer.Deserialize<List<InboxNotification>>(json, JsonOptions);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private void SaveToDisk(IReadOnlyList<InboxNotification> items)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(_storePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                _ = Directory.CreateDirectory(dir);
+            }
+
+            string tempPath = _storePath + ".tmp";
+            string json = JsonSerializer.Serialize(items, JsonOptions);
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, _storePath, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Keep running cleanly in memory when disk persistence is blocked.
+        }
     }
 
     public void Dispose()

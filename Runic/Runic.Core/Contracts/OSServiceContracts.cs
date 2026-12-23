@@ -220,6 +220,15 @@ public enum FileShelfSortMode
     Type = 2,
 }
 
+public enum FileShelfFilterKind
+{
+    All = 0,
+    Images = 1,
+    Docs = 2,
+    Media = 3,
+    Archives = 4,
+}
+
 public sealed record FileShelfItem(
     string FullPath,
     string FileName,

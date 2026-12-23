@@ -37,10 +37,12 @@ public sealed class PopoverManager : IPopoverHost
     private RectI _anchorRectPx = RectI.Empty;
     private bool _isClosing;
     private bool _isOpen;
+    private bool _isPinned;
     private bool _needsPaint;
     private bool _disposed;
 
     public bool IsOpen => _isOpen;
+    public bool IsPinned => _isOpen && _isPinned;
     public string? ActiveOwnerId => _isOpen ? _activeOwnerId : null;
 
     public event EventHandler<string?>? ActivePopoverChanged;
@@ -94,6 +96,11 @@ public sealed class PopoverManager : IPopoverHost
             (_activeContent as IDisposable)?.Dispose();
         }
 
+        if (!string.Equals(_activeOwnerId, request.OwnerId, StringComparison.OrdinalIgnoreCase))
+        {
+            _isPinned = false;
+        }
+
         _activeOwnerId = request.OwnerId;
         _activeContent = request.Content;
         _activeMonitor = request.Monitor;
@@ -106,7 +113,7 @@ public sealed class PopoverManager : IPopoverHost
 
         bool takeFocus = request.RequestTemporaryFocus || request.Content.RequestTemporaryFocusOnOpen;
         _window!.SetVisibility(visible: true, allowFocus: takeFocus);
-        _window.SetOutsideClickHook(config.Popover.CloseOnOutsideClick, request.AnchorScreenRectPx);
+        _window.SetOutsideClickHook(!_isPinned && config.Popover.CloseOnOutsideClick, request.AnchorScreenRectPx);
 
         _activeContent.OnOpened();
         ActivePopoverChanged?.Invoke(this, _activeOwnerId);
@@ -382,6 +389,7 @@ public sealed class PopoverManager : IPopoverHost
 
         _isOpen = false;
         _isClosing = false;
+        _isPinned = false;
         _activeOwnerId = null;
         _activeContent = null;
         _activeMonitor = null;
@@ -396,9 +404,35 @@ public sealed class PopoverManager : IPopoverHost
         _logger.LogInformation("Popover closed for owner '{OwnerId}'.", closedOwner ?? "<none>");
     }
 
+    public void SetPinned(bool pinned)
+    {
+        if (_disposed || !_isOpen)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _ = _dispatcher.BeginInvoke(() => SetPinned(pinned));
+            return;
+        }
+
+        _isPinned = pinned;
+        _window?.SetOutsideClickHook(!pinned && _configService.Current.Popover.CloseOnOutsideClick, _anchorRectPx);
+        Invalidate();
+    }
+
     private void OnThemeChanged(object? sender, ThemeTokens tokens) => Invalidate();
 
-    private void OnWindowOutsideClicked() => Close();
+    private void OnWindowOutsideClicked()
+    {
+        if (_isPinned)
+        {
+            return;
+        }
+
+        Close();
+    }
 
     private void OnWindowEscapePressed() => Close();
 

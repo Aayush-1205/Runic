@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using Runic.Core.Contracts;
@@ -9,8 +10,9 @@ using Runic.Core.Contracts;
 namespace Runic.Platform.Win32.Services;
 
 /// <summary>
-/// On-demand TCP listener scanner using GetExtendedTcpTable (with IPGlobalProperties fallback)
-/// filtered to common/configured dev-server ports. Zero background polling.
+/// On-demand TCP listener scanner using GetExtendedTcpTable (with IPGlobalProperties fallback),
+/// runtime/framework classification, and lightweight HTTP status probing strictly during Refresh().
+/// Zero background polling.
 /// </summary>
 public sealed partial class Win32LocalServerService : ILocalServerService
 {
@@ -20,6 +22,7 @@ public sealed partial class Win32LocalServerService : ILocalServerService
 
     private readonly Lock _gate = new();
     private readonly HashSet<int> _portFilter = [.. DefaultPorts];
+    private readonly HttpClient _probeClient;
     private List<LocalServerInfo> _servers = [];
 
     public IReadOnlyList<LocalServerInfo> Servers
@@ -34,6 +37,20 @@ public sealed partial class Win32LocalServerService : ILocalServerService
     }
 
     public event EventHandler<IReadOnlyList<LocalServerInfo>>? Changed;
+
+    public Win32LocalServerService()
+    {
+        HttpClientHandler handler = new()
+        {
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = static (msg, _, _, errors) =>
+                errors == System.Net.Security.SslPolicyErrors.None || msg.RequestUri?.IsLoopback == true,
+        };
+        _probeClient = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromMilliseconds(600),
+        };
+    }
 
     public void ConfigurePorts(string portsCsv)
     {
@@ -85,22 +102,142 @@ public sealed partial class Win32LocalServerService : ILocalServerService
             ScanFallbackManaged(allowed, byPort);
         }
 
-        List<LocalServerInfo> result = new(byPort.Count);
+        List<LocalServerInfo> initial = new(byPort.Count);
         foreach (KeyValuePair<int, (string Address, int Pid)> kvp in byPort)
         {
             string procName = ResolveProcessName(kvp.Value.Pid);
-            result.Add(new LocalServerInfo(kvp.Key, kvp.Value.Address, kvp.Value.Pid, procName));
+            string runtime = ClassifyRuntime(procName, kvp.Key);
+            initial.Add(new LocalServerInfo(kvp.Key, kvp.Value.Address, kvp.Value.Pid, procName, runtime, null, "Listening"));
         }
 
-        result.Sort(static (a, b) => a.Port.CompareTo(b.Port));
+        initial.Sort(static (a, b) => a.Port.CompareTo(b.Port));
 
         lock (_gate)
         {
-            _servers = result;
+            _servers = initial;
         }
 
-        Changed?.Invoke(this, [.. result]);
-        return result;
+        Changed?.Invoke(this, [.. initial]);
+
+        // Run a fast one-shot HTTP probe asynchronously so the UI renders immediately without blocking.
+        if (initial.Count > 0)
+        {
+            _ = Task.Run(() => ProbeAllAsync(initial));
+        }
+
+        return initial;
+    }
+
+    private async Task ProbeAllAsync(List<LocalServerInfo> targets)
+    {
+        Task<LocalServerInfo>[] tasks = new Task<LocalServerInfo>[targets.Count];
+        for (int i = 0; i < targets.Count; i++)
+        {
+            tasks[i] = ProbeSingleAsync(targets[i]);
+        }
+
+        LocalServerInfo[] probed = await Task.WhenAll(tasks).ConfigureAwait(false);
+        List<LocalServerInfo> next = [.. probed];
+
+        bool matchesCurrent;
+        lock (_gate)
+        {
+            matchesCurrent = _servers.Count == next.Count;
+            if (matchesCurrent)
+            {
+                for (int i = 0; i < next.Count; i++)
+                {
+                    if (_servers[i].Port != next[i].Port || _servers[i].ProcessId != next[i].ProcessId)
+                    {
+                        matchesCurrent = false;
+                        break;
+                    }
+                }
+            }
+
+            if (matchesCurrent)
+            {
+                _servers = next;
+            }
+        }
+
+        if (matchesCurrent)
+        {
+            Changed?.Invoke(this, [.. next]);
+        }
+    }
+
+    private async Task<LocalServerInfo> ProbeSingleAsync(LocalServerInfo server)
+    {
+        string scheme = server.Port is 443 or 8443 ? "https" : "http";
+        string url = string.Create(CultureInfo.InvariantCulture, $"{scheme}://127.0.0.1:{server.Port}/");
+        try
+        {
+            using HttpRequestMessage headReq = new(HttpMethod.Head, url);
+            using HttpResponseMessage headRes = await _probeClient.SendAsync(headReq, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            int code = (int)headRes.StatusCode;
+            if (headRes.StatusCode == HttpStatusCode.MethodNotAllowed)
+            {
+                using HttpRequestMessage getReq = new(HttpMethod.Get, url);
+                using HttpResponseMessage getRes = await _probeClient.SendAsync(getReq, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                code = (int)getRes.StatusCode;
+            }
+
+            string label = string.Create(CultureInfo.InvariantCulture, $"HTTP {code}");
+            string? errDetail = code >= 500 ? string.Create(CultureInfo.InvariantCulture, $"Server error {code}") : null;
+            return server with { HttpStatusCode = code, StatusLabel = label, ErrorDetail = errDetail };
+        }
+        catch (HttpRequestException ex)
+        {
+            return server with { HttpStatusCode = null, StatusLabel = "Listening", ErrorDetail = ex.Message };
+        }
+        catch (TaskCanceledException)
+        {
+            return server with { HttpStatusCode = null, StatusLabel = "Listening", ErrorDetail = null };
+        }
+    }
+
+    private static string ClassifyRuntime(string processName, int port)
+    {
+        string lower = processName.ToLowerInvariant();
+        if (lower.Contains("node", StringComparison.Ordinal)
+            || lower.Contains("vite", StringComparison.Ordinal)
+            || lower.Contains("bun", StringComparison.Ordinal)
+            || lower.Contains("deno", StringComparison.Ordinal))
+        {
+            return "Node";
+        }
+
+        if (lower.Contains("dotnet", StringComparison.Ordinal)
+            || lower.Contains("iisexpress", StringComparison.Ordinal)
+            || lower.Contains("kestrel", StringComparison.Ordinal))
+        {
+            return ".NET";
+        }
+
+        if (lower.Contains("python", StringComparison.Ordinal)
+            || lower.Contains("uvicorn", StringComparison.Ordinal)
+            || lower.Contains("gunicorn", StringComparison.Ordinal)
+            || lower.Contains("flask", StringComparison.Ordinal))
+        {
+            return "Python";
+        }
+
+        if (lower.Contains("docker", StringComparison.Ordinal)
+            || lower.Contains("wslrelay", StringComparison.Ordinal)
+            || lower.Contains("com.docker", StringComparison.Ordinal))
+        {
+            return "Docker";
+        }
+
+        if (lower.Equals("go", StringComparison.Ordinal)
+            || lower.Contains("air", StringComparison.Ordinal)
+            || lower.Contains("hugo", StringComparison.Ordinal))
+        {
+            return "Go";
+        }
+
+        return port is 3000 or 3001 or 4200 or 5173 or 5174 ? "Node" : "Generic";
     }
 
     public bool OpenInBrowser(int port, out string? errorMessage)
@@ -114,7 +251,8 @@ public sealed partial class Win32LocalServerService : ILocalServerService
 
         try
         {
-            string url = string.Create(CultureInfo.InvariantCulture, $"http://localhost:{port}");
+            string scheme = port is 443 or 8443 ? "https" : "http";
+            string url = string.Create(CultureInfo.InvariantCulture, $"{scheme}://localhost:{port}");
             _ = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             return true;
         }
@@ -246,7 +384,7 @@ public sealed partial class Win32LocalServerService : ILocalServerService
 
     public void Dispose()
     {
-        // On-demand scanner; nothing to dispose.
+        _probeClient.Dispose();
     }
 
     [StructLayout(LayoutKind.Sequential)]

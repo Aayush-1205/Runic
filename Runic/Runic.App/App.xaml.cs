@@ -142,6 +142,7 @@ public partial class App : Application
         services.AddSingleton<IBluetoothBatteryService, Win32BluetoothBatteryService>();
         services.AddSingleton<IPowerActionService, Win32PowerActionService>();
         services.AddSingleton<ISystemInfoService, Win32SystemInfoService>();
+        services.AddSingleton<IControlCenterService, Win32ControlCenterService>();
         services.AddSingleton<IAudioEffectsService, ManagedAudioEffectsStub>();
         services.AddSingleton<ILyricsService, Win32LyricsService>();
         services.AddSingleton<IWallpaperAccentService>(_ =>

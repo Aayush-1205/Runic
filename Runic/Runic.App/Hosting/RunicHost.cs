@@ -23,6 +23,7 @@ using Runic.Modules.NotesModule;
 using Runic.Modules.NotificationsModule;
 using Runic.Modules.ServersModule;
 using Runic.Modules.StatsModule;
+using Runic.Modules.SystemModule;
 using Runic.Modules.TasksModule;
 using Runic.Modules.WeatherModule;
 using Runic.Platform.Win32.Hooks;
@@ -66,6 +67,7 @@ public sealed class RunicHost : IDisposable
     private readonly IBluetoothBatteryService _bluetoothBatteryService;
     private readonly IPowerActionService _powerActionService;
     private readonly ISystemInfoService _systemInfoService;
+    private readonly IControlCenterService _controlCenterService;
     private readonly IAudioEffectsService _audioEffectsService;
     private readonly ILyricsService _lyricsService;
     private readonly IWallpaperAccentService _wallpaperAccentService;
@@ -119,6 +121,7 @@ public sealed class RunicHost : IDisposable
         IBluetoothBatteryService bluetoothBatteryService,
         IPowerActionService powerActionService,
         ISystemInfoService systemInfoService,
+        IControlCenterService controlCenterService,
         IAudioEffectsService audioEffectsService,
         ILyricsService lyricsService,
         IWallpaperAccentService wallpaperAccentService,
@@ -164,6 +167,7 @@ public sealed class RunicHost : IDisposable
         _bluetoothBatteryService = bluetoothBatteryService;
         _powerActionService = powerActionService;
         _systemInfoService = systemInfoService;
+        _controlCenterService = controlCenterService;
         _audioEffectsService = audioEffectsService;
         _lyricsService = lyricsService;
         _wallpaperAccentService = wallpaperAccentService;
@@ -229,6 +233,7 @@ public sealed class RunicHost : IDisposable
         _micService.HotkeyToggled += OnMicHotkeyToggled;
         _bluetoothBatteryService.Changed += OnBluetoothBatteryChanged;
         _bluetoothBatteryService.DeviceAlert += OnBluetoothDeviceAlert;
+        _controlCenterService.Changed += OnControlCenterChanged;
         _audioEffectsService.Changed += OnAudioEffectsChanged;
 
         _alertQueue.ActiveAlertChanged += OnActiveAlertChangedForInbox;
@@ -241,7 +246,13 @@ public sealed class RunicHost : IDisposable
         _localServerService.Changed += OnLocalServersChanged;
         _notificationInboxService.Changed += OnInboxChanged;
         _notificationInboxService.SnoozeExpired += OnInboxSnoozeExpired;
+        _statsService.Changed += OnStatsChanged;
+        _webDrawerService.Changed += OnWebDrawerBookmarksChanged;
         _webDrawerService.DrawerOpenRequested += OnWebDrawerOpenRequested;
+        if (_webDrawerService is Platform.Win32.Services.Win32WebDrawerService win32WebDrawer)
+        {
+            win32WebDrawer.SetTintExtractor(Rendering.Painting.WallpaperAccentExtractor.ExtractFromBytes);
+        }
         _appLauncherService.ActivePresetChanged += OnLauncherPresetChanged;
 
         _batteryService.Start();
@@ -257,6 +268,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.DebugModuleClicked += OnDebugModuleClicked;
         _overlayManager.PopoverModuleRequested += OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested += OnMediaPopoverInvalidateRequested;
+        _overlayManager.SystemPopoverInvalidateRequested += OnSystemPopoverInvalidateRequested;
         _overlayManager.FileShelfPopoverInvalidateRequested += OnFileShelfPopoverInvalidateRequested;
         _overlayManager.ClockPopoverInvalidateRequested += OnClockPopoverInvalidateRequested;
         _overlayManager.ClipboardPopoverInvalidateRequested += OnClipboardPopoverInvalidateRequested;
@@ -264,10 +276,15 @@ public sealed class RunicHost : IDisposable
         _overlayManager.ClockPreferencesChanged += OnClockPreferencesChanged;
         _overlayManager.WorldClocksChanged += OnWorldClocksChanged;
         _overlayManager.RequestCloseActivePopover += OnRequestCloseActivePopover;
+        _overlayManager.IsPopoverPinnedProvider = () => _popoverManager.IsPinned;
+        _overlayManager.PopoverPinRequested += OnPopoverPinRequested;
+        _overlayManager.WebDrawerBookmarksPersisted += OnWebDrawerBookmarksPersisted;
+        _overlayManager.CopyTextRequested += OnCopyTextRequested;
         _overlayManager.OpenUrlRequested += OnOpenUrlRequested;
         _overlayManager.FileShelfOpenRequested += OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested += OnFileShelfRevealRequested;
         _overlayManager.FileShelfAddFileRequested += OnFileShelfAddFileRequested;
+        _overlayManager.FileShelfAddFolderRequested += OnFileShelfAddFolderRequested;
         _overlayManager.BeginTextDragRequested += OnBeginTextDragRequested;
         _overlayManager.BeginFileDragRequested += OnBeginFileDragRequested;
         _overlayManager.FileShelfPeekRequested += OnFileShelfPeekRequested;
@@ -317,10 +334,10 @@ public sealed class RunicHost : IDisposable
         InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, MediaPopoverOwnerId);
 
     private void OnAudioChanged(object? sender, AudioSnapshot snapshot) =>
-        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
+        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId, SystemStatusModule.VolumePopoverId);
 
     private void OnBatteryChanged(object? sender, BatterySnapshot snapshot) =>
-        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
+        InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId, SystemStatusModule.BatteryPopoverId);
 
     private void OnNetworkChanged(object? sender, NetworkSnapshot snapshot) =>
         InvalidatePopoverIfOpen(SnapshotPopoverOwnerId, SystemPopoverOwnerId);
@@ -338,10 +355,13 @@ public sealed class RunicHost : IDisposable
         InvalidatePopoverIfOpen(SystemPopoverOwnerId);
 
     private void OnMicChanged(object? sender, MicSnapshot snapshot) =>
-        InvalidatePopoverIfOpen(SystemPopoverOwnerId, MediaPopoverOwnerId);
+        InvalidatePopoverIfOpen(SystemPopoverOwnerId, SystemStatusModule.VolumePopoverId, MediaPopoverOwnerId);
 
     private void OnBluetoothBatteryChanged(object? sender, BluetoothBatterySnapshot snapshot) =>
         InvalidatePopoverIfOpen(SystemPopoverOwnerId);
+
+    private void OnControlCenterChanged(object? sender, ControlCenterSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(SystemPopoverOwnerId, SystemStatusModule.BatteryPopoverId);
 
     private void OnAudioEffectsChanged(object? sender, AudioEffectsSnapshot snapshot) =>
         InvalidatePopoverIfOpen(MediaPopoverOwnerId);
@@ -354,6 +374,77 @@ public sealed class RunicHost : IDisposable
 
     private void OnNotesChanged(object? sender, string content) =>
         InvalidatePopoverIfOpen(NotesModule.PopoverId);
+
+    private void OnStatsChanged(object? sender, SystemStatsSnapshot snapshot) =>
+        InvalidatePopoverIfOpen(
+            StatsModule.PopoverId,
+            CpuModule.PopoverId,
+            RamModule.PopoverId,
+            GpuModule.PopoverId,
+            TrafficModule.PopoverId);
+
+    private void OnWebDrawerBookmarksChanged(object? sender, IReadOnlyList<BookmarkEntry> bookmarks) =>
+        InvalidatePopoverIfOpen(WebDrawerModule.PopoverId);
+
+    private void OnPopoverPinRequested(bool pinned) => _popoverManager.SetPinned(pinned);
+
+    private void OnCopyTextRequested(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                Clipboard.SetText(text);
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                // Transient clipboard lock by another process.
+            }
+        });
+    }
+
+    private void OnWebDrawerBookmarksPersisted(IReadOnlyList<BookmarkEntry> entries)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        List<Config.Schema.BookmarkConfig> cfgList = new(entries.Count);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            BookmarkEntry b = entries[i];
+            cfgList.Add(new Config.Schema.BookmarkConfig
+            {
+                Id = b.Id,
+                Title = b.Title,
+                Url = b.Url,
+                Category = b.Category,
+                ColorHex = b.ColorHex,
+            });
+        }
+
+        Config.Schema.RunicConfig current = _configService.Current;
+        Config.Schema.RunicConfig next = current with
+        {
+            Modules = current.Modules with
+            {
+                Settings = current.Modules.Settings with
+                {
+                    WebDrawer = current.Modules.Settings.WebDrawer with
+                    {
+                        Bookmarks = cfgList,
+                    },
+                },
+            },
+        };
+        _ = PersistClockConfigAsync(next);
+    }
 
     private void OnAiAgentStatusChanged(object? sender, AiAgentStatusSnapshot snapshot) =>
         InvalidatePopoverIfOpen(AiAgentModule.PopoverId);
@@ -534,6 +625,9 @@ public sealed class RunicHost : IDisposable
 
     private void OnMediaPopoverInvalidateRequested() =>
         InvalidatePopoverIfOpen(MediaPopoverOwnerId);
+
+    private void OnSystemPopoverInvalidateRequested() =>
+        InvalidatePopoverIfOpen(SystemPopoverOwnerId, SystemStatusModule.VolumePopoverId, SystemStatusModule.BatteryPopoverId);
 
     private void OnFileShelfPopoverInvalidateRequested() =>
         InvalidatePopoverIfOpen(FileShelfModule.PopoverId);
@@ -874,6 +968,29 @@ public sealed class RunicHost : IDisposable
         });
     }
 
+    private void OnFileShelfAddFolderRequested()
+    {
+        _ = _application.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            OpenFolderDialog dialog = new()
+            {
+                Title = "Add folder to Runic File Shelf",
+                Multiselect = true,
+            };
+
+            if (dialog.ShowDialog() == true && dialog.FolderNames.Length > 0)
+            {
+                int added = _fileShelfService.AddPaths(dialog.FolderNames);
+                _logger.LogInformation("Added {Count} folder(s) to File Shelf via folder dialog.", added);
+            }
+        });
+    }
+
     private void SyncPhase9ServiceSettings()
     {
         Config.Schema.RunicConfig cfg = _configService.Current;
@@ -902,7 +1019,7 @@ public sealed class RunicHost : IDisposable
             || _lifecycleWatcher.PowerState.IsSystemSuspended;
 
         _statsService.SampleIntervalMs = cfg.Modules.Settings.Stats.SampleIntervalMs;
-        _statsService.SetSuspended(globallySuspended || !IsModuleActive(cfg, StatsModule.ModuleId));
+        _statsService.SetSuspended(globallySuspended || !IsAnyTelemetryModuleActive(cfg));
 
         Config.Schema.WeatherSettings weather = cfg.Modules.Settings.Weather;
         _weatherService.Configure(weather.LocationName, weather.Latitude, weather.Longitude, weather.UseCelsius, weather.RefreshMinutes);
@@ -910,6 +1027,7 @@ public sealed class RunicHost : IDisposable
 
         _notesService.MaxLength = cfg.Modules.Settings.Notes.MaxLength;
 
+        _aiAgentStatusService.AutoDetectEnabled = cfg.Modules.Settings.AiAgent.AutoDetect;
         _aiAgentStatusService.ConfigurePath(cfg.Modules.Settings.AiAgent.StatusFilePath);
         _localServerService.ConfigurePorts(cfg.Modules.Settings.Servers.PortsCsv);
         _captureController.ConfigureHotkey(cfg.Modules.Settings.Capture.RecordHotkey);
@@ -930,7 +1048,7 @@ public sealed class RunicHost : IDisposable
         for (int i = 0; i < cfgBookmarks.Count; i++)
         {
             Config.Schema.BookmarkConfig b = cfgBookmarks[i];
-            bookmarks.Add(new BookmarkEntry(b.Id, b.Title, b.Url, b.Category));
+            bookmarks.Add(new BookmarkEntry(b.Id, b.Title, b.Url, b.Category, b.ColorHex));
         }
 
         _webDrawerService.Configure(bookmarks);
@@ -952,6 +1070,13 @@ public sealed class RunicHost : IDisposable
 
         _appLauncherService.Configure(launcherPresets, cfg.Modules.Settings.Launcher.ActivePresetId);
     }
+
+    private static bool IsAnyTelemetryModuleActive(Config.Schema.RunicConfig cfg) =>
+        IsModuleActive(cfg, StatsModule.ModuleId)
+        || IsModuleActive(cfg, CpuModule.ModuleId)
+        || IsModuleActive(cfg, RamModule.ModuleId)
+        || IsModuleActive(cfg, GpuModule.ModuleId)
+        || IsModuleActive(cfg, TrafficModule.ModuleId);
 
     private static bool IsModuleActive(Config.Schema.RunicConfig cfg, string moduleId)
     {
@@ -1080,7 +1205,7 @@ public sealed class RunicHost : IDisposable
         bool suspended = state.IsSessionLocked || state.IsSystemSuspended;
         Config.Schema.RunicConfig cfg = _configService.Current;
         _bluetoothBatteryService.SetSuspended(suspended);
-        _statsService.SetSuspended(suspended || _isPaused || !IsModuleActive(cfg, StatsModule.ModuleId));
+        _statsService.SetSuspended(suspended || _isPaused || !IsAnyTelemetryModuleActive(cfg));
         _weatherService.SetSuspended(suspended || _isPaused || !IsModuleActive(cfg, WeatherModule.ModuleId));
         _notificationInboxService.SetSuspended(suspended || _isPaused);
         _overlayManager.SetPowerState(state);
@@ -1267,7 +1392,7 @@ public sealed class RunicHost : IDisposable
         Config.Schema.RunicConfig cfg = _configService.Current;
         bool powerSuspended = _lifecycleWatcher.PowerState.IsSessionLocked || _lifecycleWatcher.PowerState.IsSystemSuspended;
         _bluetoothBatteryService.SetSuspended(_isPaused);
-        _statsService.SetSuspended(_isPaused || powerSuspended || !IsModuleActive(cfg, StatsModule.ModuleId));
+        _statsService.SetSuspended(_isPaused || powerSuspended || !IsAnyTelemetryModuleActive(cfg));
         _weatherService.SetSuspended(_isPaused || powerSuspended || !IsModuleActive(cfg, WeatherModule.ModuleId));
         _notificationInboxService.SetSuspended(_isPaused || powerSuspended);
         _overlayManager.SetPaused(_isPaused);
@@ -1382,6 +1507,7 @@ public sealed class RunicHost : IDisposable
         _overlayManager.DebugModuleClicked -= OnDebugModuleClicked;
         _overlayManager.PopoverModuleRequested -= OnPopoverModuleRequested;
         _overlayManager.MediaPopoverInvalidateRequested -= OnMediaPopoverInvalidateRequested;
+        _overlayManager.SystemPopoverInvalidateRequested -= OnSystemPopoverInvalidateRequested;
         _overlayManager.FileShelfPopoverInvalidateRequested -= OnFileShelfPopoverInvalidateRequested;
         _overlayManager.ClockPopoverInvalidateRequested -= OnClockPopoverInvalidateRequested;
         _overlayManager.ClipboardPopoverInvalidateRequested -= OnClipboardPopoverInvalidateRequested;
@@ -1389,10 +1515,14 @@ public sealed class RunicHost : IDisposable
         _overlayManager.ClockPreferencesChanged -= OnClockPreferencesChanged;
         _overlayManager.WorldClocksChanged -= OnWorldClocksChanged;
         _overlayManager.RequestCloseActivePopover -= OnRequestCloseActivePopover;
+        _overlayManager.PopoverPinRequested -= OnPopoverPinRequested;
+        _overlayManager.WebDrawerBookmarksPersisted -= OnWebDrawerBookmarksPersisted;
+        _overlayManager.CopyTextRequested -= OnCopyTextRequested;
         _overlayManager.OpenUrlRequested -= OnOpenUrlRequested;
         _overlayManager.FileShelfOpenRequested -= OnFileShelfOpenRequested;
         _overlayManager.FileShelfRevealRequested -= OnFileShelfRevealRequested;
         _overlayManager.FileShelfAddFileRequested -= OnFileShelfAddFileRequested;
+        _overlayManager.FileShelfAddFolderRequested -= OnFileShelfAddFolderRequested;
         _overlayManager.BeginTextDragRequested -= OnBeginTextDragRequested;
         _overlayManager.BeginFileDragRequested -= OnBeginFileDragRequested;
         _overlayManager.FileShelfPeekRequested -= OnFileShelfPeekRequested;
@@ -1418,6 +1548,7 @@ public sealed class RunicHost : IDisposable
         _micService.HotkeyToggled -= OnMicHotkeyToggled;
         _bluetoothBatteryService.Changed -= OnBluetoothBatteryChanged;
         _bluetoothBatteryService.DeviceAlert -= OnBluetoothDeviceAlert;
+        _controlCenterService.Changed -= OnControlCenterChanged;
         _audioEffectsService.Changed -= OnAudioEffectsChanged;
 
         _alertQueue.ActiveAlertChanged -= OnActiveAlertChangedForInbox;
@@ -1430,6 +1561,8 @@ public sealed class RunicHost : IDisposable
         _localServerService.Changed -= OnLocalServersChanged;
         _notificationInboxService.Changed -= OnInboxChanged;
         _notificationInboxService.SnoozeExpired -= OnInboxSnoozeExpired;
+        _statsService.Changed -= OnStatsChanged;
+        _webDrawerService.Changed -= OnWebDrawerBookmarksChanged;
         _webDrawerService.DrawerOpenRequested -= OnWebDrawerOpenRequested;
         _appLauncherService.ActivePresetChanged -= OnLauncherPresetChanged;
 
@@ -1471,6 +1604,7 @@ public sealed class RunicHost : IDisposable
         _micService.Dispose();
         _bluetoothBatteryService.Dispose();
         _systemInfoService.Dispose();
+        _controlCenterService.Dispose();
         _lyricsService.Dispose();
         _statsService.Dispose();
         _weatherService.Dispose();
@@ -1480,6 +1614,7 @@ public sealed class RunicHost : IDisposable
         _aiAgentStatusService.Dispose();
         _localServerService.Dispose();
         _notificationInboxService.Dispose();
+        (_webDrawerService as IDisposable)?.Dispose();
         _wallpaperAccentService.Dispose();
         _lifecycleWatcher.Dispose();
         _overlayManager.Dispose();

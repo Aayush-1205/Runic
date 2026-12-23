@@ -5,8 +5,9 @@ using Runic.Core.Models;
 namespace Runic.Modules.FileShelfModule;
 
 /// <summary>
-/// Compact File Shelf / Drop Zone Rune storing references to file and folder paths only (zero copying).
-/// Displays a count pill badge, supports hover peek preview, search, sorting, thumbnails, and drag-out.
+/// Compact File Shelf / Drop Zone Rune storing path references only (zero copying).
+/// Displays a count badge, supports hover peek preview, type filtering, horizontal thumbnail
+/// shelf, native file/folder picker, and OLE drag-out.
 /// </summary>
 public sealed class FileShelfModule : IRunicModule, IPopoverModule
 {
@@ -18,6 +19,7 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
     private readonly Action<string> _openPath;
     private readonly Action<string> _revealPath;
     private readonly Action _requestAddFile;
+    private readonly Action? _requestAddFolder;
     private readonly Action<string[]>? _beginFileDrag;
     private readonly Action<bool>? _hoverPreviewChanged;
     private readonly Action? _requestPopoverInvalidate;
@@ -25,10 +27,12 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
     private IModuleContext? _context;
     private int _count;
     private bool _hovered;
+    private bool _isDragOver;
     private bool _suspended;
     private bool _enableHoverPreview = true;
     private bool _showThumbnails = true;
     private FileShelfSortMode _defaultSort = FileShelfSortMode.DateAdded;
+    private FileShelfFilterKind _defaultFilter = FileShelfFilterKind.All;
 
     public string Id => ModuleId;
     public LayoutZone Zone => LayoutZone.Right;
@@ -42,7 +46,8 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
         Action requestAddFile,
         Action<string[]>? beginFileDrag = null,
         Action<bool>? hoverPreviewChanged = null,
-        Action? requestPopoverInvalidate = null)
+        Action? requestPopoverInvalidate = null,
+        Action? requestAddFolder = null)
     {
         ArgumentNullException.ThrowIfNull(fileShelfService);
         ArgumentNullException.ThrowIfNull(openPath);
@@ -52,9 +57,24 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
         _openPath = openPath;
         _revealPath = revealPath;
         _requestAddFile = requestAddFile;
+        _requestAddFolder = requestAddFolder;
         _beginFileDrag = beginFileDrag;
         _hoverPreviewChanged = hoverPreviewChanged;
         _requestPopoverInvalidate = requestPopoverInvalidate;
+    }
+
+    public void SetDragOver(bool dragOver)
+    {
+        if (_isDragOver == dragOver)
+        {
+            return;
+        }
+
+        _isDragOver = dragOver;
+        if (!_suspended)
+        {
+            _context?.RequestInvalidate();
+        }
     }
 
     public IPopoverContent CreatePopoverContent() =>
@@ -66,7 +86,9 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
             _beginFileDrag,
             _requestPopoverInvalidate,
             _showThumbnails,
-            _defaultSort);
+            _defaultSort,
+            _defaultFilter,
+            _requestAddFolder);
 
     public IPopoverContent CreatePeekPopoverContent() =>
         new FileShelfPeekPopoverContent(_fileShelfService);
@@ -90,6 +112,11 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
         if (context.Settings.TryGetValue("defaultSort", out string? rawSort) && Enum.TryParse(rawSort, ignoreCase: true, out FileShelfSortMode parsedSort))
         {
             _defaultSort = parsedSort;
+        }
+
+        if (context.Settings.TryGetValue("defaultFilter", out string? rawFilter) && Enum.TryParse(rawFilter, ignoreCase: true, out FileShelfFilterKind parsedFilter))
+        {
+            _defaultFilter = parsedFilter;
         }
 
         _fileShelfService.Changed += OnShelfChanged;
@@ -122,7 +149,12 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
         ThemeTokens tokens = context.Tokens;
         float midY = bounds.Y + (bounds.Height * 0.5f);
 
-        if (_hovered)
+        if (_isDragOver)
+        {
+            context.DrawRoundedRect(bounds, 6f * dpi, tokens.AccentHex, 0.22f);
+            DrawDashedRoundedRect(context, bounds, 6f * dpi, Math.Max(1.2f, 1.3f * dpi), tokens.AccentHex, 0.95f);
+        }
+        else if (_hovered)
         {
             context.DrawRoundedRect(bounds, 6f * dpi, tokens.BorderColorHex, 0.14f);
         }
@@ -132,7 +164,7 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
         float trayTop = midY - (1f * dpi);
         float trayBottom = midY + (5.5f * dpi);
         float strokeW = Math.Max(1.2f, 1.3f * dpi);
-        string strokeHex = _hovered ? tokens.AccentHex : tokens.TextPrimaryHex;
+        string strokeHex = (_hovered || _isDragOver) ? tokens.AccentHex : tokens.TextPrimaryHex;
 
         context.DrawLine(x, trayTop, x, trayBottom, strokeW, strokeHex, 0.92f);
         context.DrawLine(x, trayBottom, x + w, trayBottom, strokeW, strokeHex, 0.92f);
@@ -153,6 +185,28 @@ public sealed class FileShelfModule : IRunicModule, IPopoverModule
             RectF badgeRect = new(x + w + (3f * dpi), midY - (badgeH * 0.5f), badgeW, badgeH);
             context.DrawRoundedRect(badgeRect, badgeH * 0.5f, tokens.AccentHex, 0.22f);
             context.DrawText(countText, badgeRect.X + ((badgeW - textW) * 0.5f), midY, tokens.AccentHex, 0.98f, badgeFont, 600, tabularNumerals: true);
+        }
+    }
+
+    internal static void DrawDashedRoundedRect(IRenderContext context, RectF bounds, float radius, float strokePx, string colorHex, float opacity)
+    {
+        float dpi = context.DpiScale;
+        float dash = 5f * dpi;
+        float gap = 4f * dpi;
+        float step = dash + gap;
+
+        for (float x = bounds.X + radius; x < bounds.Right - radius; x += step)
+        {
+            float endX = Math.Min(x + dash, bounds.Right - radius);
+            context.DrawLine(x, bounds.Y, endX, bounds.Y, strokePx, colorHex, opacity);
+            context.DrawLine(x, bounds.Bottom, endX, bounds.Bottom, strokePx, colorHex, opacity);
+        }
+
+        for (float y = bounds.Y + radius; y < bounds.Bottom - radius; y += step)
+        {
+            float endY = Math.Min(y + dash, bounds.Bottom - radius);
+            context.DrawLine(bounds.X, y, bounds.X, endY, strokePx, colorHex, opacity);
+            context.DrawLine(bounds.Right, y, bounds.Right, endY, strokePx, colorHex, opacity);
         }
     }
 

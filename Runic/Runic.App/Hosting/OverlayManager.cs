@@ -72,6 +72,7 @@ public sealed class OverlayManager : IDisposable
     private readonly IBluetoothBatteryService _bluetoothBatteryService;
     private readonly IPowerActionService _powerActionService;
     private readonly ISystemInfoService _systemInfoService;
+    private readonly IControlCenterService _controlCenterService;
     private readonly IAudioSpectrumProvider _spectrumProvider;
     private readonly IAudioEffectsService _audioEffectsService;
     private readonly ILyricsService _lyricsService;
@@ -101,6 +102,7 @@ public sealed class OverlayManager : IDisposable
     public event Action<MonitorSnapshot, RectI>? DebugModuleClicked;
     public event Action<IPopoverModule, MonitorSnapshot, RectI>? PopoverModuleRequested;
     public event Action? MediaPopoverInvalidateRequested;
+    public event Action? SystemPopoverInvalidateRequested;
     public event Action? FileShelfPopoverInvalidateRequested;
     public event Action? ClockPopoverInvalidateRequested;
     public event Action? ClipboardPopoverInvalidateRequested;
@@ -110,8 +112,13 @@ public sealed class OverlayManager : IDisposable
     public event Action? RequestCloseActivePopover;
     public event Action<string>? OpenUrlRequested;
     public event Action<string>? FileShelfOpenRequested;
+    public event Action<bool>? PopoverPinRequested;
+    public event Action<IReadOnlyList<BookmarkEntry>>? WebDrawerBookmarksPersisted;
+    public event Action<string>? CopyTextRequested;
+    public Func<bool>? IsPopoverPinnedProvider { get; set; }
     public event Action<string>? FileShelfRevealRequested;
     public event Action? FileShelfAddFileRequested;
+    public event Action? FileShelfAddFolderRequested;
     public event Action<string>? BeginTextDragRequested;
     public event Action<string[]>? BeginFileDragRequested;
     public event Action<MonitorSnapshot, RectI, IPopoverContent>? FileShelfPeekRequested;
@@ -150,6 +157,7 @@ public sealed class OverlayManager : IDisposable
         IBluetoothBatteryService bluetoothBatteryService,
         IPowerActionService powerActionService,
         ISystemInfoService systemInfoService,
+        IControlCenterService controlCenterService,
         IAudioSpectrumProvider spectrumProvider,
         IAudioEffectsService audioEffectsService,
         ILyricsService lyricsService,
@@ -186,6 +194,7 @@ public sealed class OverlayManager : IDisposable
         _bluetoothBatteryService = bluetoothBatteryService;
         _powerActionService = powerActionService;
         _systemInfoService = systemInfoService;
+        _controlCenterService = controlCenterService;
         _spectrumProvider = spectrumProvider;
         _audioEffectsService = audioEffectsService;
         _lyricsService = lyricsService;
@@ -781,6 +790,8 @@ public sealed class OverlayManager : IDisposable
             Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
             {
                 ["volumeScrollStepPercent"] = s.VolumeScrollStepPercent.ToString(CultureInfo.InvariantCulture),
+                ["showVolumePill"] = s.ShowVolumePill ? "true" : "false",
+                ["showBatteryPill"] = s.ShowBatteryPill ? "true" : "false",
                 ["showBrightnessControl"] = s.ShowBrightnessControl ? "true" : "false",
                 ["showBluetoothBattery"] = s.ShowBluetoothBattery ? "true" : "false",
                 ["showSystemDetails"] = s.ShowSystemDetails ? "true" : "false",
@@ -797,7 +808,9 @@ public sealed class OverlayManager : IDisposable
                 _micService,
                 _bluetoothBatteryService,
                 _powerActionService,
-                _systemInfoService);
+                _systemInfoService,
+                _controlCenterService,
+                OnSystemPopoverInvalidateRequested);
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -875,6 +888,7 @@ public sealed class OverlayManager : IDisposable
                 ["enableHoverPreview"] = s.EnableHoverPreview ? "true" : "false",
                 ["showThumbnails"] = s.ShowThumbnails ? "true" : "false",
                 ["defaultSort"] = s.DefaultSort,
+                ["defaultFilter"] = s.DefaultFilter,
                 ["baseFontSizeDip"] = baseFont,
             };
 
@@ -886,7 +900,8 @@ public sealed class OverlayManager : IDisposable
                 () => FileShelfAddFileRequested?.Invoke(),
                 paths => BeginFileDragRequested?.Invoke(paths),
                 hovered => OnFileShelfHoverChanged(instance, moduleRef!, hovered),
-                OnFileShelfPopoverInvalidateRequested);
+                OnFileShelfPopoverInvalidateRequested,
+                () => FileShelfAddFolderRequested?.Invoke());
             moduleRef = module;
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
@@ -912,6 +927,7 @@ public sealed class OverlayManager : IDisposable
             StatsSettings s = config.Modules.Settings.Stats;
             Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
             {
+                ["showCpu"] = s.ShowCpu ? "true" : "false",
                 ["showRam"] = s.ShowRam ? "true" : "false",
                 ["showDisk"] = s.ShowDisk ? "true" : "false",
                 ["showNetwork"] = s.ShowNetwork ? "true" : "false",
@@ -920,7 +936,51 @@ public sealed class OverlayManager : IDisposable
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            StatsModule module = new(_statsService);
+            StatsModule module = new(_statsService, () => IsPopoverPinnedProvider?.Invoke() ?? false, pinned => PopoverPinRequested?.Invoke(pinned));
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, CpuModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            CpuModule module = new(_statsService, () => IsPopoverPinnedProvider?.Invoke() ?? false, pinned => PopoverPinRequested?.Invoke(pinned));
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, RamModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            RamModule module = new(_statsService, () => IsPopoverPinnedProvider?.Invoke() ?? false, pinned => PopoverPinRequested?.Invoke(pinned));
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, GpuModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            GpuModule module = new(_statsService, () => IsPopoverPinnedProvider?.Invoke() ?? false, pinned => PopoverPinRequested?.Invoke(pinned));
+            module.Initialize(new HostModuleContext(this, instance, settings));
+            instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
+        }
+        else if (string.Equals(id, TrafficModule.ModuleId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["baseFontSizeDip"] = baseFont,
+            };
+
+            TrafficModule module = new(_statsService, () => IsPopoverPinnedProvider?.Invoke() ?? false, pinned => PopoverPinRequested?.Invoke(pinned));
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -995,7 +1055,7 @@ public sealed class OverlayManager : IDisposable
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            ServersModule module = new(_localServerService);
+            ServersModule module = new(_localServerService, url => CopyTextRequested?.Invoke(url));
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -1025,12 +1085,14 @@ public sealed class OverlayManager : IDisposable
         }
         else if (string.Equals(id, WebDrawerModule.ModuleId, StringComparison.OrdinalIgnoreCase))
         {
+            WebDrawerSettings s = config.Modules.Settings.WebDrawer;
             Dictionary<string, string> settings = new(StringComparer.OrdinalIgnoreCase)
             {
+                ["tintMode"] = string.IsNullOrWhiteSpace(s.TintMode) ? "Auto" : s.TintMode,
                 ["baseFontSizeDip"] = baseFont,
             };
 
-            WebDrawerModule module = new(_webDrawerService);
+            WebDrawerModule module = new(_webDrawerService, list => WebDrawerBookmarksPersisted?.Invoke(list));
             module.Initialize(new HostModuleContext(this, instance, settings));
             instance.Modules.Add(new HostedModule(module, overrideZone ?? module.Zone, order));
         }
@@ -1119,6 +1181,14 @@ public sealed class OverlayManager : IDisposable
         if (!_disposed)
         {
             MediaPopoverInvalidateRequested?.Invoke();
+        }
+    }
+
+    private void OnSystemPopoverInvalidateRequested()
+    {
+        if (!_disposed)
+        {
+            SystemPopoverInvalidateRequested?.Invoke();
         }
     }
 

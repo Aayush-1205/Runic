@@ -276,6 +276,8 @@ public sealed record SystemSettings
 {
     public int VolumeScrollStepPercent { get; init; } = 2;
     public string MicMuteHotkey { get; init; } = "Ctrl+Alt+M";
+    public bool ShowVolumePill { get; init; } = true;
+    public bool ShowBatteryPill { get; init; } = true;
     public bool ShowBrightnessControl { get; init; } = true;
     public bool ShowBluetoothBattery { get; init; } = true;
     public int LowBatteryAlertPercent { get; init; } = 20;
@@ -321,15 +323,17 @@ public sealed record FileShelfSettings
     public bool EnableHoverPreview { get; init; } = true;
     public bool ShowThumbnails { get; init; } = true;
     public string DefaultSort { get; init; } = "DateAdded";
+    public string DefaultFilter { get; init; } = "All";
 }
 
 public sealed record StatsSettings
 {
     public int SampleIntervalMs { get; init; } = 1500;
+    public bool ShowCpu { get; init; } = true;
     public bool ShowRam { get; init; } = true;
     public bool ShowDisk { get; init; }
     public bool ShowNetwork { get; init; } = true;
-    public bool ShowGpu { get; init; }
+    public bool ShowGpu { get; init; } = true;
     public bool ShowTemps { get; init; }
 }
 
@@ -367,6 +371,7 @@ public sealed record AiAgentSettings
 {
     public string StatusFilePath { get; init; } = string.Empty;
     public bool ShowLabel { get; init; } = true;
+    public bool AutoDetect { get; init; } = true;
 }
 
 public sealed record ServersSettings
@@ -382,7 +387,7 @@ public sealed record CaptureSettings
 
 public sealed record NotificationsSettings
 {
-    public int MaxItems { get; init; } = 40;
+    public int MaxItems { get; init; } = 50;
     public bool ShowUnreadBadge { get; init; } = true;
 }
 
@@ -392,10 +397,12 @@ public sealed record BookmarkConfig
     public string Title { get; init; } = string.Empty;
     public string Url { get; init; } = string.Empty;
     public string Category { get; init; } = "General";
+    public string? ColorHex { get; init; }
 }
 
 public sealed record WebDrawerSettings
 {
+    public string TintMode { get; init; } = "Auto";
     public IReadOnlyList<BookmarkConfig> Bookmarks { get; init; } =
     [
         new() { Id = "localhost-3000", Title = "Localhost :3000", Url = "http://localhost:3000", Category = "Dev" },

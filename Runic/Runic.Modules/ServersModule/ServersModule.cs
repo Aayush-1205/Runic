@@ -1,7 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
-using Runic.Modules.Shared;
+using Runic.Modules.Common;
 
 namespace Runic.Modules.ServersModule;
 

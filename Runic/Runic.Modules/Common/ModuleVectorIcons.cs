@@ -1,7 +1,7 @@
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 
-namespace Runic.Modules.Shared;
+namespace Runic.Modules.Common;
 
 /// <summary>
 /// Pure <c>net10.0</c> vector icon primitives drawn exclusively via <see cref="IRenderContext"/>.

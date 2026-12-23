@@ -36,7 +36,7 @@ public sealed class Win32ControlCenterService : IControlCenterService
     private bool _wifiEnabled;
     private bool _bluetoothEnabled;
     private IReadOnlyList<WifiNetworkInfo> _wifiNetworks = [];
-    private IReadOnlyList<BluetoothDeviceInfo> _bluetoothDevices = [];
+    private List<BluetoothDeviceInfo> _bluetoothDevices = [];
     private IReadOnlyList<CastTargetInfo> _castTargets = [];
     private string? _statusMessage;
     private bool _disposed;

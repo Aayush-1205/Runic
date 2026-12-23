@@ -255,7 +255,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
             float menuX = Math.Max(contentBoundsPx.X, _addBtnPx.Right - menuW);
             float menuY = _addBtnPx.Bottom + (4f * dpi);
             RectF menuRect = new(menuX, menuY, menuW, rowH * 2f + (6f * dpi));
-            context.DrawRoundedRect(menuRect, 8f * dpi, tokens.BackgroundColorHex, 0.96f);
+            context.DrawRoundedRect(menuRect, 8f * dpi, tokens.SurfaceTintHex, 0.96f);
             context.DrawRoundedRectStroke(menuRect, 8f * dpi, Math.Max(1f, dpi), tokens.BorderColorHex, 0.34f);
 
             _addFilesOptPx = new RectF(menuX + (3f * dpi), menuY + (3f * dpi), menuW - (6f * dpi), rowH);
@@ -340,8 +340,8 @@ public sealed class FileShelfPopoverContent : IPopoverContent
                 openRect = new RectF(thumbRect.X, actY, halfW, 19f * dpi);
                 revealRect = new RectF(openRect.Right + (4f * dpi), actY, halfW, 19f * dpi);
 
-                context.DrawRoundedRect(openRect, 5f * dpi, tokens.BackgroundColorHex, 0.86f);
-                context.DrawRoundedRect(revealRect, 5f * dpi, tokens.BackgroundColorHex, 0.86f);
+                context.DrawRoundedRect(openRect, 5f * dpi, tokens.SurfaceTintHex, 0.86f);
+                context.DrawRoundedRect(revealRect, 5f * dpi, tokens.SurfaceTintHex, 0.86f);
 
                 float ow = context.MeasureTextWidth("Open", 8.5f, 600, false);
                 context.DrawText("Open", openRect.X + ((halfW - ow) * 0.5f), openRect.Y + (9.5f * dpi), tokens.TextPrimaryHex, 0.98f, 8.5f, 600, false);
@@ -357,7 +357,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
         if (_scrollIndex > 0)
         {
             _prevChevronPx = new RectF(area.X + (2f * dpi), cardY + ((cardH - (34f * dpi)) * 0.5f), 22f * dpi, 34f * dpi);
-            context.DrawRoundedRect(_prevChevronPx, 8f * dpi, tokens.BackgroundColorHex, 0.84f);
+            context.DrawRoundedRect(_prevChevronPx, 8f * dpi, tokens.SurfaceTintHex, 0.84f);
             context.DrawRoundedRectStroke(_prevChevronPx, 8f * dpi, Math.Max(1f, dpi), tokens.BorderColorHex, 0.35f);
             float lw = context.MeasureTextWidth("‹", font + 3f, 600, false);
             context.DrawText("‹", _prevChevronPx.X + ((_prevChevronPx.Width - lw) * 0.5f), _prevChevronPx.Y + (_prevChevronPx.Height * 0.5f), tokens.TextPrimaryHex, 0.96f, font + 3f, 600, false);
@@ -366,7 +366,7 @@ public sealed class FileShelfPopoverContent : IPopoverContent
         if (_scrollIndex < maxScroll)
         {
             _nextChevronPx = new RectF(area.Right - (24f * dpi), cardY + ((cardH - (34f * dpi)) * 0.5f), 22f * dpi, 34f * dpi);
-            context.DrawRoundedRect(_nextChevronPx, 8f * dpi, tokens.BackgroundColorHex, 0.84f);
+            context.DrawRoundedRect(_nextChevronPx, 8f * dpi, tokens.SurfaceTintHex, 0.84f);
             context.DrawRoundedRectStroke(_nextChevronPx, 8f * dpi, Math.Max(1f, dpi), tokens.BorderColorHex, 0.35f);
             float rw = context.MeasureTextWidth("›", font + 3f, 600, false);
             context.DrawText("›", _nextChevronPx.X + ((_nextChevronPx.Width - rw) * 0.5f), _nextChevronPx.Y + (_nextChevronPx.Height * 0.5f), tokens.TextPrimaryHex, 0.96f, font + 3f, 600, false);

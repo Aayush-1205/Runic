@@ -562,7 +562,7 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         }
     }
 
-    private RectF RenderToggleCard(IRenderContext context, RectF rect, string label, string state, bool enabled)
+    private static RectF RenderToggleCard(IRenderContext context, RectF rect, string label, string state, bool enabled)
     {
         float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;

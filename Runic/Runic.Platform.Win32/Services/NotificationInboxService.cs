@@ -381,7 +381,7 @@ public sealed class NotificationInboxService : INotificationInboxService
         _ = _snoozeTimer.Change(delay, Timeout.InfiniteTimeSpan);
     }
 
-    private IReadOnlyList<InboxNotification>? LoadFromDisk()
+    private List<InboxNotification>? LoadFromDisk()
     {
         try
         {

@@ -35,9 +35,12 @@ public sealed class NativeTrayIconService : ITrayIconService
 
     private static NativeTrayIconService? s_instance;
 
+    private const nuint AppIconResourceId = 32512; // Standard Win32 IDI_APPLICATION slot embedded by <ApplicationIcon>
+
     private HWND _hwnd;
     private HMODULE _module;
     private HICON _icon;
+    private bool _ownsIcon;
     private uint _wmTaskbarCreated;
     private string _tooltip = "Runic";
     private bool _isPaused;
@@ -72,7 +75,7 @@ public sealed class NativeTrayIconService : ITrayIconService
         unsafe
         {
             _module = PInvoke.GetModuleHandle((PCWSTR)null);
-            _icon = PInvoke.LoadIcon(HINSTANCE.Null, PInvoke.IDI_APPLICATION);
+            _icon = LoadTrayIcon(_module, out _ownsIcon);
 
             fixed (char* taskbarMsg = "TaskbarCreated")
             {
@@ -383,9 +386,46 @@ public sealed class NativeTrayIconService : ITrayIconService
             _classRegistered = false;
         }
 
+        if (_ownsIcon && !_icon.IsNull)
+        {
+            _ = PInvoke.DestroyIcon(_icon);
+            _icon = HICON.Null;
+            _ownsIcon = false;
+        }
+
         if (ReferenceEquals(s_instance, this))
         {
             s_instance = null;
         }
+    }
+
+    private static unsafe HICON LoadTrayIcon(HMODULE module, out bool ownsIcon)
+    {
+        ownsIcon = false;
+        PCWSTR resId = new((char*)AppIconResourceId);
+
+        int cx = Math.Max(16, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSMICON));
+        int cy = Math.Max(16, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSMICON));
+
+        HANDLE loaded = PInvoke.LoadImage(
+            new HINSTANCE(module.Value),
+            resId,
+            GDI_IMAGE_TYPE.IMAGE_ICON,
+            cx,
+            cy,
+            IMAGE_FLAGS.LR_DEFAULTCOLOR);
+        if (!loaded.IsNull)
+        {
+            ownsIcon = true;
+            return new HICON(loaded.Value);
+        }
+
+        HICON appIcon = PInvoke.LoadIcon(new HINSTANCE(module.Value), resId);
+        if (!appIcon.IsNull)
+        {
+            return appIcon;
+        }
+
+        return PInvoke.LoadIcon(HINSTANCE.Null, PInvoke.IDI_APPLICATION);
     }
 }

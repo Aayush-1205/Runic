@@ -72,9 +72,7 @@ public sealed partial class CustomizerWindow : Window
     {
         Brush primary = (Brush)FindResource("TextPrimaryBrush");
         Brush secondary = (Brush)FindResource("TextSecondaryBrush");
-        Brush accent = (Brush)FindResource("AccentBrush");
 
-        BrandIconHost.Content = CustomizerIcons.Create(CustomizerIcons.RunicMark, 14, accent, 1.9);
         WinMinButton.Content = CustomizerIcons.Create(CustomizerIcons.WinMin, 11, secondary, 1.6);
         UpdateMaxRestoreIcon();
         WinCloseButton.Content = CustomizerIcons.Create(CustomizerIcons.WinClose, 11, primary, 1.6);

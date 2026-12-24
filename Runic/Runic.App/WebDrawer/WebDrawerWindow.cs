@@ -66,6 +66,15 @@ internal sealed class WebDrawerWindow : Window
         });
 
         Title = "Runic Web Drawer";
+        try
+        {
+            Icon = BitmapFrame.Create(new Uri("pack://application:,,,/runic.ico", UriKind.Absolute));
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or UriFormatException)
+        {
+            // Keep default window icon if pack resource is unavailable in a test host.
+        }
+
         Width = 448;
         Height = 520;
         MinWidth = 360;

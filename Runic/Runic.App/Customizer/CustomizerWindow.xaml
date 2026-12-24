@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="Runic Customizer"
+        Icon="pack://application:,,,/runic.ico"
         Width="1180"
         Height="760"
         MinWidth="960"
@@ -61,12 +62,13 @@
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
                         <Border x:Name="BrandBadge"
                                 Width="24" Height="24"
-                                CornerRadius="7"
-                                Background="{DynamicResource AccentSoftBrush}"
-                                BorderBrush="{DynamicResource BorderBrushSubtle}"
-                                BorderThickness="1"
+                                CornerRadius="6"
+                                Background="Transparent"
                                 Margin="0,0,10,0">
-                            <ContentControl x:Name="BrandIconHost" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Image Source="pack://application:,,,/runic.ico"
+                                   Width="22" Height="22"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   SnapsToDevicePixels="True" />
                         </Border>
                         <TextBlock Text="Runic Customizer"
                                    FontSize="13"

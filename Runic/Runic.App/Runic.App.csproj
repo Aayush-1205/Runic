@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-  <RollForward>Major</RollForward>
-  <NoWarn>$(NoWarn);CA1848;CA1873</NoWarn>
+    <RollForward>Major</RollForward>
+    <NoWarn>$(NoWarn);CA1848;CA1873</NoWarn>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.22000</TargetFramework>
     <RootNamespace>Runic.App</RootNamespace>
@@ -10,8 +10,34 @@
     <UseWindowsForms>false</UseWindowsForms>
     <PlatformTarget>$(Platform)</PlatformTarget>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Description>Composition root, WPF dispatcher host, single-instance mutex, crash guards, and tray orchestration for Runic.</Description>
+    <ApplicationIcon>runic.ico</ApplicationIcon>
+    <AssemblyTitle>Runic</AssemblyTitle>
+    <Product>Runic</Product>
+    <Company>Runic</Company>
+    <Copyright>Copyright © 2026 Runic</Copyright>
+    <Description>Zero-idle SkiaSharp top-edge bar, HUD, and productivity shell for Windows 11.</Description>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <IncludeNativeLibrariesForSelfContained>true</IncludeNativeLibrariesForSelfContained>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="runic.ico" />
+    <Resource Include="Assets\runic.svg" />
+    <Resource Include="Assets\runic-mono.svg" />
+    <Resource Include="Assets\runic-tray-16.svg" />
+    <None Include="Assets\runic-mono.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Preserve native interop, SkiaSharp P/Invoke, and WPF/WinRT bindings during partial trimming -->
+    <TrimmerRootAssembly Include="SkiaSharp" />
+    <TrimmerRootAssembly Include="Runic.Core" />
+    <TrimmerRootAssembly Include="Runic.Config" />
+    <TrimmerRootAssembly Include="Runic.Modules" />
+    <TrimmerRootAssembly Include="Runic.Rendering" />
+    <TrimmerRootAssembly Include="Runic.Platform.Win32" />
+    <TrimmerRootAssembly Include="Runic.App" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Runic.Core\Runic.Core.csproj" />

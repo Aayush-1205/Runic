@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Runic Cyber Obsidian Icon">
+  <defs>
+    <radialGradient id="bgAura" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#1E1B3A" />
+      <stop offset="52%" stop-color="#0E1320" />
+      <stop offset="100%" stop-color="#07090E" />
+    </radialGradient>
+    <radialGradient id="runeHalo" cx="52%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#A855F7" stop-opacity="0.46" />
+      <stop offset="55%" stop-color="#06B6D4" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#07090E" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="goldFrame" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#F5D076" />
+      <stop offset="48%" stop-color="#D4AF37" />
+      <stop offset="100%" stop-color="#8A6A1C" />
+    </linearGradient>
+    <linearGradient id="runePlasma" x1="22%" y1="14%" x2="78%" y2="88%">
+      <stop offset="0%" stop-color="#E9D5FF" />
+      <stop offset="28%" stop-color="#A855F7" />
+      <stop offset="72%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+    <linearGradient id="glassSheen" x1="0%" y1="0%" x2="70%" y2="65%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <filter id="glowSoft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <clipPath id="hexClip">
+      <polygon points="128,14 226,70 226,186 128,242 30,186 30,70" />
+    </clipPath>
+  </defs>
+
+  <!-- Outer obsidian bevel hex -->
+  <polygon points="128,10 230,68 230,188 128,246 26,188 26,68" fill="#05070B" stroke="url(#goldFrame)" stroke-width="5" stroke-linejoin="round" />
+
+  <!-- Inner glass chamber -->
+  <g clip-path="url(#hexClip)">
+    <rect x="0" y="0" width="256" height="256" fill="url(#bgAura)" />
+    <circle cx="128" cy="126" r="102" fill="url(#runeHalo)" />
+
+    <!-- Celestial circuit filigree ring -->
+    <circle cx="128" cy="128" r="82" fill="none" stroke="url(#goldFrame)" stroke-opacity="0.42" stroke-width="1.6" stroke-dasharray="14 8 4 8" />
+    <circle cx="128" cy="128" r="72" fill="none" stroke="#06B6D4" stroke-opacity="0.28" stroke-width="1.2" />
+
+    <!-- Cybernetic circuit traces (45-degree bevels) -->
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2">
+      <path d="M52,96 H74 L86,108" stroke="#A855F7" stroke-opacity="0.65" />
+      <path d="M204,96 H182 L170,108" stroke="#06B6D4" stroke-opacity="0.65" />
+      <path d="M52,162 H74 L86,150" stroke="#06B6D4" stroke-opacity="0.55" />
+      <path d="M204,162 H182 L170,150" stroke="#A855F7" stroke-opacity="0.55" />
+      <path d="M128,28 V50" stroke="#F5D076" stroke-opacity="0.72" />
+      <path d="M128,206 V228" stroke="#06B6D4" stroke-opacity="0.68" />
+    </g>
+
+    <!-- Inner glass specular sheen -->
+    <polygon points="24,14 232,14 232,102 24,162" fill="url(#glassSheen)" />
+  </g>
+
+  <!-- Inner gold chamfer border -->
+  <polygon points="128,22 219,74 219,182 128,234 37,182 37,74" fill="none" stroke="#D4AF37" stroke-opacity="0.34" stroke-width="1.5" stroke-linejoin="round" />
+
+  <!-- Vertex filigree nodes -->
+  <g fill="#F5D076">
+    <circle cx="128" cy="10" r="3.6" />
+    <circle cx="230" cy="68" r="3.6" />
+    <circle cx="230" cy="188" r="3.6" />
+    <circle cx="128" cy="246" r="3.6" />
+    <circle cx="26" cy="188" r="3.6" />
+    <circle cx="26" cy="68" r="3.6" />
+  </g>
+
+  <!-- Glowing Cybernetic Raido 'R' Rune -->
+  <g filter="url(#glowSoft)">
+    <path d="M90,192 V64 L104,56 H146 L176,86 V118 L148,144 L179,192 H152 L126,149 H112 V192 Z M112,78 V126 H140 L154,112 V92 L140,78 Z"
+          fill="url(#runePlasma)"
+          stroke="#FFFFFF"
+          stroke-opacity="0.45"
+          stroke-width="1.5"
+          stroke-linejoin="miter" />
+  </g>
+
+  <!-- Crisp inner cyber cut-line highlight -->
+  <path d="M101,182 V72 L108,67 H143" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="164" cy="192" r="2.8" fill="#67E8F9" />
+  <circle cx="101" cy="192" r="2.8" fill="#E9D5FF" />
+</svg>

@@ -124,3 +124,8 @@ SystemParametersInfoW
 
 // Topmost z-order guard
 GetWindow
+
+// Phase 10: DPI-matched embedded application icon for Shell_NotifyIconW
+LoadImageW
+DestroyIcon
+GetSystemMetrics

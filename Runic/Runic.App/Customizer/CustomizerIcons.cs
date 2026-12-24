@@ -11,7 +11,7 @@ namespace Runic.App.Customizer;
 /// </summary>
 internal static class CustomizerIcons
 {
-    public static readonly Geometry RunicMark = Freeze("M12 2L20 7V17L12 22L4 17V7L12 2Z M12 6.5L12 17.5 M8.5 9.5L15.5 14.5");
+    public static readonly Geometry RunicMark = Freeze("M12 1.5L21 6.7V17.3L12 22.5L3 17.3V6.7Z M8.5 18V6H13.4L16.2 8.8V11.1L13.8 13.3L16.5 18H14L11.5 13.7H10.6V18Z");
     public static readonly Geometry Home = Freeze("M3 10.5L12 3L21 10.5V20A1 1 0 0 1 20 21H15V14H9V21H4A1 1 0 0 1 3 20Z");
     public static readonly Geometry Layout = Freeze("M3 6A2 2 0 0 1 5 4H19A2 2 0 0 1 21 6V18A2 2 0 0 1 19 20H5A2 2 0 0 1 3 18Z M3 10H21 M9 10V20");
     public static readonly Geometry Modules = Freeze("M4 4H10V10H4Z M14 4H20V10H14Z M4 14H10V20H4Z M14 14H20V20H14Z");

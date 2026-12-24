@@ -1,0 +1,70 @@
+name: Publish Runic (Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      no_trim:
+        description: "Disable IL trimming fallback (-NoTrim)"
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "Runic/**"
+      - "build-publish.ps1"
+      - "runic-installer.iss"
+      - ".github/workflows/publish.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-package:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup -y --no-progress
+
+      - name: Build Debug & Release sanity check
+        run: |
+          dotnet build .\Runic\Runic.sln -c Debug -p:Platform=x64 -p:TreatWarningsAsErrors=true
+          dotnet build .\Runic\Runic.sln -c Release -p:Platform=x64 -p:TreatWarningsAsErrors=true
+
+      - name: Publish single-file executable & build installer
+        run: |
+          $argsList = @("-Configuration", "Release", "-Runtime", "win-x64", "-BuildInstaller")
+          if ("${{ inputs.no_trim }}" -eq "true") {
+            $argsList += "-NoTrim"
+          }
+          .\build-publish.ps1 @argsList
+
+      - name: Upload portable publish artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Runic-win-x64-portable
+          path: publish/**
+          if-no-files-found: error
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Runic-Installer-x64
+          path: installer/Runic-Installer-x64.exe
+          if-no-files-found: error

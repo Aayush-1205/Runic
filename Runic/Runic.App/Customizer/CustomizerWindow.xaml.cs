@@ -70,6 +70,13 @@ public sealed partial class CustomizerWindow : Window
     // ------------------------------------------------------------------
     private void InitializeChromeIcons()
     {
+        double dpiScale = Math.Max(1.0, VisualTreeHelper.GetDpi(this).DpiScaleX);
+        int minPx = Math.Max(48, (int)Math.Ceiling(24.0 * dpiScale));
+        if (CustomizerIcons.LoadAppIconFrame(minPx) is ImageSource crispFrame)
+        {
+            BrandIconImage.Source = crispFrame;
+        }
+
         Brush primary = (Brush)FindResource("TextPrimaryBrush");
         Brush secondary = (Brush)FindResource("TextSecondaryBrush");
 

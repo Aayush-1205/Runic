@@ -1,6 +1,8 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using PathShape = System.Windows.Shapes.Path;
 
 namespace Runic.App.Customizer;
@@ -11,7 +13,7 @@ namespace Runic.App.Customizer;
 /// </summary>
 internal static class CustomizerIcons
 {
-    public static readonly Geometry RunicMark = Freeze("M12 1.5L21 6.7V17.3L12 22.5L3 17.3V6.7Z M8.5 18V6H13.4L16.2 8.8V11.1L13.8 13.3L16.5 18H14L11.5 13.7H10.6V18Z");
+    public static readonly Geometry RunicMark = Freeze("M12 1.4L21.2 6.7V17.3L12 22.6L2.8 17.3V6.7Z M7.9 4.9L9.8 6V6.9H13.5L16.2 9.3V11.6L13.2 13.9L16.8 19H14.5L11.4 14.3H9.8V18.4L7.9 19.4Z M9.8 8.7V12.5H12.4L14.2 11V10L12.7 8.7Z");
     public static readonly Geometry Home = Freeze("M3 10.5L12 3L21 10.5V20A1 1 0 0 1 20 21H15V14H9V21H4A1 1 0 0 1 3 20Z");
     public static readonly Geometry Layout = Freeze("M3 6A2 2 0 0 1 5 4H19A2 2 0 0 1 21 6V18A2 2 0 0 1 19 20H5A2 2 0 0 1 3 18Z M3 10H21 M9 10V20");
     public static readonly Geometry Modules = Freeze("M4 4H10V10H4Z M14 4H20V10H14Z M4 14H10V20H4Z M14 14H20V20H14Z");
@@ -106,6 +108,62 @@ internal static class CustomizerIcons
         "debug.status" => Cpu,
         _ => Plug,
     };
+
+    private static readonly Uri s_appIconUri = new("pack://application:,,,/runic.ico", UriKind.Absolute);
+    private static readonly Dictionary<int, BitmapFrame> s_iconFrameCache = [];
+
+    /// <summary>
+    /// Selects a crisp high-resolution frame from the embedded multi-size ICO
+    /// so WPF downsamples cleanly instead of stretching a 16x16 or 24x24 frame.
+    /// </summary>
+    public static BitmapFrame? LoadAppIconFrame(int minPixelSize)
+    {
+        if (s_iconFrameCache.TryGetValue(minPixelSize, out BitmapFrame? cached))
+        {
+            return cached;
+        }
+
+        try
+        {
+            BitmapDecoder decoder = BitmapDecoder.Create(
+                s_appIconUri,
+                BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.OnLoad);
+
+            BitmapFrame? best = null;
+            BitmapFrame? largest = null;
+            for (int i = 0; i < decoder.Frames.Count; i++)
+            {
+                BitmapFrame frame = decoder.Frames[i];
+                if (largest is null || frame.PixelWidth > largest.PixelWidth)
+                {
+                    largest = frame;
+                }
+
+                if (frame.PixelWidth >= minPixelSize && (best is null || frame.PixelWidth < best.PixelWidth))
+                {
+                    best = frame;
+                }
+            }
+
+            BitmapFrame? chosen = best ?? largest;
+            if (chosen is not null)
+            {
+                if (chosen.CanFreeze)
+                {
+                    chosen.Freeze();
+                }
+
+                s_iconFrameCache[minPixelSize] = chosen;
+            }
+
+            return chosen;
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or UriFormatException)
+        {
+            return null;
+        }
+    }
 
     private static Geometry Freeze(string pathData)
     {

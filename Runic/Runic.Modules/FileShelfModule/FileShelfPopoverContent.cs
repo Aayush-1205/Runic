@@ -829,18 +829,19 @@ public sealed class FileShelfPopoverContent : IPopoverContent
     private static void DrawTypeBadgeCard(IRenderContext context, RectF rect, FileShelfItem item, ThemeTokens tokens)
     {
         float dpi = context.DpiScale;
+        bool isStoneCore = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
         (string Label, string Tint) = item.IsDirectory
             ? ("DIR", tokens.AlertWarningHex)
             : item.Extension switch
             {
                 ".pdf" => ("PDF", "#F87171"),
-                ".doc" or ".docx" or ".rtf" or ".txt" or ".md" => ("DOC", "#60A5FA"),
-                ".xls" or ".xlsx" or ".csv" => ("XLS", "#34D399"),
+                ".doc" or ".docx" or ".rtf" or ".txt" or ".md" => ("DOC", isStoneCore ? "#A3AAA2" : "#60A5FA"),
+                ".xls" or ".xlsx" or ".csv" => ("XLS", isStoneCore ? "#65A30D" : "#34D399"),
                 ".ppt" or ".pptx" => ("PPT", "#FB923C"),
-                ".mp4" or ".mkv" or ".mov" or ".avi" or ".webm" => ("VID", "#C084FC"),
-                ".mp3" or ".wav" or ".flac" or ".m4a" or ".ogg" => ("AUD", "#F472B6"),
+                ".mp4" or ".mkv" or ".mov" or ".avi" or ".webm" => ("VID", isStoneCore ? "#D97706" : "#C084FC"),
+                ".mp3" or ".wav" or ".flac" or ".m4a" or ".ogg" => ("AUD", isStoneCore ? "#84CC16" : "#F472B6"),
                 ".zip" or ".rar" or ".7z" or ".tar" or ".gz" => ("ZIP", "#FBBF24"),
-                ".cs" or ".ts" or ".tsx" or ".js" or ".py" or ".json" or ".xml" or ".html" or ".css" => ("CODE", "#38BDF8"),
+                ".cs" or ".ts" or ".tsx" or ".js" or ".py" or ".json" or ".xml" or ".html" or ".css" => ("CODE", isStoneCore ? "#F59E0B" : "#38BDF8"),
                 _ => (item.Extension.Length > 1 ? item.Extension[1..Math.Min(4, item.Extension.Length)].ToUpperInvariant() : "FILE", tokens.AccentHex),
             };
 

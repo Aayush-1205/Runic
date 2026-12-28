@@ -6,9 +6,9 @@ namespace Runic.App.Customizer;
 
 internal sealed record CustomizerPreferences
 {
-    public string CustomizerTheme { get; init; } = "Obsidian";
+    public string CustomizerTheme { get; init; } = "Stone Core";
     public string ModuleSettingsView { get; init; } = "Drawer";
-    public bool LivePreviewExpanded { get; init; }
+    public bool LivePreviewExpanded { get; init; } = true;
 }
 
 [JsonSourceGenerationOptions(
@@ -46,9 +46,9 @@ internal static class CustomizerPreferencesStore
 
             string theme = parsed.CustomizerTheme switch
             {
-                "Graphite" => "Graphite",
+                "Light Parchment-Stone" => "Light Parchment-Stone",
                 "Follow Bar Theme" => "Follow Bar Theme",
-                _ => "Obsidian",
+                _ => "Stone Core",
             };
             string settingsView = string.Equals(parsed.ModuleSettingsView, "Inline", StringComparison.OrdinalIgnoreCase)
                 ? "Inline"

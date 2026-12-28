@@ -270,8 +270,13 @@ public sealed class NotificationsPopoverContent : IPopoverContent
             {
                 dismissRect = new RectF(card.Right - (24f * dpi), card.Y + (30f * dpi), 18f * dpi, 18f * dpi);
                 context.DrawRoundedRect(dismissRect, 5f * dpi, tokens.AlertCriticalHex, 0.22f);
-                float dw = context.MeasureTextWidth("×", font - 1f, 600, false);
-                context.DrawText("×", dismissRect.X + ((dismissRect.Width - dw) * 0.5f), dismissRect.Y + (9f * dpi), tokens.AlertCriticalHex, 0.96f, font - 1f, 600, false);
+                ModuleVectorIcons.DrawClose(
+                    context,
+                    dismissRect.X + (dismissRect.Width * 0.5f),
+                    dismissRect.Y + (dismissRect.Height * 0.5f),
+                    9.5f * dpi,
+                    tokens.AlertCriticalHex,
+                    0.96f);
 
                 snoozeRect = new RectF(dismissRect.X - (38f * dpi), card.Y + (30f * dpi), 34f * dpi, 18f * dpi);
                 context.DrawRoundedRect(snoozeRect, 5f * dpi, tokens.BorderColorHex, 0.16f);
@@ -474,14 +479,17 @@ public sealed class NotificationsPopoverContent : IPopoverContent
         if (priority == AlertPriority.Critical) return tokens.AlertCriticalHex;
         if (priority == AlertPriority.High) return tokens.AlertWarningHex;
 
-        string[] palette = ["#60A5FA", "#34D399", "#A78BFA", "#F472B6", "#38BDF8", "#FBBF24"];
+        bool isStoneCore = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
+        string[] palette = isStoneCore
+            ? ["#F59E0B", "#84CC16", "#D97706", "#65A30D", "#FBBF24", "#A3AAA2"]
+            : ["#60A5FA", "#34D399", "#A78BFA", "#F472B6", "#38BDF8", "#FBBF24"];
         int hash = 0;
         for (int i = 0; i < source.Length; i++)
         {
             hash = unchecked((hash * 31) + char.ToUpperInvariant(source[i]));
         }
 
-        return palette[Math.Abs(hash) % palette.Length];
+        return palette[(hash & 0x7FFFFFFF) % palette.Length];
     }
 
     private static string GetAppInitials(string source)

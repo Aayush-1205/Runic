@@ -28,17 +28,17 @@ public sealed partial class CustomizerWindow
             "Themes & Glass",
             "Personalize both the Runic bar's glass surface and the Customizer studio theme."));
 
-        // Customizer Theme Card (moved here from topbar)
+        // Customizer Theme Card
         Border studioThemeCard = BuildCard(out StackPanel studioBody, marginBottom: 14);
-        studioBody.Children.Add(BuildCardHeading("Customizer Window Theme"));
+        studioBody.Children.Add(BuildCardHeading("Customizer Theme"));
         studioBody.Children.Add(BuildSegmentedRow(
             "Studio chrome appearance (saves immediately, never alters the bar)",
-            [("Obsidian", "Obsidian"), ("Graphite", "Graphite"), ("Follow Bar Theme", "Follow Bar Theme")],
+            [("Stone Core", "Stone Core"), ("Light Parchment-Stone", "Light Parchment-Stone"), ("Follow Bar Theme", "Follow Bar Theme")],
             _vm.Preferences.CustomizerTheme,
             val => _vm.SetCustomizerTheme(val)));
         TabThemes.Children.Add(studioThemeCard);
 
-        // Collapsible 20-Theme Gallery Card
+        // Collapsible 21-Theme Gallery Card (Stone Core featured first)
         Border galleryCard = BuildCard(out StackPanel galleryBody);
         DockPanel gHdr = new() { Margin = new Thickness(0, 0, 0, 10) };
         Button toggleMore = new()
@@ -112,9 +112,13 @@ public sealed partial class CustomizerWindow
             });
             tp.Children.Add(new TextBlock
             {
-                Text = t.IsDarkMode ? "Dark glass" : "Light glass",
+                Text = string.Equals(t.Id, "stone-core", StringComparison.OrdinalIgnoreCase)
+                    ? "Featured · Slate & Ember"
+                    : (t.IsDarkMode ? "Dark glass" : "Light glass"),
                 FontSize = 10.5,
-                Foreground = (Brush)FindResource("TextMutedBrush"),
+                Foreground = string.Equals(t.Id, "stone-core", StringComparison.OrdinalIgnoreCase)
+                    ? (Brush)FindResource("AccentBrush")
+                    : (Brush)FindResource("TextMutedBrush"),
             });
             tile.Child = tp;
             tile.MouseLeftButtonDown += (_, _) =>
@@ -274,21 +278,27 @@ public sealed partial class CustomizerWindow
 
         bool gradControlsActive = sg.Enabled && !d.Appearance.FollowWallpaperAccent;
         FrameworkElement angleRow = BuildSliderRow("Gradient angle", sg.AngleDegrees, 0, 360, 5, "°", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { AngleDegrees = (float)v } } }));
+            v => _vm.UpdateDraft(cfg =>
+            {
+                GradientConfig cur = EnsureTwoStops(cfg.Appearance.SurfaceGradient);
+                return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = cur with { AngleDegrees = (float)v } } };
+            }));
         FrameworkElement stopStartRow = BuildColorRow("Start stop", sg.Stops[0].ColorHex,
-            hex =>
+            hex => _vm.UpdateDraft(cfg =>
             {
-                List<GradientStopConfig> stops = [.. sg.Stops];
+                GradientConfig cur = EnsureTwoStops(cfg.Appearance.SurfaceGradient);
+                List<GradientStopConfig> stops = [.. cur.Stops];
                 stops[0] = stops[0] with { ColorHex = hex };
-                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { Stops = stops } } });
-            });
+                return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = cur with { Stops = stops } } };
+            }));
         FrameworkElement stopEndRow = BuildColorRow("End stop", sg.Stops[^1].ColorHex,
-            hex =>
+            hex => _vm.UpdateDraft(cfg =>
             {
-                List<GradientStopConfig> stops = [.. sg.Stops];
+                GradientConfig cur = EnsureTwoStops(cfg.Appearance.SurfaceGradient);
+                List<GradientStopConfig> stops = [.. cur.Stops];
                 stops[^1] = stops[^1] with { ColorHex = hex };
-                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { Stops = stops } } });
-            });
+                return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = cur with { Stops = stops } } };
+            }));
         if (!gradControlsActive)
         {
             angleRow.IsEnabled = false;
@@ -304,17 +314,30 @@ public sealed partial class CustomizerWindow
         gradBody.Children.Add(stopEndRow);
 
         Border fontCard = BuildCard(out StackPanel fontBody, marginBottom: 0);
-        fontBody.Children.Add(BuildCardHeading("Typography & Custom Font Upload"));
-        fontBody.Children.Add(BuildSliderRow("Base font size", d.Typography.BaseFontSizeDip, 10, 18, 0.5, " dp", false,
-            v => _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { BaseFontSizeDip = (float)v } })));
-        fontBody.Children.Add(BuildToggleRow("Tabular numerals", "Keep clock & telemetry digits aligned with zero jitter.", d.Typography.UseTabularNumerals,
-            on => _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { UseTabularNumerals = on } })));
+        fontBody.Children.Add(BuildCardHeading("Typography"));
 
+        // 2×2 Typography Grid: Font Family | Base Size, Font Weight | Tabular Numerals
+        Grid typGrid = new();
+        typGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        typGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        typGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        typGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        typGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // Cell (0,0): Font Family
+        StackPanel fontFamCell = new() { Margin = new Thickness(0, 2, 0, 10) };
+        fontFamCell.Children.Add(new TextBlock
+        {
+            Text = "Font family",
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            Margin = new Thickness(0, 0, 0, 5),
+        });
         IReadOnlyList<FontEntry> fonts = _vm.GetAvailableFonts();
         ComboBox fontCombo = new()
         {
-            Margin = new Thickness(0, 4, 0, 10),
-            Padding = new Thickness(8, 5, 8, 5),
+            Style = (Style)FindResource("DarkComboBoxStyle"),
         };
         int selectedIdx = 0;
         for (int i = 0; i < fonts.Count; i++)
@@ -338,12 +361,50 @@ public sealed partial class CustomizerWindow
                 _vm.SelectFontEntry(fonts[fontCombo.SelectedIndex]);
             }
         };
-        fontBody.Children.Add(fontCombo);
+        fontFamCell.Children.Add(fontCombo);
+        Grid.SetRow(fontFamCell, 0);
+        Grid.SetColumn(fontFamCell, 0);
+        typGrid.Children.Add(fontFamCell);
+
+        // Cell (0,2): Base Font Size
+        FrameworkElement sizeCell = BuildSliderRow("Base font size", d.Typography.BaseFontSizeDip, 10, 18, 0.5, " dp", false,
+            v => _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { BaseFontSizeDip = (float)v } }));
+        Grid.SetRow(sizeCell, 0);
+        Grid.SetColumn(sizeCell, 2);
+        typGrid.Children.Add(sizeCell);
+
+        // Cell (1,0): Font Weight
+        FrameworkElement weightCell = BuildSegmentedRow(
+            "Font weight",
+            [("400", "400"), ("500", "500"), ("600", "600"), ("700", "700")],
+            d.Typography.FontWeight.ToString(CultureInfo.InvariantCulture),
+            val =>
+            {
+                if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out int w))
+                {
+                    _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { FontWeight = w } });
+                }
+            });
+        Grid.SetRow(weightCell, 1);
+        Grid.SetColumn(weightCell, 0);
+        typGrid.Children.Add(weightCell);
+
+        // Cell (1,2): Tabular Numerals
+        FrameworkElement tabularCell = BuildToggleRow("Tabular numerals", "Zero jitter on clock & telemetry digits.", d.Typography.UseTabularNumerals,
+            on => _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { UseTabularNumerals = on } }));
+        tabularCell.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetRow(tabularCell, 1);
+        Grid.SetColumn(tabularCell, 2);
+        typGrid.Children.Add(tabularCell);
+
+        fontBody.Children.Add(typGrid);
 
         Button uploadFontBtn = new()
         {
             Style = (Style)FindResource("GhostButtonStyle"),
             Content = "Upload Custom Font (.ttf / .otf)",
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 6, 0, 0),
         };
         uploadFontBtn.Click += OnUploadFontClick;
         fontBody.Children.Add(uploadFontBtn);
@@ -484,17 +545,19 @@ public sealed partial class CustomizerWindow
         if (!oledEnabled)
         {
             triggerRow.IsEnabled = false;
-            triggerRow.Opacity = 0.48;
+            triggerRow.Opacity = 0.42;
             revealRow.IsEnabled = false;
-            revealRow.Opacity = 0.48;
+            revealRow.Opacity = 0.42;
             hideRow.IsEnabled = false;
-            hideRow.Opacity = 0.48;
+            hideRow.Opacity = 0.42;
         }
 
         oledBody.Children.Add(triggerRow);
         oledBody.Children.Add(revealRow);
         oledBody.Children.Add(hideRow);
 
+        placeCard.VerticalAlignment = VerticalAlignment.Stretch;
+        oledCard.VerticalAlignment = VerticalAlignment.Stretch;
         TabBehavior.Children.Add(BuildTwoColGrid(placeCard, oledCard, 12));
     }
 
@@ -546,12 +609,14 @@ public sealed partial class CustomizerWindow
 
         Button testBounceBtn = new()
         {
-            Style = (Style)FindResource("GhostButtonStyle"),
-            Content = "Test Spring Bounce",
+            Style = (Style)FindResource("AmberOutlineButtonStyle"),
+            Content = "Test Bounce",
+            HorizontalAlignment = HorizontalAlignment.Left,
         };
         testBounceBtn.Click += (_, _) =>
         {
-            double dampingRatio = Math.Clamp(d.Animation.SpringDamping / (2.0 * Math.Sqrt(Math.Max(1.0, d.Animation.SpringStiffness * d.Animation.SpringMass))), 0.2, 1.2);
+            AnimationConfig animCfg = _vm.Draft.Animation;
+            double dampingRatio = Math.Clamp(animCfg.SpringDamping / (2.0 * Math.Sqrt(Math.Max(1.0, animCfg.SpringStiffness * animCfg.SpringMass))), 0.2, 1.2);
             double distance = Math.Max(120, bounceStage.ActualWidth - 92);
             DoubleAnimation anim = new(0, distance, TimeSpan.FromMilliseconds(Math.Clamp(600 / Math.Max(0.4, dampingRatio), 320, 900)))
             {
@@ -559,7 +624,7 @@ public sealed partial class CustomizerWindow
                 EasingFunction = new ElasticEase
                 {
                     Oscillations = dampingRatio < 0.7 ? 2 : 1,
-                    Springiness = Math.Clamp(d.Animation.SpringDamping / 8.0, 2.0, 12.0),
+                    Springiness = Math.Clamp(animCfg.SpringDamping / 8.0, 2.0, 12.0),
                     EasingMode = EasingMode.EaseOut,
                 },
             };
@@ -595,6 +660,8 @@ public sealed partial class CustomizerWindow
                 RebuildMotionTab();
             }));
 
+        springCard.VerticalAlignment = VerticalAlignment.Stretch;
+        timingCard.VerticalAlignment = VerticalAlignment.Stretch;
         TabMotion.Children.Add(BuildTwoColGrid(springCard, timingCard, 12));
     }
 
@@ -694,15 +761,36 @@ public sealed partial class CustomizerWindow
         WrapPanel pBtns = new();
         Button importBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Import JSON", Margin = new Thickness(0, 0, 8, 6) };
         importBtn.Click += OnImportPresetClick;
-        Button exportBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Export JSON", Margin = new Thickness(0, 0, 8, 6) };
+        Button exportBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Export JSON", Margin = new Thickness(0, 0, 0, 6) };
         exportBtn.Click += OnExportPresetClick;
-        Button resetBtn = new() { Style = (Style)FindResource("DangerButtonStyle"), Content = "Reset to Defaults", Margin = new Thickness(0, 0, 0, 6) };
-        resetBtn.Click += OnResetDefaultsClick;
         pBtns.Children.Add(importBtn);
         pBtns.Children.Add(exportBtn);
-        pBtns.Children.Add(resetBtn);
         presetBody.Children.Add(pBtns);
 
+        // Visually isolate destructive Reset Defaults below a hairline divider
+        presetBody.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)FindResource("BorderBrushSubtle"),
+            Margin = new Thickness(0, 10, 0, 10),
+        });
+        DockPanel resetRow = new();
+        Button resetBtn = new() { Style = (Style)FindResource("DangerButtonStyle"), Content = "Reset Defaults" };
+        resetBtn.Click += OnResetDefaultsClick;
+        DockPanel.SetDock(resetBtn, Dock.Right);
+        resetRow.Children.Add(resetBtn);
+        resetRow.Children.Add(new TextBlock
+        {
+            Text = "Restores factory defaults immediately.",
+            FontSize = 11,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+        });
+        presetBody.Children.Add(resetRow);
+
+        diagCard.VerticalAlignment = VerticalAlignment.Stretch;
+        presetCard.VerticalAlignment = VerticalAlignment.Stretch;
         TabAdvanced.Children.Add(BuildTwoColGrid(diagCard, presetCard, 12));
 
         // Row 3: Rendering Backend & Native Engine Seams (Read-Only)
@@ -727,6 +815,26 @@ public sealed partial class CustomizerWindow
         // Row 4: Collapsible config.json Inspector
         Border inspectorCard = BuildCard(out StackPanel inspBody);
         DockPanel inspHdr = new();
+        StackPanel inspRight = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Border validPill = new()
+        {
+            Background = (Brush)FindResource("MossSoftBrush"),
+            BorderBrush = (Brush)FindResource("MossBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 2, 8, 2),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = "Valid JSON",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)FindResource("MossGlowBrush"),
+            },
+        };
+        inspRight.Children.Add(validPill);
+
         Button toggleInsp = new()
         {
             Style = (Style)FindResource("GhostButtonStyle"),
@@ -739,23 +847,29 @@ public sealed partial class CustomizerWindow
             _configInspectorOpen = !_configInspectorOpen;
             RebuildAdvancedTab();
         };
-        DockPanel.SetDock(toggleInsp, Dock.Right);
-        inspHdr.Children.Add(toggleInsp);
-        inspHdr.Children.Add(new TextBlock
+        inspRight.Children.Add(toggleInsp);
+        DockPanel.SetDock(inspRight, Dock.Right);
+        inspHdr.Children.Add(inspRight);
+
+        StackPanel inspTitleRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        inspTitleRow.Children.Add(BuildAmberDiamond(6));
+        inspTitleRow.Children.Add(new TextBlock
         {
-            Text = "config.json Inspector · Valid JSON",
-            FontSize = 13.5,
+            Text = "CONFIG.JSON INSPECTOR",
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            Foreground = (Brush)FindResource("TextSecondaryBrush"),
+            Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         });
+        inspHdr.Children.Add(inspTitleRow);
         inspBody.Children.Add(inspHdr);
 
         if (_configInspectorOpen)
         {
             string formatted = _vm.GetFormattedDraftJson();
-            StackPanel actions = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 8) };
-            Button copyJsonBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Copy JSON", Margin = new Thickness(0, 0, 8, 0) };
+            StackPanel actions = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 8) };
+            Button copyJsonBtn = new() { Style = (Style)FindResource("AmberOutlineButtonStyle"), Content = "Copy JSON", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
             copyJsonBtn.Click += (_, _) =>
             {
                 Clipboard.SetText(formatted);
@@ -787,7 +901,9 @@ public sealed partial class CustomizerWindow
         Border row = new()
         {
             CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF)),
+            Background = (Brush)FindResource("InputBgBrush"),
+            BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
+            BorderThickness = new Thickness(1),
             Padding = new Thickness(10, 7, 10, 7),
             Margin = new Thickness(0, 0, 0, 6),
         };
@@ -893,29 +1009,29 @@ public sealed partial class CustomizerWindow
             AngleDegrees = source?.AngleDegrees ?? 135f,
             Stops =
             [
-                new GradientStopConfig { Offset = 0f, ColorHex = "#1A1F2C" },
-                new GradientStopConfig { Offset = 1f, ColorHex = "#0F1219" },
+                new GradientStopConfig { Offset = 0f, ColorHex = "#252A27" },
+                new GradientStopConfig { Offset = 1f, ColorHex = "#111412" },
             ],
         };
     }
 
     private Border BuildInlineNoticeBadge(string text, bool isWarning = false)
     {
-        Color bg = isWarning
-            ? Color.FromArgb(0x22, 0xF5, 0x9E, 0x0B)
-            : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF);
-        Color stroke = isWarning
-            ? Color.FromArgb(0x55, 0xF5, 0x9E, 0x0B)
-            : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
+        Brush bg = isWarning
+            ? (Brush)FindResource("AccentSoftBrush")
+            : (Brush)FindResource("InputBgBrush");
+        Brush stroke = isWarning
+            ? (Brush)FindResource("AccentBorderBrush")
+            : (Brush)FindResource("BorderBrushSubtle");
         Brush fg = isWarning
-            ? CreateFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24))
+            ? (Brush)FindResource(_isLightMode ? "AccentBrush" : "AccentHighlightBrush")
             : (Brush)FindResource("TextMutedBrush");
 
         return new Border
         {
             CornerRadius = new CornerRadius(7),
-            Background = CreateFrozenBrush(bg),
-            BorderBrush = CreateFrozenBrush(stroke),
+            Background = bg,
+            BorderBrush = stroke,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 5, 8, 5),
             Margin = new Thickness(0, -2, 0, 8),

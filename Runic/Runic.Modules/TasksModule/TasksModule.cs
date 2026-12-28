@@ -1,6 +1,7 @@
 using System.Globalization;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
+using Runic.Modules.Common;
 
 namespace Runic.Modules.TasksModule;
 
@@ -212,8 +213,13 @@ public sealed class TasksPopoverContent : IPopoverContent
                 context.DrawText(snzLabel, snoozeRect.X + ((snoozeRect.Width - sw) * 0.5f), midY, tokens.TextSecondaryHex, 0.90f, font - 2.5f, 500, true);
             }
 
-            float dw = context.MeasureTextWidth("×", font, 500, false);
-            context.DrawText("×", delRect.X + ((delRect.Width - dw) * 0.5f), midY, tokens.TextSecondaryHex, 0.72f, font, 500, false);
+            ModuleVectorIcons.DrawClose(
+                context,
+                delRect.X + (delRect.Width * 0.5f),
+                delRect.Y + (delRect.Height * 0.5f),
+                10f * dpi,
+                tokens.TextSecondaryHex,
+                0.78f);
 
             _rows.Add(new TaskRowHit(t.Id, checkRect, snoozeRect, delRect, !t.IsCompleted));
             y += 30f * dpi;

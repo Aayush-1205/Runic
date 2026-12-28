@@ -322,7 +322,7 @@ public sealed partial class CustomizerWindow
             Button btn = new()
             {
                 Content = opt,
-                Style = (Style)FindResource(active ? "PrimaryButtonStyle" : "GhostButtonStyle"),
+                Style = (Style)FindResource(active ? "AmberOutlineButtonStyle" : "GhostButtonStyle"),
                 FontSize = 11,
                 Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(0, 0, 5, 5),

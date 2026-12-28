@@ -59,27 +59,27 @@ internal sealed class CustomizerViewModel
         new("runic.clock", "Clock & Calendar", "Tabular clock with minute-boundary wakes, world clocks, and month-grid popover.", LayoutZone.Right, "System", "#6CA6FF"),
         new("runic.volume", "Volume", "Standalone speaker icon with live % or Muted readout, wheel scroll, and audio flyout.", LayoutZone.Right, "System", "#38BDF8"),
         new("runic.battery", "Battery", "Semantic-colored battery icon with live % readout (auto-hidden on desktops).", LayoutZone.Right, "System", "#22C55E"),
-        new("runic.system", "System Status", "Network/Wi-Fi icon, muted mic indicator, privacy dot, and Quick Controls panel.", LayoutZone.Right, "System", "#818CF8"),
-        new("runic.media", "Live Media Pill", "SMTC now-playing pill with lazy album art, lyrics, visualizer, and transport popover.", LayoutZone.Center, "Media", "#F472B6"),
-        new("runic.clipboard", "Clipboard History", "Privacy-aware clipboard history with text, images, files, and hex color swatches.", LayoutZone.Right, "Productivity", "#34D399"),
+        new("runic.system", "System Status", "Network/Wi-Fi icon, muted mic indicator, privacy dot, and Quick Controls panel.", LayoutZone.Right, "System", "#84CC16"),
+        new("runic.media", "Live Media Pill", "SMTC now-playing pill with lazy album art, lyrics, visualizer, and transport popover.", LayoutZone.Center, "Media", "#FB923C"),
+        new("runic.clipboard", "Clipboard History", "Privacy-aware clipboard history with text, images, files, and hex color swatches.", LayoutZone.Right, "Productivity", "#65A30D"),
         new("runic.fileshelf", "File Shelf", "Path-only drop zone for quick Open, Reveal in Explorer, and Add File.", LayoutZone.Right, "Productivity", "#FBBF24"),
-        new("runic.cpu", "CPU Usage", "Standalone CPU pill with pinnable utilization area graph and freq/core cards.", LayoutZone.Left, "Telemetry", "#6CA6FF"),
-        new("runic.ram", "Memory Usage", "Standalone RAM pill with pinnable area graph and used/cached/swap cards.", LayoutZone.Left, "Telemetry", "#34D399"),
-        new("runic.gpu", "GPU Usage", "Standalone GPU pill with pinnable area graph and VRAM/shared memory cards.", LayoutZone.Left, "Telemetry", "#A78BFA"),
-        new("runic.traffic", "Network Traffic", "Live ↓/↑ rate pill with persistent Session/Today/All-Time totals popover.", LayoutZone.Left, "Telemetry", "#38BDF8"),
-        new("runic.stats", "System Stats (Grouped)", "Combined telemetry pill opening a tabbed CPU, RAM, GPU, and Traffic dialog.", LayoutZone.Left, "Telemetry", "#2DD4BF"),
-        new("runic.weather", "Weather", "Open-Meteo current conditions with vector icons and 3-day forecast.", LayoutZone.Left, "Telemetry", "#60A5FA"),
+        new("runic.cpu", "CPU Usage", "Standalone CPU pill with pinnable utilization area graph and freq/core cards.", LayoutZone.Left, "Telemetry", "#F59E0B"),
+        new("runic.ram", "Memory Usage", "Standalone RAM pill with pinnable area graph and used/cached/swap cards.", LayoutZone.Left, "Telemetry", "#65A30D"),
+        new("runic.gpu", "GPU Usage", "Standalone GPU pill with pinnable area graph and VRAM/shared memory cards.", LayoutZone.Left, "Telemetry", "#EA580C"),
+        new("runic.traffic", "Network Traffic", "Live ↓/↑ rate pill with persistent Session/Today/All-Time totals popover.", LayoutZone.Left, "Telemetry", "#A3AAA2"),
+        new("runic.stats", "System Stats (Grouped)", "Combined telemetry pill opening a tabbed CPU, RAM, GPU, and Traffic dialog.", LayoutZone.Left, "Telemetry", "#84CC16"),
+        new("runic.weather", "Weather", "Open-Meteo current conditions with vector icons and 3-day forecast.", LayoutZone.Left, "Telemetry", "#FDE047"),
         new("runic.timer", "Timer & Pomodoro", "Zero-drift countdown timer with Pomodoro presets and completion alert.", LayoutZone.Center, "Productivity", "#FB923C"),
-        new("runic.tasks", "Tasks & Reminders", "Quick task list with +15m/+1h due chips, reminders, and snooze.", LayoutZone.Right, "Productivity", "#A78BFA"),
+        new("runic.tasks", "Tasks & Reminders", "Quick task list with +15m/+1h due chips, reminders, and snooze.", LayoutZone.Right, "Productivity", "#D97706"),
         new("runic.notes", "Quick Notes", "Debounced scratchpad saved automatically to %APPDATA%\\Runic\\notes.md.", LayoutZone.Right, "Productivity", "#FDE047"),
-        new("runic.aiagent", "AI Agent Status", "Hybrid task card feed combining agent-status.json watcher + IDE/CLI detection.", LayoutZone.Left, "Developer", "#C084FC"),
-        new("runic.servers", "Dev Servers", "Running localhost server cards with HTTP probing, runtime badges, Copy URL, and guarded Stop.", LayoutZone.Left, "Developer", "#4ADE80"),
-        new("runic.capture", "Screen Capture", "Screenshot snipping and recording toggle with active recording dot.", LayoutZone.Right, "Media", "#FB7185"),
+        new("runic.aiagent", "AI Agent Status", "Hybrid task card feed combining agent-status.json watcher + IDE/CLI detection.", LayoutZone.Left, "Developer", "#F59E0B"),
+        new("runic.servers", "Dev Servers", "Running localhost server cards with HTTP probing, runtime badges, Copy URL, and guarded Stop.", LayoutZone.Left, "Developer", "#65A30D"),
+        new("runic.capture", "Screen Capture", "Screenshot snipping and recording toggle with active recording dot.", LayoutZone.Right, "Media", "#EA580C"),
         new("runic.notifications", "Notifications Inbox", "Captured alert inbox with unread badge, snooze, dismiss, and clear.", LayoutZone.Right, "System", "#F59E0B"),
-        new("runic.webdrawer", "Web Drawer", "Horizontal tinted site tile grid with cached favicons, filters, and inline Add/Edit.", LayoutZone.Right, "Shell", "#22D3EE"),
-        new("runic.launcher", "App Launcher", "Preset-based 2-column quick app and URL launcher grid.", LayoutZone.Left, "Shell", "#A3E635"),
-        new("runic.power", "Power Pill", "Lock, Sleep, Hibernate, Sign Out, Restart, and Shut Down with confirm guard.", LayoutZone.Right, "System", "#F87171"),
-        new("debug.status", "Debug Status", "Diagnostic proof-of-life status rune with RAM/FPS hover readout.", LayoutZone.Left, "Developer", "#94A3B8"),
+        new("runic.webdrawer", "Web Drawer", "Horizontal tinted site tile grid with cached favicons, filters, and inline Add/Edit.", LayoutZone.Right, "Shell", "#A3AAA2"),
+        new("runic.launcher", "App Launcher", "Preset-based 2-column quick app and URL launcher grid.", LayoutZone.Left, "Shell", "#84CC16"),
+        new("runic.power", "Power Pill", "Lock, Sleep, Hibernate, Sign Out, Restart, and Shut Down with confirm guard.", LayoutZone.Right, "System", "#DC2626"),
+        new("debug.status", "Debug Status", "Diagnostic proof-of-life status rune with RAM/FPS hover readout.", LayoutZone.Left, "Developer", "#8C958E"),
     ];
 
     private readonly RunicConfigService _configService;
@@ -166,9 +166,9 @@ internal sealed class CustomizerViewModel
     {
         string normalized = themeName switch
         {
-            "Graphite" => "Graphite",
+            "Light Parchment-Stone" => "Light Parchment-Stone",
             "Follow Bar Theme" => "Follow Bar Theme",
-            _ => "Obsidian",
+            _ => "Stone Core",
         };
         if (string.Equals(_prefs.CustomizerTheme, normalized, StringComparison.Ordinal))
         {
@@ -606,7 +606,7 @@ internal sealed class CustomizerViewModel
                 p.Manifest.Description,
                 p.Manifest.DefaultZone,
                 "Plugins",
-                "#A78BFA",
+                "#65A30D",
                 IsExternal: true,
                 Version: p.Manifest.Version,
                 Author: p.Manifest.Author,
@@ -640,7 +640,7 @@ internal sealed class CustomizerViewModel
                     p.Manifest.Description,
                     p.Manifest.DefaultZone,
                     "Plugins",
-                    "#A78BFA",
+                    "#65A30D",
                     IsExternal: true,
                     Version: p.Manifest.Version,
                     Author: p.Manifest.Author,
@@ -1499,8 +1499,8 @@ internal sealed class CustomizerViewModel
                 AngleDegrees = 135f,
                 Stops =
                 [
-                    new GradientStopConfig { Offset = 0f, ColorHex = "#1A1F2C" },
-                    new GradientStopConfig { Offset = 1f, ColorHex = "#0F1219" },
+                    new GradientStopConfig { Offset = 0f, ColorHex = "#252A27" },
+                    new GradientStopConfig { Offset = 1f, ColorHex = "#111412" },
                 ],
             };
         }

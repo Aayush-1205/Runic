@@ -1,31 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Runic Cyber Obsidian Optical Tray Icon">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" role="img" aria-label="Runic Stone Core Tray Icon">
   <defs>
-    <linearGradient id="traySlate" x1="10%" y1="6%" x2="90%" y2="94%">
-      <stop offset="0%" stop-color="#94A3B8" />
-      <stop offset="50%" stop-color="#525B6B" />
-      <stop offset="100%" stop-color="#64748B" />
+    <linearGradient id="sct_stone" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A524C" />
+      <stop offset="45%" stop-color="#252A27" />
+      <stop offset="100%" stop-color="#141715" />
     </linearGradient>
-    <linearGradient id="trayRim" x1="10%" y1="22%" x2="90%" y2="78%">
-      <stop offset="0%" stop-color="#A855F7" />
-      <stop offset="100%" stop-color="#22D3EE" />
-    </linearGradient>
-    <linearGradient id="trayRaido" x1="18%" y1="8%" x2="86%" y2="92%">
-      <stop offset="0%" stop-color="#C084FC" />
-      <stop offset="40%" stop-color="#A855F7" />
-      <stop offset="100%" stop-color="#22D3EE" />
+    <linearGradient id="sct_rune" x1="11" y1="7" x2="21" y2="25" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="52%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
     </linearGradient>
   </defs>
-  <polygon points="16,1.6 28.5,8.8 28.5,23.2 16,30.4 3.5,23.2 3.5,8.8"
-           fill="#0D1018"
-           stroke="url(#traySlate)"
-           stroke-width="1.8"
-           stroke-linejoin="miter" />
-  <polygon points="16,3.8 26.6,9.9 26.6,22.1 16,28.2 5.4,22.1 5.4,9.9"
-           fill="none"
-           stroke="url(#trayRim)"
-           stroke-width="1.1"
-           stroke-linejoin="miter" />
-  <path d="M10.4,6.4 L12.9,8.0 L12.9,9.2 L18.0,9.2 L21.7,12.5 L21.7,15.6 L17.6,18.7 L22.4,25.5 L19.4,25.5 L15.2,19.1 L12.9,19.1 L12.9,24.8 L10.4,26.2 Z M12.9,11.6 L12.9,16.8 L16.6,16.8 L18.9,14.9 L18.9,13.4 L16.9,11.6 Z"
-        fill="url(#trayRaido)"
-        fill-rule="evenodd" />
+
+  <!-- Bold optical rounded-square carved slate plaque -->
+  <rect x="2" y="2" width="28" height="28" rx="6.5" fill="url(#sct_stone)" stroke="#6B736C" stroke-width="1" />
+  <rect x="4.5" y="4.5" width="23" height="23" rx="4.5" fill="#121513" stroke="#080A09" stroke-width="0.9" />
+
+  <!-- Crevice moss accents tuned for 16px-24px legibility -->
+  <path d="M22.5 2.4 C25.5 2.4 28.8 4.8 29.6 8.2 C28.2 7.2 26.2 5.4 22.5 2.4Z" fill="#65A30D" />
+  <circle cx="27.2" cy="6.2" r="1.2" fill="#84CC16" />
+  <path d="M2.6 24 C3.4 27 5.5 29.2 8.4 29.6 C7 28 5 26 2.6 24Z" fill="#4D7C0F" />
+
+  <!-- Bold ember-gold Raido R rune -->
+  <path d="M12.2 24 L12.2 8 L20.2 12.6 L14.1 16.4 L20.6 24" stroke="url(#sct_rune)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M12.2 24 L12.2 8 L20.2 12.6 L14.1 16.4 L20.6 24" stroke="#FEF08A" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />
 </svg>

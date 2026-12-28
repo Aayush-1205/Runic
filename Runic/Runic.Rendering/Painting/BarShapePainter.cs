@@ -13,6 +13,16 @@ public static class BarShapePainter
     private static readonly Lock s_noiseGate = new();
     private static SKShader? s_noiseShader;
 
+    private static readonly SKColor s_stoneTopBevel = new(0x4A, 0x52, 0x4C);
+    private static readonly SKColor s_stoneMidBevel = new(0x3A, 0x41, 0x3C);
+    private static readonly SKColor s_stoneLowerBevel = new(0x1F, 0x24, 0x21);
+    private static readonly SKColor s_stoneBottomEdge = new(0x08, 0x0A, 0x09);
+    private static readonly SKColor s_stoneSurfaceFallback = new(0x1A, 0x1D, 0x1B);
+    private static readonly SKColor s_stoneAmber = new(0xF5, 0x9E, 0x0B);
+
+    public static bool IsStoneCore(ThemeTokens tokens) =>
+        string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
+
     public static void DrawIslandSurface(
         SKCanvas canvas,
         RectF boundsPx,
@@ -51,9 +61,10 @@ public static class BarShapePainter
             canvas.RestoreToCount(save);
         }
 
-        SKColor tintBase = ThemePainter.ParseColor(tokens.SurfaceTintHex, new SKColor(0x14, 0x16, 0x1B));
-        SKColor borderBase = ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White);
-        SKColor accent = ThemePainter.ParseColor(tokens.AccentHex, new SKColor(0x6C, 0xA6, 0xFF));
+        bool isStoneCore = IsStoneCore(tokens) && !tokens.IsHighContrast;
+        SKColor tintBase = ThemePainter.ParseColor(tokens.SurfaceTintHex, isStoneCore ? s_stoneSurfaceFallback : new SKColor(0x14, 0x16, 0x1B));
+        SKColor borderBase = ThemePainter.ParseColor(tokens.BorderColorHex, isStoneCore ? s_stoneTopBevel : SKColors.White);
+        SKColor accent = ThemePainter.ParseColor(tokens.AccentHex, isStoneCore ? s_stoneAmber : new SKColor(0x6C, 0xA6, 0xFF));
 
         float activeMix = Math.Clamp((hoverBlend * 0.08f) + (pressBlend * 0.18f), 0f, 0.35f);
         float fillOpacity = Math.Clamp(tokens.SurfaceOpacity + (hoverBlend * 0.08f), 0.1f, 1f);
@@ -74,19 +85,28 @@ public static class BarShapePainter
 
         DrawFrostedAndSheenOverlays(canvas, path, rect, dpiScale, tokens);
 
+        if (isStoneCore)
+        {
+            DrawStoneCoreBevelHairlines(canvas, path, rect, dpiScale, shapeMode, accent, hoverBlend, pressBlend);
+        }
+
         float borderWidthPx = Math.Max(1f, tokens.BorderWidthDip * dpiScale);
         float borderOpacity = Math.Clamp(tokens.BorderOpacity + (hoverBlend * 0.12f) + (pressBlend * 0.24f), 0f, 1f);
         byte borderAlpha = (byte)Math.Clamp((int)Math.Round(borderOpacity * 255f), 0, 255);
         if (borderAlpha > 0)
         {
-            SKColor borderColor = Blend(borderBase, accent, Math.Clamp((hoverBlend * 0.35f) + (pressBlend * 0.65f), 0f, 1f))
-                .WithAlpha(borderAlpha);
+            float accentMix = Math.Clamp((hoverBlend * 0.35f) + (pressBlend * 0.65f), 0f, 1f);
+            using SKShader? bevelShader = isStoneCore
+                ? CreateStoneCoreBevelShader(rect, borderAlpha, accent, accentMix)
+                : null;
+            SKColor borderColor = Blend(borderBase, accent, accentMix).WithAlpha(borderAlpha);
             using SKPaint borderPaint = new()
             {
                 IsAntialias = true,
                 Style = SKPaintStyle.Stroke,
                 StrokeWidth = borderWidthPx,
                 Color = borderColor,
+                Shader = bevelShader,
             };
 
             int save = canvas.Save();
@@ -129,16 +149,21 @@ public static class BarShapePainter
         }
 
         float borderWidthPx = Math.Max(0.75f, 0.75f * dpiScale);
-        byte strokeAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.BorderOpacity * 0.5f, 0f, 0.35f) * 255f), 0, 120);
+        bool isStoneCore = IsStoneCore(tokens) && !tokens.IsHighContrast;
+        byte strokeAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.BorderOpacity * (isStoneCore ? 0.62f : 0.5f), 0f, 0.45f) * 255f), 0, 140);
         if (strokeAlpha > 0)
         {
-            SKColor strokeColor = ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(strokeAlpha);
+            SKColor strokeColor = ThemePainter.ParseColor(tokens.BorderColorHex, isStoneCore ? s_stoneMidBevel : SKColors.White).WithAlpha(strokeAlpha);
+            using SKShader? bevel = isStoneCore
+                ? CreateStoneCoreBevelShader(rect, strokeAlpha, s_stoneAmber, 0f)
+                : null;
             using SKPaint stroke = new()
             {
                 IsAntialias = true,
                 Style = SKPaintStyle.Stroke,
                 StrokeWidth = borderWidthPx,
                 Color = strokeColor,
+                Shader = bevel,
             };
             canvas.DrawRoundRect(rect, radiusPx, radiusPx, stroke);
         }
@@ -175,7 +200,9 @@ public static class BarShapePainter
             canvas.DrawRoundRect(shadowRect, radiusPx, radiusPx, shadowPaint);
         }
 
-        SKColor tint = ThemePainter.ParseColor(tokens.SurfaceTintHex, new SKColor(0x14, 0x16, 0x1B));
+        bool isStoneCore = IsStoneCore(tokens) && !tokens.IsHighContrast;
+        SKColor tint = ThemePainter.ParseColor(tokens.SurfaceTintHex, isStoneCore ? s_stoneSurfaceFallback : new SKColor(0x14, 0x16, 0x1B));
+        SKColor cardAccent = ThemePainter.ParseColor(tokens.AccentHex, isStoneCore ? s_stoneAmber : new SKColor(0x6C, 0xA6, 0xFF));
         float fillOpacity = Math.Clamp(tokens.SurfaceOpacity + 0.10f, 0.22f, 0.98f);
         byte fillAlpha = (byte)Math.Clamp((int)Math.Round(fillOpacity * 255f), 50, 250);
         using (SKShader? grad = GradientPainter.CreateLinearShader(cardRect, tokens.SurfaceGradient, fillOpacity, tint))
@@ -250,24 +277,33 @@ public static class BarShapePainter
 
         DrawFrostedAndSheenOverlays(canvas, path, cardRect, dpiScale, tokens);
 
+        if (isStoneCore)
+        {
+            DrawStoneCoreBevelHairlines(canvas, path, cardRect, dpiScale, BarShapeMode.FloatingPill, cardAccent, 0f, 0f);
+        }
+
         float borderWidthPx = Math.Max(1f, tokens.BorderWidthDip * dpiScale);
-        byte borderAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.BorderOpacity + 0.06f, 0f, 1f) * 255f), 0, 255);
+        byte borderAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.BorderOpacity + (isStoneCore ? 0.14f : 0.06f), 0f, 1f) * 255f), 0, 255);
         if (borderAlpha > 0)
         {
             SKColor borderColor = accentTint.HasValue
                 ? accentTint.Value.WithAlpha((byte)Math.Clamp((int)borderAlpha + 26, 0, 170))
-                : ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(borderAlpha);
+                : ThemePainter.ParseColor(tokens.BorderColorHex, isStoneCore ? s_stoneTopBevel : SKColors.White).WithAlpha(borderAlpha);
             SKRect strokeRect = new(
                 cardRect.Left + (borderWidthPx * 0.5f),
                 cardRect.Top + (borderWidthPx * 0.5f),
                 cardRect.Right - (borderWidthPx * 0.5f),
                 cardRect.Bottom - (borderWidthPx * 0.5f));
+            using SKShader? bevelShader = isStoneCore && !accentTint.HasValue
+                ? CreateStoneCoreBevelShader(strokeRect, borderAlpha, s_stoneAmber, 0f)
+                : null;
             using SKPaint borderPaint = new()
             {
                 IsAntialias = true,
                 Style = SKPaintStyle.Stroke,
                 StrokeWidth = borderWidthPx,
                 Color = borderColor,
+                Shader = bevelShader,
             };
             canvas.DrawRoundRect(strokeRect, radiusPx, radiusPx, borderPaint);
         }
@@ -368,6 +404,71 @@ public static class BarShapePainter
             s_noiseShader ??= SKShader.CreatePerlinNoiseFractalNoise(0.85f, 0.85f, 2, 13.7f);
             return s_noiseShader;
         }
+    }
+
+    private static SKShader CreateStoneCoreBevelShader(SKRect rect, byte alpha, SKColor accent, float accentMix)
+    {
+        float t = Math.Clamp(accentMix, 0f, 1f);
+        SKColor top = Blend(s_stoneTopBevel, accent, t * 0.85f).WithAlpha(alpha);
+        SKColor mid = Blend(s_stoneMidBevel, accent, t * 0.65f).WithAlpha(alpha);
+        SKColor lower = Blend(s_stoneLowerBevel, accent, t * 0.45f).WithAlpha(alpha);
+        SKColor bottom = Blend(s_stoneBottomEdge, accent, t * 0.35f).WithAlpha((byte)Math.Clamp((int)alpha + 32, 0, 255));
+        return SKShader.CreateLinearGradient(
+            new SKPoint(rect.Left, rect.Top),
+            new SKPoint(rect.Left, rect.Bottom),
+            [top, mid, lower, bottom],
+            [0f, 0.35f, 0.88f, 1f],
+            SKShaderTileMode.Clamp);
+    }
+
+    private static void DrawStoneCoreBevelHairlines(
+        SKCanvas canvas,
+        SKPath clipPath,
+        SKRect rect,
+        float dpiScale,
+        BarShapeMode shapeMode,
+        SKColor accent,
+        float hoverBlend,
+        float pressBlend)
+    {
+        int save = canvas.Save();
+        canvas.ClipPath(clipPath, SKClipOperation.Intersect, antialias: true);
+
+        float strokePx = Math.Max(1f, dpiScale);
+        float topY = rect.Top + (strokePx * 1.15f);
+        float botY = rect.Bottom - (strokePx * 1.15f);
+
+        // Top-lit slate specular hairline (#4A524C, warming subtly toward the active accent on hover/press).
+        if (shapeMode != BarShapeMode.TopNotch)
+        {
+            float warmMix = Math.Clamp((hoverBlend * 0.25f) + (pressBlend * 0.40f), 0f, 0.5f);
+            byte topAlpha = (byte)Math.Clamp((int)Math.Round(122f + (hoverBlend * 48f)), 0, 195);
+            SKColor topColor = Blend(s_stoneTopBevel, accent, warmMix).WithAlpha(topAlpha);
+            using SKPaint topPaint = new()
+            {
+                IsAntialias = true,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = strokePx,
+                Color = topColor,
+            };
+            canvas.DrawLine(rect.Left + (4f * dpiScale), topY, rect.Right - (4f * dpiScale), topY, topPaint);
+        }
+
+        // Recessed deep bottom edge groove (#080A09).
+        float insetX = shapeMode == BarShapeMode.TopNotch ? GetNotchEarPaddingPx(dpiScale) : 4f * dpiScale;
+        if (rect.Right - insetX > rect.Left + insetX)
+        {
+            using SKPaint bottomPaint = new()
+            {
+                IsAntialias = true,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = strokePx,
+                Color = s_stoneBottomEdge.WithAlpha(185),
+            };
+            canvas.DrawLine(rect.Left + insetX, botY, rect.Right - insetX, botY, bottomPaint);
+        }
+
+        canvas.RestoreToCount(save);
     }
 
     private static SKColor Blend(SKColor a, SKColor b, float t)

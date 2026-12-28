@@ -291,7 +291,16 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
             return;
         }
 
+        bool isStoneCore = BarShapePainter.IsStoneCore(tokens) && !tokens.IsHighContrast;
         SKColor color = ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(72);
+        using SKShader? stoneSepShader = isStoneCore
+            ? SKShader.CreateLinearGradient(
+                new SKPoint(0f, y1),
+                new SKPoint(0f, y2),
+                [new SKColor(0xF5, 0x9E, 0x0B, 96), new SKColor(0x4A, 0x52, 0x4C, 76), new SKColor(0x65, 0xA3, 0x0D, 96)],
+                [0f, 0.5f, 1f],
+                SKShaderTileMode.Clamp)
+            : null;
         using SKPaint paint = new()
         {
             IsAntialias = true,
@@ -299,6 +308,7 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
             StrokeWidth = Math.Max(1f, dpi * 0.9f),
             StrokeCap = SKStrokeCap.Round,
             Color = color,
+            Shader = stoneSepShader,
         };
 
         if (hasLeft && hasCenter && centerMin > leftMax + 1f)
@@ -372,14 +382,24 @@ public sealed class SkiaOverlaySurfaceRenderer : IDisposable
             return;
         }
 
+        bool isStoneCore = BarShapePainter.IsStoneCore(tokens) && !tokens.IsHighContrast;
         SKColor color = ThemePainter.ParseColor(tokens.BorderColorHex, SKColors.White).WithAlpha(52);
+        using SKShader? stoneClockShader = isStoneCore
+            ? SKShader.CreateLinearGradient(
+                new SKPoint(0f, y1),
+                new SKPoint(0f, y2),
+                [new SKColor(0xF5, 0x9E, 0x0B, 108), new SKColor(0x4A, 0x52, 0x4C, 68), new SKColor(0x65, 0xA3, 0x0D, 108)],
+                [0f, 0.5f, 1f],
+                SKShaderTileMode.Clamp)
+            : null;
         using SKPaint paint = new()
         {
             IsAntialias = true,
             Style = SKPaintStyle.Stroke,
-            StrokeWidth = Math.Max(1f, dpi * 0.85f),
+            StrokeWidth = Math.Max(1f, dpi * (isStoneCore ? 1.0f : 0.85f)),
             StrokeCap = SKStrokeCap.Round,
             Color = color,
+            Shader = stoneClockShader,
         };
 
         float minGapPx = 3f * dpi;

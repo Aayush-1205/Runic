@@ -205,7 +205,7 @@ public sealed class ServersPopoverContent : IPopoverContent
             context.DrawRoundedRectStroke(row, 8f * dpi, Math.Max(1f, dpi * 0.7f), tokens.BorderColorHex, hovered ? 0.26f : 0.14f);
 
             // Runtime icon badge
-            (string badgeText, string badgeHex) = RuntimeBadge(s.RuntimeKind);
+            (string badgeText, string badgeHex) = RuntimeBadge(s.RuntimeKind, tokens);
             RectF badge = new(row.X + (8f * dpi), row.Y + (7f * dpi), 28f * dpi, 28f * dpi);
             context.DrawRoundedRect(badge, 7f * dpi, badgeHex, 0.22f);
             context.DrawRoundedRectStroke(badge, 7f * dpi, Math.Max(1f, dpi * 0.75f), badgeHex, 0.45f);
@@ -374,15 +374,19 @@ public sealed class ServersPopoverContent : IPopoverContent
         return default;
     }
 
-    private static (string Label, string ColorHex) RuntimeBadge(string runtimeKind) => runtimeKind switch
+    private static (string Label, string ColorHex) RuntimeBadge(string runtimeKind, ThemeTokens tokens)
     {
-        "Node" => ("JS", "#34D399"),
-        ".NET" => (".NET", "#A78BFA"),
-        "Python" => ("PY", "#F59E0B"),
-        "Docker" => ("DK", "#38BDF8"),
-        "Go" => ("GO", "#2DD4BF"),
-        _ => ("SV", "#94A3B8"),
-    };
+        bool isStoneCore = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
+        return runtimeKind switch
+        {
+            "Node" => ("JS", isStoneCore ? "#84CC16" : "#34D399"),
+            ".NET" => (".NET", isStoneCore ? "#FBBF24" : "#A78BFA"),
+            "Python" => ("PY", "#F59E0B"),
+            "Docker" => ("DK", isStoneCore ? "#A3AAA2" : "#38BDF8"),
+            "Go" => ("GO", isStoneCore ? "#65A30D" : "#2DD4BF"),
+            _ => ("SV", "#94A3B8"),
+        };
+    }
 
     private static string StatusColor(LocalServerInfo s, ThemeTokens tokens)
     {

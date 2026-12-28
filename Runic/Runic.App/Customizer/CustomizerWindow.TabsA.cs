@@ -35,7 +35,7 @@ public sealed partial class CustomizerWindow
         Border c1 = BuildStatCard("Active Shape", CustomizerViewModel.GetShapeDisplayName(effectiveShape), string.Create(CultureInfo.InvariantCulture, $"Height {d.General.BarHeightDip:0} dp · {d.General.MonitorTarget}"), CustomizerIcons.Layout);
         Border c2 = BuildStatCard("Active Theme", activeTheme.Name, string.Create(CultureInfo.InvariantCulture, $"{d.Appearance.BackdropMode} · {(int)Math.Round(d.Appearance.SurfaceOpacity * 100)}% opacity"), CustomizerIcons.Palette);
         Border c3 = BuildStatCard("Enabled Runes", string.Create(CultureInfo.InvariantCulture, $"{d.Modules.Enabled.Count}"), string.Create(CultureInfo.InvariantCulture, $"L:{d.Layout.Left.Count} · C:{d.Layout.Center.Count} · R:{d.Layout.Right.Count}"), CustomizerIcons.Modules);
-        Border c4 = BuildStatCard("Idle Footprint", "0 FPS", d.General.AlwaysOnTop ? "Always on top overlay" : "Standard z-order", CustomizerIcons.Cpu);
+        Border c4 = BuildStatCard("Idle Footprint", "0 FPS", d.General.AlwaysOnTop ? "Always on top overlay" : "Standard z-order", CustomizerIcons.Cpu, valueBrushKey: "MossGlowBrush");
 
         TabOverview.Children.Add(BuildTwoColGrid(c1, c2, 12));
         TabOverview.Children.Add(BuildTwoColGrid(c3, c4, 12));
@@ -53,32 +53,33 @@ public sealed partial class CustomizerWindow
         quickBody.Children.Add(actions);
         TabOverview.Children.Add(quickCard);
 
-        // Staged Changes Reminder (only when pending)
+        // Staged Changes Reminder (no competing primary CTA — Apply to Bar lives solely in the locked footer)
         IReadOnlyList<StagedChangeItem> staged = _vm.GetStagedChanges();
         if (staged.Count > 0)
         {
             Border stagedCard = BuildCard(out StackPanel stagedBody);
+            stagedCard.BorderBrush = (Brush)FindResource("AccentBorderBrush");
             stagedBody.Children.Add(BuildCardHeading(string.Create(CultureInfo.InvariantCulture, $"{staged.Count} Pending Draft Change(s)")));
             stagedBody.Children.Add(new TextBlock
             {
-                Text = "Changes remain staged until you click Apply to Bar or Apply Selected in the floating review bar.",
+                Text = "Changes remain staged until you commit with Apply to Bar in the footer bar below.",
                 FontSize = 12,
                 Foreground = (Brush)FindResource("TextSecondaryBrush"),
                 Margin = new Thickness(0, 0, 0, 10),
             });
             StackPanel btnRow = new() { Orientation = Orientation.Horizontal };
-            Button reviewBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Review / Deselect", Margin = new Thickness(0, 0, 8, 0) };
+            Button reviewBtn = new() { Style = (Style)FindResource("AmberOutlineButtonStyle"), Content = "Review / Deselect", Margin = new Thickness(0, 0, 8, 0) };
             reviewBtn.Click += OnReviewToggleClick;
-            Button applyBtn = new() { Style = (Style)FindResource("PrimaryButtonStyle"), Content = "Apply to Bar" };
-            applyBtn.Click += OnApplySelectedClick;
+            Button discardBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Discard" };
+            discardBtn.Click += OnDiscardAllClick;
             btnRow.Children.Add(reviewBtn);
-            btnRow.Children.Add(applyBtn);
+            btnRow.Children.Add(discardBtn);
             stagedBody.Children.Add(btnRow);
             TabOverview.Children.Add(stagedCard);
         }
     }
 
-    private Border BuildStatCard(string title, string value, string meta, Geometry icon)
+    private Border BuildStatCard(string title, string value, string meta, Geometry icon, string valueBrushKey = "TextPrimaryBrush")
     {
         Border card = BuildCard(out StackPanel body, marginBottom: 0);
         DockPanel top = new() { Margin = new Thickness(0, 0, 0, 6) };
@@ -87,18 +88,18 @@ public sealed partial class CustomizerWindow
         top.Children.Add(iconEl);
         top.Children.Add(new TextBlock
         {
-            Text = title,
-            FontSize = 11.5,
-            FontWeight = FontWeights.Medium,
+            Text = title.ToUpperInvariant(),
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
         });
         body.Children.Add(top);
         body.Children.Add(new TextBlock
         {
             Text = value,
-            FontSize = 20,
+            FontSize = 21,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            Foreground = (Brush)FindResource(valueBrushKey),
         });
         body.Children.Add(new TextBlock
         {
@@ -245,8 +246,8 @@ public sealed partial class CustomizerWindow
             {
                 MinHeight = 84,
                 CornerRadius = new CornerRadius(14),
-                Background = new SolidColorBrush(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF)),
-                BorderBrush = (Brush)FindResource("BorderBrushStrong"),
+                Background = (Brush)FindResource("CardHoverBgBrush"),
+                BorderBrush = (Brush)FindResource("BorderTopLitBrush"),
                 BorderThickness = new Thickness(1),
                 AllowDrop = true,
                 Tag = "NewIsland",
@@ -492,7 +493,7 @@ public sealed partial class CustomizerWindow
         DockPanel saveRow = new();
         Button saveBtn = new()
         {
-            Style = (Style)FindResource("PrimaryButtonStyle"),
+            Style = (Style)FindResource("AmberOutlineButtonStyle"),
             Content = "Save Preset",
             Margin = new Thickness(8, 0, 0, 0),
         };
@@ -819,8 +820,8 @@ public sealed partial class CustomizerWindow
             Margin = new Thickness(0, 2, 2, 2),
             Padding = new Thickness(3, 0, 2, 0),
             CornerRadius = new CornerRadius(7),
-            Background = new SolidColorBrush(Color.FromArgb(0xEC, 0x14, 0x18, 0x21)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            Background = (Brush)FindResource("ChromeBgBrush"),
+            BorderBrush = (Brush)FindResource("BorderTopLitBrush"),
             BorderThickness = new Thickness(1),
             Opacity = 0,
             IsHitTestVisible = false,
@@ -982,15 +983,25 @@ public sealed partial class CustomizerWindow
         DockPanel topRow = new() { Margin = new Thickness(0, 0, 0, 10) };
 
         StackPanel rightTools = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        TextBlock viewLbl = new()
+        {
+            Text = "Settings View",
+            FontSize = 11,
+            FontWeight = FontWeights.Medium,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        rightTools.Children.Add(viewLbl);
         FrameworkElement viewSeg = BuildSegmentedRow(
             string.Empty,
             [("Drawer", "Drawer"), ("Inline", "Inline")],
             _vm.Preferences.ModuleSettingsView,
             v => _vm.SetModuleSettingsView(v));
-        viewSeg.Margin = new Thickness(0, 0, 8, 0);
+        viewSeg.Margin = new Thickness(0, 0, 10, 0);
         rightTools.Children.Add(viewSeg);
 
-        Button openPluginsBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Plugins Folder", Margin = new Thickness(0, 0, 6, 0) };
+        Button openPluginsBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Open Folder", Margin = new Thickness(0, 0, 6, 0) };
         openPluginsBtn.Click += OnOpenPluginsFolderClick;
         Button rescanBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Rescan" };
         rescanBtn.Click += OnRescanPluginsClick;
@@ -1041,7 +1052,7 @@ public sealed partial class CustomizerWindow
             bool active = string.Equals(_moduleCategory, cat, StringComparison.OrdinalIgnoreCase);
             Button chip = new()
             {
-                Style = active ? (Style)FindResource("PrimaryButtonStyle") : (Style)FindResource("GhostButtonStyle"),
+                Style = active ? (Style)FindResource("AmberOutlineButtonStyle") : (Style)FindResource("GhostButtonStyle"),
                 Content = cat,
                 Padding = new Thickness(10, 4, 10, 4),
                 FontSize = 11.5,

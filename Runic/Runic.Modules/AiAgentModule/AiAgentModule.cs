@@ -244,7 +244,7 @@ public sealed class AiAgentPopoverContent : IPopoverContent
 
             // Tool/IDE icon badge + corner status glyph
             RectF badge = new(card.X + (10f * dpi), card.Y + (12f * dpi), 34f * dpi, 34f * dpi);
-            (string code, string toolHex) = ToolBadge(task.ToolName);
+            (string code, string toolHex) = ToolBadge(task.ToolName, tokens);
             context.DrawRoundedRect(badge, 8f * dpi, toolHex, 0.22f);
             float cfs = Math.Max(10f, font - 1.5f);
             float ctw = context.MeasureTextWidth(code, cfs, 700, false);
@@ -405,15 +405,16 @@ public sealed class AiAgentPopoverContent : IPopoverContent
         return default;
     }
 
-    private static (string Code, string Hex) ToolBadge(string toolName)
+    private static (string Code, string Hex) ToolBadge(string toolName, ThemeTokens tokens)
     {
+        bool isStoneCore = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
         string lower = toolName.ToLowerInvariant();
         if (lower.Contains("claude", StringComparison.Ordinal)) return ("CC", "#F59E0B");
-        if (lower.Contains("gemini", StringComparison.Ordinal)) return ("GM", "#38BDF8");
-        if (lower.Contains("codex", StringComparison.Ordinal)) return ("CX", "#34D399");
-        if (lower.Contains("cursor", StringComparison.Ordinal)) return ("Cu", "#A78BFA");
-        if (lower.Contains("windsurf", StringComparison.Ordinal)) return ("WS", "#2DD4BF");
-        if (lower.Contains("vs code", StringComparison.Ordinal) || lower.Contains("code", StringComparison.Ordinal)) return ("VS", "#60A5FA");
+        if (lower.Contains("gemini", StringComparison.Ordinal)) return ("GM", isStoneCore ? "#FDE047" : "#38BDF8");
+        if (lower.Contains("codex", StringComparison.Ordinal)) return ("CX", isStoneCore ? "#65A30D" : "#34D399");
+        if (lower.Contains("cursor", StringComparison.Ordinal)) return ("Cu", isStoneCore ? "#84CC16" : "#A78BFA");
+        if (lower.Contains("windsurf", StringComparison.Ordinal)) return ("WS", isStoneCore ? "#A3AAA2" : "#2DD4BF");
+        if (lower.Contains("vs code", StringComparison.Ordinal) || lower.Contains("code", StringComparison.Ordinal)) return ("VS", isStoneCore ? "#D97706" : "#60A5FA");
         string code = string.IsNullOrWhiteSpace(toolName) ? "AI" : toolName[..Math.Min(2, toolName.Length)].ToUpperInvariant();
         return (code, "#94A3B8");
     }

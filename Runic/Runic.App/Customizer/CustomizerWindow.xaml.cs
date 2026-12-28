@@ -1,14 +1,16 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Runic.Config.Schema;
 using Runic.Core.Models;
-using Runic.Rendering.Painting;
 
 namespace Runic.App.Customizer;
 
@@ -27,7 +29,11 @@ public sealed partial class CustomizerWindow : Window
     private string _moduleCategory = "All";
     private bool _showAllThemes;
     private bool _configInspectorOpen;
+    private bool _isLightMode;
     private bool _isClosing;
+    private string _lastAppliedCustomizerTheme = string.Empty;
+    private string _lastAppliedSettingsView = string.Empty;
+    private bool _livePreviewAnimating;
     private Point _dragStartPoint;
     private string? _dragCandidateRuneId;
 
@@ -44,6 +50,7 @@ public sealed partial class CustomizerWindow : Window
         };
         _toastTimer.Tick += OnToastTimerTick;
 
+        LoadHighResHeaderIcon();
         InitializeChromeIcons();
         InitializeSidebarNavContent();
 
@@ -58,6 +65,8 @@ public sealed partial class CustomizerWindow : Window
         StateChanged += OnWindowStateChanged;
         Closed += OnWindowClosed;
 
+        _lastAppliedCustomizerTheme = _vm.Preferences.CustomizerTheme;
+        _lastAppliedSettingsView = _vm.Preferences.ModuleSettingsView;
         ApplyCustomizerTheme(_vm.Preferences.CustomizerTheme, _vm.Draft);
         LivePreviewToggle.IsChecked = _vm.Preferences.LivePreviewExpanded;
         ApplyLivePreviewExpanded(_vm.Preferences.LivePreviewExpanded, animate: false);
@@ -68,15 +77,19 @@ public sealed partial class CustomizerWindow : Window
     // ------------------------------------------------------------------
     // Window Chrome & Lifecycle
     // ------------------------------------------------------------------
+    private void LoadHighResHeaderIcon()
+    {
+        BitmapFrame? best = CustomizerIcons.LoadAppIconFrame(48);
+        if (best is not null)
+        {
+            BrandHeaderImage.Source = best;
+            RenderOptions.SetBitmapScalingMode(BrandHeaderImage, BitmapScalingMode.HighQuality);
+            BrandHeaderImage.SnapsToDevicePixels = true;
+        }
+    }
+
     private void InitializeChromeIcons()
     {
-        double dpiScale = Math.Max(1.0, VisualTreeHelper.GetDpi(this).DpiScaleX);
-        int minPx = Math.Max(48, (int)Math.Ceiling(24.0 * dpiScale));
-        if (CustomizerIcons.LoadAppIconFrame(minPx) is ImageSource crispFrame)
-        {
-            BrandIconImage.Source = crispFrame;
-        }
-
         Brush primary = (Brush)FindResource("TextPrimaryBrush");
         Brush secondary = (Brush)FindResource("TextSecondaryBrush");
 
@@ -99,20 +112,22 @@ public sealed partial class CustomizerWindow : Window
         (RadioButton Btn, Geometry Icon, string Label)[] items =
         [
             (NavOverview, CustomizerIcons.Home, "Overview"),
-            (NavLayout, CustomizerIcons.Layout, "Bar & Layout"),
+            (NavLayout, CustomizerIcons.Layout, "Layout"),
             (NavModules, CustomizerIcons.Modules, "Modules"),
-            (NavThemes, CustomizerIcons.Palette, "Themes & Glass"),
+            (NavThemes, CustomizerIcons.Palette, "Themes"),
             (NavBehavior, CustomizerIcons.Behavior, "Behavior"),
             (NavMotion, CustomizerIcons.Motion, "Motion"),
             (NavAdvanced, CustomizerIcons.Advanced, "Advanced"),
         ];
 
+        Brush iconBrush = (Brush)FindResource("TextSecondaryBrush");
+        Brush activeAccent = (Brush)FindResource("AccentBrush");
         for (int i = 0; i < items.Length; i++)
         {
             (RadioButton btn, Geometry icon, string label) = items[i];
             StackPanel row = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            FrameworkElement iconEl = CustomizerIcons.Create(icon, 15, (Brush)FindResource("TextSecondaryBrush"), 1.7);
-            iconEl.Margin = new Thickness(4, 0, 10, 0);
+            FrameworkElement iconEl = CustomizerIcons.Create(icon, 15, btn.IsChecked == true ? activeAccent : iconBrush, 1.7);
+            iconEl.Margin = new Thickness(6, 0, 10, 0);
             TextBlock tb = new() { Text = label, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(iconEl);
             row.Children.Add(tb);
@@ -134,6 +149,9 @@ public sealed partial class CustomizerWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _isClosing = true;
+        ReviewPopup.IsOpen = false;
+        LivePreviewContainer.BeginAnimation(HeightProperty, null);
+        LivePreviewContainer.BeginAnimation(OpacityProperty, null);
         _toastTimer.Stop();
         _toastTimer.Tick -= OnToastTimerTick;
         StateChanged -= OnWindowStateChanged;
@@ -148,10 +166,15 @@ public sealed partial class CustomizerWindow : Window
         _vm.Close();
         Content = null;
         Resources.MergedDictionaries.Clear();
+
+        _ = Dispatcher.BeginInvoke(
+            static () => GC.Collect(1, GCCollectionMode.Optimized, blocking: false),
+            DispatcherPriority.ApplicationIdle);
     }
 
     // ------------------------------------------------------------------
-    // Customizer Theme Engine (Obsidian | Graphite | Follow Bar Theme)
+    // Customizer Theme Engine (Stone Core | Light Parchment-Stone | Follow Bar Theme)
+    // Zero purple / violet / lavender anywhere in Stone Core shell.
     // ------------------------------------------------------------------
     private void ApplyCustomizerTheme(string mode, RunicConfig draft)
     {
@@ -163,63 +186,122 @@ public sealed partial class CustomizerWindow : Window
         Color inputBg;
         Color borderSubtle;
         Color borderStrong;
+        Color borderTopLit;
+        Color inputBorder;
+        Color recessedShadow;
         Color textPrimary;
         Color textSecondary;
         Color textMuted;
         Color accent;
+        Color accentHighlight;
+        Color accentDeep;
+        Color mossDeep;
+        Color moss;
+        Color mossGlow;
+        Color danger;
+        Color dangerSoft;
+        Color dangerBorder;
+        Color toggleTrackOff;
+        Color toggleThumb;
+        bool isLight;
 
-        if (string.Equals(mode, "Graphite", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(mode, "Light Parchment-Stone", StringComparison.OrdinalIgnoreCase))
         {
-            appBg = Color.FromRgb(0x18, 0x1B, 0x22);
-            chromeBg = Color.FromRgb(0x1E, 0x22, 0x2B);
-            sidebarBg = Color.FromRgb(0x1B, 0x1E, 0x26);
-            cardBg = Color.FromRgb(0x23, 0x28, 0x33);
-            cardHover = Color.FromRgb(0x2B, 0x31, 0x3E);
-            inputBg = Color.FromRgb(0x19, 0x1D, 0x25);
-            borderSubtle = Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
-            borderStrong = Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF);
-            textPrimary = Color.FromRgb(0xF0, 0xF3, 0xF8);
-            textSecondary = Color.FromRgb(0xA6, 0xB0, 0xC2);
-            textMuted = Color.FromRgb(0x74, 0x80, 0x96);
-            accent = ParseColorOr(draft.Appearance.AccentHex, Color.FromRgb(0x89, 0xB4, 0xFA));
+            isLight = true;
+            appBg = Color.FromRgb(0xEC, 0xE8, 0xDF);
+            chromeBg = Color.FromRgb(0xF4, 0xF1, 0xEA);
+            sidebarBg = Color.FromRgb(0xE5, 0xE0, 0xD5);
+            cardBg = Color.FromRgb(0xF8, 0xF5, 0xEF);
+            cardHover = Color.FromRgb(0xE5, 0xE0, 0xD5);
+            inputBg = Color.FromRgb(0xDC, 0xD6, 0xC8);
+            borderSubtle = Color.FromArgb(0x2E, 0x3A, 0x41, 0x3C);
+            borderStrong = Color.FromArgb(0x4D, 0x3A, 0x41, 0x3C);
+            borderTopLit = Color.FromRgb(0xFF, 0xFD, 0xF7);
+            inputBorder = Color.FromRgb(0x9E, 0x97, 0x88);
+            recessedShadow = Color.FromArgb(0x24, 0x3A, 0x41, 0x3C);
+            textPrimary = Color.FromRgb(0x1B, 0x1E, 0x1A);
+            textSecondary = Color.FromRgb(0x43, 0x49, 0x41);
+            textMuted = Color.FromRgb(0x58, 0x60, 0x58);
+            accent = Color.FromRgb(0xB4, 0x53, 0x09);
+            accentHighlight = Color.FromRgb(0xD9, 0x77, 0x06);
+            accentDeep = Color.FromRgb(0x92, 0x40, 0x0E);
+            mossDeep = Color.FromRgb(0x14, 0x53, 0x2D);
+            moss = Color.FromRgb(0x15, 0x80, 0x3D);
+            mossGlow = Color.FromRgb(0x15, 0x80, 0x3D);
+            danger = Color.FromRgb(0xB9, 0x1C, 0x1C);
+            dangerSoft = Color.FromArgb(0x1C, 0xB9, 0x1C, 0x1C);
+            dangerBorder = Color.FromArgb(0x5C, 0xB9, 0x1C, 0x1C);
+            toggleTrackOff = Color.FromRgb(0xCF, 0xC8, 0xB8);
+            toggleThumb = Color.FromRgb(0xFF, 0xFD, 0xF8);
         }
         else if (string.Equals(mode, "Follow Bar Theme", StringComparison.OrdinalIgnoreCase))
         {
-            Color baseTint = ParseColorOr(draft.Appearance.SurfaceTintHex, Color.FromRgb(0x0E, 0x11, 0x17));
+            Color baseTint = ParseColorOr(draft.Appearance.SurfaceTintHex, Color.FromRgb(0x1A, 0x1D, 0x1B));
             double lum = (0.299 * baseTint.R) + (0.587 * baseTint.G) + (0.114 * baseTint.B);
-            bool isLight = lum > 150;
-            // Clamp Customizer surface contrast so text always remains sharply readable.
-            appBg = isLight ? Blend(baseTint, Colors.White, 0.25) : Blend(baseTint, Color.FromRgb(0x05, 0x07, 0x0A), 0.35);
-            chromeBg = isLight ? Blend(baseTint, Color.FromRgb(0xE8, 0xEC, 0xF2), 0.30) : Blend(baseTint, Colors.White, 0.04);
-            sidebarBg = isLight ? Blend(baseTint, Color.FromRgb(0xEE, 0xF1, 0xF6), 0.20) : Blend(baseTint, Colors.Black, 0.14);
-            cardBg = isLight ? Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF) : Blend(baseTint, Colors.White, 0.08);
-            cardHover = isLight ? Color.FromRgb(0xF1, 0xF5, 0xF9) : Blend(baseTint, Colors.White, 0.13);
-            inputBg = isLight ? Color.FromRgb(0xEA, 0xEE, 0xF5) : Blend(baseTint, Colors.Black, 0.24);
-            borderSubtle = isLight ? Color.FromArgb(0x24, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
-            borderStrong = isLight ? Color.FromArgb(0x40, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF);
-            textPrimary = isLight ? Color.FromRgb(0x11, 0x18, 0x27) : Color.FromRgb(0xF3, 0xF6, 0xFB);
-            textSecondary = isLight ? Color.FromRgb(0x47, 0x55, 0x69) : Color.FromRgb(0xA4, 0xB0, 0xC4);
-            textMuted = isLight ? Color.FromRgb(0x64, 0x74, 0x8B) : Color.FromRgb(0x74, 0x81, 0x97);
-            accent = ParseColorOr(draft.Appearance.AccentHex, Color.FromRgb(0x6C, 0xA6, 0xFF));
+            isLight = lum > 150;
+            appBg = isLight ? Blend(baseTint, Color.FromRgb(0xEC, 0xE8, 0xDF), 0.25) : Blend(baseTint, Color.FromRgb(0x0F, 0x11, 0x10), 0.35);
+            chromeBg = isLight ? Blend(baseTint, Color.FromRgb(0xF4, 0xF1, 0xEA), 0.30) : Blend(baseTint, Colors.White, 0.03);
+            sidebarBg = isLight ? Blend(baseTint, Color.FromRgb(0xE5, 0xE0, 0xD5), 0.20) : Blend(baseTint, Colors.Black, 0.16);
+            cardBg = isLight ? Color.FromRgb(0xF8, 0xF5, 0xEF) : Blend(baseTint, Colors.White, 0.06);
+            cardHover = isLight ? Color.FromRgb(0xE5, 0xE0, 0xD5) : Blend(baseTint, Colors.White, 0.11);
+            inputBg = isLight ? Color.FromRgb(0xDC, 0xD6, 0xC8) : Blend(baseTint, Colors.Black, 0.28);
+            borderSubtle = isLight ? Color.FromArgb(0x2E, 0x3A, 0x41, 0x3C) : Color.FromRgb(0x2F, 0x35, 0x31);
+            borderStrong = isLight ? Color.FromArgb(0x4D, 0x3A, 0x41, 0x3C) : Color.FromRgb(0x3A, 0x41, 0x3C);
+            borderTopLit = isLight ? Color.FromRgb(0xFF, 0xFD, 0xF7) : Color.FromRgb(0x4A, 0x52, 0x4C);
+            inputBorder = isLight ? Color.FromRgb(0x9E, 0x97, 0x88) : Color.FromRgb(0x4E, 0x56, 0x50);
+            recessedShadow = isLight ? Color.FromArgb(0x24, 0x3A, 0x41, 0x3C) : Color.FromRgb(0x08, 0x0A, 0x09);
+            textPrimary = isLight ? Color.FromRgb(0x1B, 0x1E, 0x1A) : Color.FromRgb(0xF1, 0xF3, 0xF0);
+            textSecondary = isLight ? Color.FromRgb(0x43, 0x49, 0x41) : Color.FromRgb(0xA3, 0xAA, 0xA2);
+            textMuted = isLight ? Color.FromRgb(0x58, 0x60, 0x58) : Color.FromRgb(0x8C, 0x95, 0x8E);
+            accent = ParseColorOr(draft.Appearance.AccentHex, isLight ? Color.FromRgb(0xB4, 0x53, 0x09) : Color.FromRgb(0xF5, 0x9E, 0x0B));
+            accentHighlight = Blend(accent, Color.FromRgb(0xFD, 0xE0, 0x47), isLight ? 0.15 : 0.45);
+            accentDeep = Blend(accent, Color.FromRgb(0xEA, 0x58, 0x0C), 0.50);
+            mossDeep = isLight ? Color.FromRgb(0x14, 0x53, 0x2D) : Color.FromRgb(0x4D, 0x7C, 0x0F);
+            moss = isLight ? Color.FromRgb(0x15, 0x80, 0x3D) : Color.FromRgb(0x65, 0xA3, 0x0D);
+            mossGlow = isLight ? Color.FromRgb(0x15, 0x80, 0x3D) : Color.FromRgb(0x84, 0xCC, 0x16);
+            danger = isLight ? Color.FromRgb(0xB9, 0x1C, 0x1C) : Color.FromRgb(0xF8, 0x71, 0x71);
+            dangerSoft = isLight ? Color.FromArgb(0x1C, 0xB9, 0x1C, 0x1C) : Color.FromArgb(0x26, 0xB9, 0x1C, 0x1C);
+            dangerBorder = isLight ? Color.FromArgb(0x5C, 0xB9, 0x1C, 0x1C) : Color.FromArgb(0x66, 0xDC, 0x26, 0x26);
+            toggleTrackOff = isLight ? Color.FromRgb(0xCF, 0xC8, 0xB8) : inputBg;
+            toggleThumb = isLight ? Color.FromRgb(0xFF, 0xFD, 0xF8) : Color.FromRgb(0xE5, 0xE7, 0xE3);
         }
-        else // Obsidian (default)
+        else // Stone Core (Dark Stone default)
         {
-            appBg = Color.FromRgb(0x0A, 0x0C, 0x10);
-            chromeBg = Color.FromRgb(0x0E, 0x11, 0x17);
-            sidebarBg = Color.FromRgb(0x0C, 0x0F, 0x14);
-            cardBg = Color.FromRgb(0x13, 0x17, 0x20);
-            cardHover = Color.FromRgb(0x1A, 0x20, 0x2C);
-            inputBg = Color.FromRgb(0x0F, 0x13, 0x1B);
-            borderSubtle = Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
-            borderStrong = Color.FromArgb(0x3D, 0xFF, 0xFF, 0xFF);
-            textPrimary = Color.FromRgb(0xF3, 0xF6, 0xFB);
-            textSecondary = Color.FromRgb(0x9A, 0xA4, 0xB7);
-            textMuted = Color.FromRgb(0x68, 0x73, 0x87);
-            accent = ParseColorOr(draft.Appearance.AccentHex, Color.FromRgb(0x6C, 0xA6, 0xFF));
+            isLight = false;
+            appBg = Color.FromRgb(0x0F, 0x11, 0x10);
+            chromeBg = Color.FromRgb(0x14, 0x17, 0x15);
+            sidebarBg = Color.FromRgb(0x12, 0x15, 0x13);
+            cardBg = Color.FromRgb(0x1A, 0x1D, 0x1B);
+            cardHover = Color.FromRgb(0x25, 0x2A, 0x27);
+            inputBg = Color.FromRgb(0x0F, 0x11, 0x10);
+            borderSubtle = Color.FromRgb(0x2F, 0x35, 0x31);
+            borderStrong = Color.FromRgb(0x3A, 0x41, 0x3C);
+            borderTopLit = Color.FromRgb(0x4A, 0x52, 0x4C);
+            inputBorder = Color.FromRgb(0x4E, 0x56, 0x50);
+            recessedShadow = Color.FromRgb(0x08, 0x0A, 0x09);
+            textPrimary = Color.FromRgb(0xF1, 0xF3, 0xF0);
+            textSecondary = Color.FromRgb(0xA3, 0xAA, 0xA2);
+            textMuted = Color.FromRgb(0x8C, 0x95, 0x8E);
+            accent = Color.FromRgb(0xF5, 0x9E, 0x0B);
+            accentHighlight = Color.FromRgb(0xFD, 0xE0, 0x47);
+            accentDeep = Color.FromRgb(0xEA, 0x58, 0x0C);
+            mossDeep = Color.FromRgb(0x4D, 0x7C, 0x0F);
+            moss = Color.FromRgb(0x65, 0xA3, 0x0D);
+            mossGlow = Color.FromRgb(0x84, 0xCC, 0x16);
+            danger = Color.FromRgb(0xF8, 0x71, 0x71);
+            dangerSoft = Color.FromArgb(0x26, 0xB9, 0x1C, 0x1C);
+            dangerBorder = Color.FromArgb(0x66, 0xDC, 0x26, 0x26);
+            toggleTrackOff = Color.FromRgb(0x0F, 0x11, 0x10);
+            toggleThumb = Color.FromRgb(0xE5, 0xE7, 0xE3);
         }
 
-        double accentLum = (0.299 * accent.R) + (0.587 * accent.G) + (0.114 * accent.B);
-        Color accentText = accentLum > 145 ? Color.FromRgb(0x0B, 0x10, 0x1A) : Colors.White;
+        _isLightMode = isLight;
+        bool isFollowBar = string.Equals(mode, "Follow Bar Theme", StringComparison.OrdinalIgnoreCase);
+        Color gradStart = isFollowBar ? accentHighlight : Color.FromRgb(0xFD, 0xE0, 0x47);
+        Color gradMid = isFollowBar ? accent : Color.FromRgb(0xF5, 0x9E, 0x0B);
+        Color gradEnd = isFollowBar ? accentDeep : Color.FromRgb(0xEA, 0x58, 0x0C);
+        double ctaLum = (0.299 * gradMid.R) + (0.587 * gradMid.G) + (0.114 * gradMid.B);
+        Color accentText = ctaLum > 130 ? Color.FromRgb(0x14, 0x12, 0x0C) : Color.FromRgb(0xF8, 0xF5, 0xEF);
 
         SetBrush("AppBgBrush", appBg);
         SetBrush("ChromeBgBrush", chromeBg);
@@ -229,12 +311,94 @@ public sealed partial class CustomizerWindow : Window
         SetBrush("InputBgBrush", inputBg);
         SetBrush("BorderBrushSubtle", borderSubtle);
         SetBrush("BorderBrushStrong", borderStrong);
+        SetBrush("BorderTopLitBrush", borderTopLit);
+        SetBrush("InputBorderBrush", inputBorder);
+        SetBrush("RecessedShadowBrush", recessedShadow);
         SetBrush("TextPrimaryBrush", textPrimary);
         SetBrush("TextSecondaryBrush", textSecondary);
         SetBrush("TextMutedBrush", textMuted);
         SetBrush("AccentBrush", accent);
-        SetBrush("AccentSoftBrush", Color.FromArgb(0x2A, accent.R, accent.G, accent.B));
+        SetBrush("AccentHighlightBrush", accentHighlight);
+        SetBrush("AccentDeepBrush", accentDeep);
+        SetBrush("AccentSoftBrush", Color.FromArgb(isLight ? (byte)0x1E : (byte)0x24, accent.R, accent.G, accent.B));
+        SetBrush("AccentBorderBrush", Color.FromArgb(0x66, accent.R, accent.G, accent.B));
         SetBrush("AccentTextBrush", accentText);
+        SetBrush("MossDeepBrush", mossDeep);
+        SetBrush("MossBrush", moss);
+        SetBrush("MossGlowBrush", mossGlow);
+        SetBrush("MossSoftBrush", Color.FromArgb(isLight ? (byte)0x1C : (byte)0x24, moss.R, moss.G, moss.B));
+        SetBrush("SuccessBrush", mossGlow);
+        SetBrush("WarningBrush", isLight ? Color.FromRgb(0xB4, 0x53, 0x09) : Color.FromRgb(0xFD, 0xE0, 0x47));
+        SetBrush("DangerBrush", danger);
+        SetBrush("DangerSoftBrush", dangerSoft);
+        SetBrush("DangerBorderBrush", dangerBorder);
+        SetBrush("ToggleTrackOffBrush", toggleTrackOff);
+        SetBrush("ToggleThumbBrush", toggleThumb);
+
+        LinearGradientBrush emberGrad = new()
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1),
+        };
+        emberGrad.GradientStops.Add(new GradientStop(gradStart, 0.0));
+        emberGrad.GradientStops.Add(new GradientStop(gradMid, 0.5));
+        emberGrad.GradientStops.Add(new GradientStop(gradEnd, 1.0));
+        emberGrad.Freeze();
+        Resources["EmberGradientBrush"] = emberGrad;
+
+        LinearGradientBrush emberTrackGrad = new()
+        {
+            StartPoint = new Point(0, 0.5),
+            EndPoint = new Point(1, 0.5),
+        };
+        emberTrackGrad.GradientStops.Add(new GradientStop(gradEnd, 0.0));
+        emberTrackGrad.GradientStops.Add(new GradientStop(gradMid, 0.55));
+        emberTrackGrad.GradientStops.Add(new GradientStop(gradStart, 1.0));
+        emberTrackGrad.Freeze();
+        Resources["EmberTrackGradientBrush"] = emberTrackGrad;
+
+        LinearGradientBrush mossGrad = new()
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1),
+        };
+        mossGrad.GradientStops.Add(new GradientStop(mossDeep, 0.0));
+        mossGrad.GradientStops.Add(new GradientStop(moss, 1.0));
+        mossGrad.Freeze();
+        Resources["MossGradientBrush"] = mossGrad;
+
+        LinearGradientBrush bevelBorder = new()
+        {
+            StartPoint = new Point(0.5, 0),
+            EndPoint = new Point(0.5, 1),
+        };
+        bevelBorder.GradientStops.Add(new GradientStop(borderTopLit, 0.0));
+        bevelBorder.GradientStops.Add(new GradientStop(borderStrong, 0.35));
+        bevelBorder.GradientStops.Add(new GradientStop(borderSubtle, 0.86));
+        bevelBorder.GradientStops.Add(new GradientStop(recessedShadow, 1.0));
+        bevelBorder.Freeze();
+        Resources["StoneBevelBorderBrush"] = bevelBorder;
+
+        LinearGradientBrush backdrop = new()
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1),
+        };
+        if (isLight)
+        {
+            backdrop.GradientStops.Add(new GradientStop(Color.FromRgb(0xE6, 0xE1, 0xD4), 0));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromRgb(0xD8, 0xD2, 0xC2), 0.52));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromRgb(0xE0, 0xDA, 0xCA), 1));
+        }
+        else
+        {
+            backdrop.GradientStops.Add(new GradientStop(Color.FromRgb(0x16, 0x1A, 0x17), 0));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromRgb(0x0D, 0x10, 0x0E), 0.52));
+            backdrop.GradientStops.Add(new GradientStop(Color.FromRgb(0x1A, 0x1C, 0x18), 1));
+        }
+
+        backdrop.Freeze();
+        PreviewDesktopCanvas.Background = backdrop;
 
         InitializeChromeIcons();
         InitializeSidebarNavContent();
@@ -248,7 +412,7 @@ public sealed partial class CustomizerWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // Conditional Live Bar Preview Strip
+    // Collapsible In-Window Live Mock Runic Bar Strip (all 7 tabs)
     // ------------------------------------------------------------------
     private void OnLivePreviewToggleClick(object sender, RoutedEventArgs e)
     {
@@ -261,13 +425,26 @@ public sealed partial class CustomizerWindow : Window
         }
     }
 
+    private double ComputeLivePreviewCanvasHeight(RunicConfig d)
+    {
+        BarShapeMode shape = CustomizerViewModel.GetEffectiveShapeMode(d);
+        double barH = Math.Clamp(d.General.BarHeightDip, 24, 52);
+        double topOff = shape is BarShapeMode.TopNotch or BarShapeMode.DockedBar ? 0 : Math.Clamp(d.General.TopOffsetDip, 0, 20);
+        double extraPopover = _activePopoverRuneId is not null ? 24 : 0;
+        return Math.Max(82, barH + topOff + 38 + extraPopover);
+    }
+
     private void ApplyLivePreviewExpanded(bool expanded, bool animate)
     {
-        double targetHeight = expanded ? 128 : 0;
+        double canvasH = ComputeLivePreviewCanvasHeight(_vm.Draft);
+        double targetHeight = expanded ? canvasH + 18 : 0;
         double targetOpacity = expanded ? 1.0 : 0.0;
 
         if (!animate)
         {
+            _livePreviewAnimating = false;
+            LivePreviewContainer.BeginAnimation(HeightProperty, null);
+            LivePreviewContainer.BeginAnimation(OpacityProperty, null);
             LivePreviewContainer.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
             LivePreviewContainer.Height = targetHeight;
             LivePreviewContainer.Opacity = targetOpacity;
@@ -279,19 +456,40 @@ public sealed partial class CustomizerWindow : Window
             LivePreviewContainer.Visibility = Visibility.Visible;
         }
 
+        _livePreviewAnimating = true;
         DoubleAnimation heightAnim = new(targetHeight, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         };
         DoubleAnimation opacityAnim = new(targetOpacity, TimeSpan.FromMilliseconds(180));
 
-        if (!expanded)
+        if (expanded)
         {
             heightAnim.Completed += (_, _) =>
             {
-                if (LivePreviewToggle.IsChecked != true)
+                _livePreviewAnimating = false;
+                if (LivePreviewToggle.IsChecked == true && !_isClosing)
+                {
+                    double settledHeight = ComputeLivePreviewCanvasHeight(_vm.Draft) + 18;
+                    LivePreviewContainer.BeginAnimation(HeightProperty, null);
+                    LivePreviewContainer.BeginAnimation(OpacityProperty, null);
+                    LivePreviewContainer.Opacity = 1.0;
+                    LivePreviewContainer.Height = settledHeight;
+                }
+            };
+        }
+        else
+        {
+            heightAnim.Completed += (_, _) =>
+            {
+                _livePreviewAnimating = false;
+                if (LivePreviewToggle.IsChecked != true && !_isClosing)
                 {
                     LivePreviewContainer.Visibility = Visibility.Collapsed;
+                    LivePreviewContainer.BeginAnimation(HeightProperty, null);
+                    LivePreviewContainer.BeginAnimation(OpacityProperty, null);
+                    LivePreviewContainer.Opacity = 0.0;
+                    LivePreviewContainer.Height = 0;
                 }
             };
         }
@@ -310,22 +508,26 @@ public sealed partial class CustomizerWindow : Window
         PreviewBarHost.Children.Clear();
         RunicConfig d = _vm.Draft;
         BarShapeMode shape = CustomizerViewModel.GetEffectiveShapeMode(d);
-        double barH = Math.Clamp(d.General.BarHeightDip, 24, 56);
-        double topOff = shape == BarShapeMode.TopNotch || shape == BarShapeMode.DockedBar ? 0 : Math.Clamp(d.General.TopOffsetDip, 0, 26);
-        double hPad = Math.Clamp(d.General.HorizontalPaddingDip, 4, 32);
+        double barH = Math.Clamp(d.General.BarHeightDip, 24, 52);
+        double topOff = shape is BarShapeMode.TopNotch or BarShapeMode.DockedBar ? 0 : Math.Clamp(d.General.TopOffsetDip, 0, 20);
+        double hPad = Math.Clamp(d.General.HorizontalPaddingDip, 6, 30);
+        double itemGap = Math.Clamp(d.General.ItemGapDip, 0, 20);
         double radius = shape == BarShapeMode.DockedBar ? 0 : Math.Clamp(d.Appearance.PillCornerRadiusDip, 0, barH * 0.5);
         double islandGap = Math.Clamp(d.General.IslandGapDip, 4, 24);
+        bool showSeps = d.General.ShowZoneSeparators && shape != BarShapeMode.SegmentedIslands;
 
         Brush barBg = BuildPreviewSurfaceBrush(d.Appearance);
         Brush barBorder = CreateAlphaBrush(d.Appearance.BorderColorHex, d.Appearance.BorderOpacity);
-        Brush textPrimary = CreateFrozenBrush(ParseColorOr(d.Appearance.TextPrimaryHex, Colors.White));
-        Brush textSecondary = CreateFrozenBrush(ParseColorOr(d.Appearance.TextSecondaryHex, Color.FromRgb(0xA0, 0xAA, 0xBD)));
-        Brush accent = CreateFrozenBrush(ParseColorOr(d.Appearance.AccentHex, Color.FromRgb(0x6C, 0xA6, 0xFF)));
+        Brush textPrimary = CreateFrozenBrush(ParseColorOr(d.Appearance.TextPrimaryHex, Color.FromRgb(0xF1, 0xF3, 0xF0)));
+        Brush textSecondary = CreateFrozenBrush(ParseColorOr(d.Appearance.TextSecondaryHex, Color.FromRgb(0xA3, 0xAA, 0xA2)));
+        Brush accent = CreateFrozenBrush(ParseColorOr(d.Appearance.AccentHex, Color.FromRgb(0xF5, 0x9E, 0x0B)));
+        Brush sepBrush = CreateAlphaBrush(d.Appearance.BorderColorHex, Math.Max(0.28f, d.Appearance.BorderOpacity));
 
-        PreviewDesktopCanvas.Height = Math.Max(92, barH + topOff + 44);
-        if (LivePreviewContainer.Height > 0 && LivePreviewToggle.IsChecked == true)
+        double canvasH = ComputeLivePreviewCanvasHeight(d);
+        PreviewDesktopCanvas.Height = canvasH;
+        if (LivePreviewToggle.IsChecked == true && LivePreviewContainer.Visibility == Visibility.Visible && !_livePreviewAnimating)
         {
-            LivePreviewContainer.Height = PreviewDesktopCanvas.Height + 20;
+            LivePreviewContainer.Height = canvasH + 18;
         }
 
         Grid host = new()
@@ -340,18 +542,18 @@ public sealed partial class CustomizerWindow : Window
             host.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
             host.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            Border leftIsl = BuildPreviewIsland(d.Layout.Left, barH, hPad, radius, barBg, barBorder, textPrimary, textSecondary, accent, d.Typography, islandGap);
+            Border leftIsl = BuildPreviewIsland(d.Layout.Left, barH, hPad, radius, barBg, barBorder, textPrimary, textSecondary, accent, d.Typography, itemGap);
             leftIsl.HorizontalAlignment = HorizontalAlignment.Left;
             Grid.SetColumn(leftIsl, 0);
             host.Children.Add(leftIsl);
 
-            Border centerIsl = BuildPreviewIsland(d.Layout.Center, barH, hPad, radius, barBg, barBorder, textPrimary, textSecondary, accent, d.Typography, islandGap);
+            Border centerIsl = BuildPreviewIsland(d.Layout.Center, barH, hPad, radius, barBg, barBorder, textPrimary, textSecondary, accent, d.Typography, itemGap);
             centerIsl.HorizontalAlignment = HorizontalAlignment.Center;
             centerIsl.Margin = new Thickness(islandGap, 0, islandGap, 0);
             Grid.SetColumn(centerIsl, 1);
             host.Children.Add(centerIsl);
 
-            Border rightIsl = BuildPreviewIsland(d.Layout.Right, barH, hPad, radius, barBg, barBorder, textPrimary, textSecondary, accent, d.Typography, islandGap);
+            Border rightIsl = BuildPreviewIsland(d.Layout.Right, barH, hPad, radius, barBg, barBorder, textPrimary, textSecondary, accent, d.Typography, itemGap);
             rightIsl.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(rightIsl, 2);
             host.Children.Add(rightIsl);
@@ -366,23 +568,7 @@ public sealed partial class CustomizerWindow : Window
                 BorderThickness = new Thickness(0, 0, 0, Math.Max(0, d.Appearance.BorderWidthDip)),
                 Padding = new Thickness(hPad, 0, hPad, 0),
             };
-            Grid g = new();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            StackPanel lp = BuildPreviewRuneStrip(d.Layout.Left, textPrimary, textSecondary, accent, d.Typography);
-            lp.HorizontalAlignment = HorizontalAlignment.Left;
-            StackPanel cp = BuildPreviewRuneStrip(d.Layout.Center, textPrimary, textSecondary, accent, d.Typography);
-            cp.HorizontalAlignment = HorizontalAlignment.Center;
-            StackPanel rp = BuildPreviewRuneStrip(d.Layout.Right, textPrimary, textSecondary, accent, d.Typography);
-            rp.HorizontalAlignment = HorizontalAlignment.Right;
-            Grid.SetColumn(lp, 0);
-            Grid.SetColumn(cp, 1);
-            Grid.SetColumn(rp, 2);
-            g.Children.Add(lp);
-            g.Children.Add(cp);
-            g.Children.Add(rp);
-            bar.Child = g;
+            bar.Child = BuildThreeZonePreviewStrip(d.Layout, textPrimary, textSecondary, accent, sepBrush, d.Typography, itemGap, showSeps, stretch: true);
             host.Children.Add(bar);
         }
         else
@@ -391,7 +577,6 @@ public sealed partial class CustomizerWindow : Window
                 ? new CornerRadius(0, 0, radius, radius)
                 : new CornerRadius(radius);
 
-            List<string> combined = [.. d.Layout.Left, .. d.Layout.Center, .. d.Layout.Right];
             Border pill = new()
             {
                 Height = barH,
@@ -402,7 +587,7 @@ public sealed partial class CustomizerWindow : Window
                     : new Thickness(d.Appearance.BorderWidthDip),
                 CornerRadius = cr,
                 Padding = new Thickness(hPad, 0, hPad, 0),
-                Child = BuildPreviewRuneStrip(combined, textPrimary, textSecondary, accent, d.Typography),
+                Child = BuildThreeZonePreviewStrip(d.Layout, textPrimary, textSecondary, accent, sepBrush, d.Typography, itemGap, showSeps, stretch: false),
             };
             if (shape == BarShapeMode.FloatingPill && d.Appearance.ShadowOpacity > 0.02f)
             {
@@ -420,7 +605,6 @@ public sealed partial class CustomizerWindow : Window
 
         PreviewBarHost.Children.Add(host);
 
-        // Optional inline preview popover when user clicks a mock pill
         if (_activePopoverRuneId is not null)
         {
             RuneDescriptor desc = _vm.GetDescriptor(_activePopoverRuneId);
@@ -428,15 +612,15 @@ public sealed partial class CustomizerWindow : Window
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, topOff + barH + 6, 0, 0),
-                CornerRadius = new CornerRadius(10),
-                Background = BuildPreviewSurfaceBrush(d.Appearance with { SurfaceOpacity = Math.Max(0.88f, d.Appearance.SurfaceOpacity) }),
+                Margin = new Thickness(0, topOff + barH + 5, 0, 0),
+                CornerRadius = new CornerRadius(9),
+                Background = BuildPreviewSurfaceBrush(d.Appearance with { SurfaceOpacity = Math.Max(0.90f, d.Appearance.SurfaceOpacity) }),
                 BorderBrush = barBorder,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 6, 12, 6),
+                Padding = new Thickness(12, 5, 12, 5),
                 Child = new TextBlock
                 {
-                    Text = $"{desc.DisplayName} preview popover · click pill again to dismiss",
+                    Text = $"{desc.DisplayName} preview popover · click again to dismiss",
                     FontSize = 11,
                     Foreground = textPrimary,
                 },
@@ -444,10 +628,99 @@ public sealed partial class CustomizerWindow : Window
             PreviewBarHost.Children.Add(pop);
         }
 
+        string gradTag = d.Appearance.SurfaceGradient.Enabled ? "Gradient" : "Solid";
         PreviewMetaLabel.Text = string.Create(
             CultureInfo.InvariantCulture,
-            $"{CustomizerViewModel.GetShapeDisplayName(shape)} · {d.General.BarHeightDip:0}dp · {d.Appearance.ThemePresetId}");
+            $"{CustomizerViewModel.GetShapeDisplayName(shape)} · {d.Appearance.ThemePresetId} · {gradTag} · {(int)Math.Round(d.Appearance.SurfaceOpacity * 100)}% · gap {d.General.ItemGapDip:0}dp");
     }
+
+    private FrameworkElement BuildThreeZonePreviewStrip(
+        LayoutConfig layout,
+        Brush textPrimary,
+        Brush textSecondary,
+        Brush accent,
+        Brush sepBrush,
+        TypographyConfig typ,
+        double itemGap,
+        bool showSeps,
+        bool stretch)
+    {
+        if (stretch)
+        {
+            Grid g = new();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            StackPanel lp = BuildPreviewRuneStrip(layout.Left, textPrimary, textSecondary, accent, typ, itemGap);
+            lp.HorizontalAlignment = HorizontalAlignment.Left;
+            StackPanel cp = BuildPreviewRuneStrip(layout.Center, textPrimary, textSecondary, accent, typ, itemGap);
+            cp.HorizontalAlignment = HorizontalAlignment.Center;
+            StackPanel rp = BuildPreviewRuneStrip(layout.Right, textPrimary, textSecondary, accent, typ, itemGap);
+            rp.HorizontalAlignment = HorizontalAlignment.Right;
+
+            Grid.SetColumn(lp, 0);
+            g.Children.Add(lp);
+            if (showSeps)
+            {
+                Border s1 = BuildZoneSep(sepBrush);
+                Grid.SetColumn(s1, 1);
+                g.Children.Add(s1);
+            }
+
+            Grid.SetColumn(cp, 2);
+            g.Children.Add(cp);
+            if (showSeps)
+            {
+                Border s2 = BuildZoneSep(sepBrush);
+                Grid.SetColumn(s2, 3);
+                g.Children.Add(s2);
+            }
+
+            Grid.SetColumn(rp, 4);
+            g.Children.Add(rp);
+            return g;
+        }
+
+        StackPanel sp = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (layout.Left.Count > 0)
+        {
+            sp.Children.Add(BuildPreviewRuneStrip(layout.Left, textPrimary, textSecondary, accent, typ, itemGap));
+        }
+
+        if (layout.Center.Count > 0)
+        {
+            if (sp.Children.Count > 0)
+            {
+                sp.Children.Add(showSeps ? BuildZoneSep(sepBrush) : new Border { Width = Math.Max(8, itemGap * 2) });
+            }
+
+            sp.Children.Add(BuildPreviewRuneStrip(layout.Center, textPrimary, textSecondary, accent, typ, itemGap));
+        }
+
+        if (layout.Right.Count > 0)
+        {
+            if (sp.Children.Count > 0)
+            {
+                sp.Children.Add(showSeps ? BuildZoneSep(sepBrush) : new Border { Width = Math.Max(8, itemGap * 2) });
+            }
+
+            sp.Children.Add(BuildPreviewRuneStrip(layout.Right, textPrimary, textSecondary, accent, typ, itemGap));
+        }
+
+        return sp;
+    }
+
+    private static Border BuildZoneSep(Brush sepBrush) => new()
+    {
+        Width = 1,
+        Height = 14,
+        Background = sepBrush,
+        Margin = new Thickness(10, 0, 10, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private Border BuildPreviewIsland(
         IReadOnlyList<string> ids,
@@ -460,9 +733,8 @@ public sealed partial class CustomizerWindow : Window
         Brush textSecondary,
         Brush accent,
         TypographyConfig typ,
-        double gap)
+        double itemGap)
     {
-        _ = gap;
         if (ids.Count == 0)
         {
             return new Border { Visibility = Visibility.Collapsed };
@@ -476,7 +748,7 @@ public sealed partial class CustomizerWindow : Window
             BorderThickness = new Thickness(_vm.Draft.Appearance.BorderWidthDip),
             CornerRadius = new CornerRadius(radius),
             Padding = new Thickness(Math.Max(8, hPad * 0.8), 0, Math.Max(8, hPad * 0.8), 0),
-            Child = BuildPreviewRuneStrip(ids, textPrimary, textSecondary, accent, typ),
+            Child = BuildPreviewRuneStrip(ids, textPrimary, textSecondary, accent, typ, itemGap),
         };
     }
 
@@ -485,7 +757,8 @@ public sealed partial class CustomizerWindow : Window
         Brush textPrimary,
         Brush textSecondary,
         Brush accent,
-        TypographyConfig typ)
+        TypographyConfig typ,
+        double itemGap)
     {
         StackPanel sp = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (ids.Count == 0)
@@ -521,8 +794,8 @@ public sealed partial class CustomizerWindow : Window
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Cursor = Cursors.Hand,
-                Padding = new Thickness(7, 3, 7, 3),
-                Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0),
+                Padding = new Thickness(6, 3, 6, 3),
+                Margin = new Thickness(i == 0 ? 0 : Math.Max(2, itemGap * 0.7), 0, 0, 0),
             };
             pillBtn.Template = BuildFlatButtonTemplate();
 
@@ -583,7 +856,7 @@ public sealed partial class CustomizerWindow : Window
             for (int i = 0; i < a.SurfaceGradient.Stops.Count; i++)
             {
                 GradientStopConfig s = a.SurfaceGradient.Stops[i];
-                lgb.GradientStops.Add(new System.Windows.Media.GradientStop(ParseColorOr(s.ColorHex, Color.FromRgb(0x18, 0x1D, 0x28)), Math.Clamp(s.Offset, 0, 1)));
+                lgb.GradientStops.Add(new GradientStop(ParseColorOr(s.ColorHex, Color.FromRgb(0x1A, 0x1D, 0x1B)), Math.Clamp(s.Offset, 0, 1)));
             }
 
             lgb.Freeze();
@@ -594,7 +867,7 @@ public sealed partial class CustomizerWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // Navigation, Staging Bar, Review Popup & Toast
+    // Navigation, Locked 56px Footer, Review Popup & Toast
     // ------------------------------------------------------------------
     private void OnNavTabChecked(object sender, RoutedEventArgs e)
     {
@@ -611,6 +884,7 @@ public sealed partial class CustomizerWindow : Window
         TabBehavior.Visibility = tabName == "Behavior" ? Visibility.Visible : Visibility.Collapsed;
         TabMotion.Visibility = tabName == "Motion" ? Visibility.Visible : Visibility.Collapsed;
         TabAdvanced.Visibility = tabName == "Advanced" ? Visibility.Visible : Visibility.Collapsed;
+        InitializeSidebarNavContent();
         MainContentScroll.ScrollToTop();
         RebuildActiveTab();
     }
@@ -677,65 +951,34 @@ public sealed partial class CustomizerWindow : Window
 
         if (total == 0)
         {
-            TopApplyButton.Content = "Up to date";
-            TopApplyButton.IsEnabled = false;
-            HideReviewBar();
+            FooterStatusDot.Fill = (Brush)FindResource("MossGlowBrush");
+            FooterStatusText.Text = "Up to date";
+            FooterStatusText.Foreground = (Brush)FindResource("TextSecondaryBrush");
+            ReviewToggleButton.Visibility = Visibility.Collapsed;
+            DiscardChangesButton.IsEnabled = false;
+            ApplySelectedButton.Content = "Apply to Bar";
+            ApplySelectedButton.IsEnabled = false;
             ReviewPopup.IsOpen = false;
         }
         else
         {
-            TopApplyButton.Content = string.Create(CultureInfo.InvariantCulture, $"Apply to Bar ({selected})");
-            TopApplyButton.IsEnabled = selected > 0;
-            ReviewBarCountText.Text = total == 1
+            FooterStatusDot.Fill = (Brush)FindResource("AccentBrush");
+            FooterStatusText.Text = total == 1
                 ? "1 change staged"
-                : string.Create(CultureInfo.InvariantCulture, $"{total} changes staged ({selected} selected)");
+                : string.Create(CultureInfo.InvariantCulture, $"{total} changes staged");
+            FooterStatusText.Foreground = (Brush)FindResource("TextPrimaryBrush");
+            ReviewToggleButton.Content = string.Create(CultureInfo.InvariantCulture, $"Review ({selected}/{total})");
+            ReviewToggleButton.Visibility = Visibility.Visible;
+            DiscardChangesButton.IsEnabled = true;
+            ApplySelectedButton.Content = selected == total
+                ? "Apply to Bar"
+                : string.Create(CultureInfo.InvariantCulture, $"Apply to Bar ({selected})");
             ApplySelectedButton.IsEnabled = selected > 0;
-            ShowReviewBar();
             if (ReviewPopup.IsOpen)
             {
                 RebuildReviewChecklist(changes);
             }
         }
-    }
-
-    private void ShowReviewBar()
-    {
-        TabContentHost.Margin = new Thickness(26, 22, 26, 92);
-        ReviewBar.IsHitTestVisible = true;
-        if (ReviewBar.Visibility == Visibility.Visible)
-        {
-            return;
-        }
-
-        ReviewBar.Visibility = Visibility.Visible;
-        DoubleAnimation slide = new(0, TimeSpan.FromMilliseconds(220))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        ReviewBarTransform.BeginAnimation(TranslateTransform.YProperty, slide);
-    }
-
-    private void HideReviewBar()
-    {
-        TabContentHost.Margin = new Thickness(26, 22, 26, 28);
-        ReviewBar.IsHitTestVisible = false;
-        if (ReviewBar.Visibility != Visibility.Visible)
-        {
-            return;
-        }
-
-        DoubleAnimation slide = new(80, TimeSpan.FromMilliseconds(180))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
-        };
-        slide.Completed += (_, _) =>
-        {
-            if (_vm.GetStagedChanges().Count == 0)
-            {
-                ReviewBar.Visibility = Visibility.Collapsed;
-            }
-        };
-        ReviewBarTransform.BeginAnimation(TranslateTransform.YProperty, slide);
     }
 
     private void OnReviewToggleClick(object sender, RoutedEventArgs e)
@@ -759,7 +1002,9 @@ public sealed partial class CustomizerWindow : Window
             Border row = new()
             {
                 CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF)),
+                Background = (Brush)FindResource("InputBgBrush"),
+                BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
+                BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 7, 10, 7),
                 Margin = new Thickness(0, 0, 0, 5),
             };
@@ -808,7 +1053,6 @@ public sealed partial class CustomizerWindow : Window
     private async void OnApplySelectedClick(object sender, RoutedEventArgs e)
     {
         ReviewPopup.IsOpen = false;
-        TopApplyButton.IsEnabled = false;
         ApplySelectedButton.IsEnabled = false;
         try
         {
@@ -886,7 +1130,7 @@ public sealed partial class CustomizerWindow : Window
             return;
         }
 
-        DoubleAnimation slide = new(360, TimeSpan.FromMilliseconds(180))
+        DoubleAnimation slide = new(364, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
         };
@@ -1017,8 +1261,23 @@ public sealed partial class CustomizerWindow : Window
             return;
         }
 
-        ApplyCustomizerTheme(prefs.CustomizerTheme, _vm.Draft);
-        RebuildActiveTab();
+        bool themeChanged = !string.Equals(_lastAppliedCustomizerTheme, prefs.CustomizerTheme, StringComparison.Ordinal);
+        bool settingsViewChanged = !string.Equals(_lastAppliedSettingsView, prefs.ModuleSettingsView, StringComparison.Ordinal);
+        if (themeChanged)
+        {
+            _lastAppliedCustomizerTheme = prefs.CustomizerTheme;
+            ApplyCustomizerTheme(prefs.CustomizerTheme, _vm.Draft);
+        }
+
+        if (settingsViewChanged)
+        {
+            _lastAppliedSettingsView = prefs.ModuleSettingsView;
+        }
+
+        if (themeChanged || settingsViewChanged)
+        {
+            RebuildActiveTab();
+        }
     }
 
     private void OnStatusChanged(string message, bool isError)
@@ -1064,51 +1323,139 @@ public sealed partial class CustomizerWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // Reusable Tactile WPF Control Builders
+    // Reusable Stone Core Control Builders
     // ------------------------------------------------------------------
     private StackPanel BuildPageHeader(string title, string subtitle)
     {
         StackPanel sp = new() { Margin = new Thickness(0, 0, 0, 18) };
-        sp.Children.Add(new TextBlock
+        StackPanel titleRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(BuildAmberDiamond(8));
+        titleRow.Children.Add(new TextBlock
         {
             Text = title,
             FontSize = 22,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            Margin = new Thickness(10, 0, 0, 0),
         });
+        sp.Children.Add(titleRow);
         sp.Children.Add(new TextBlock
         {
             Text = subtitle,
             FontSize = 12.5,
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
-            Margin = new Thickness(0, 4, 0, 0),
+            Margin = new Thickness(18, 4, 0, 0),
         });
         return sp;
     }
 
-    private Border BuildCard(out StackPanel content, double marginBottom = 14)
+    private Border BuildCard(out StackPanel content, double marginBottom = 14, bool withMossTicks = true)
     {
         content = new StackPanel();
+        Grid layer = new();
+        layer.Children.Add(content);
+
+        if (withMossTicks)
+        {
+            // Subtle crevice moss corner ticks mirroring the Stone Core plaque
+            Rectangle trMoss = new()
+            {
+                Width = 14,
+                Height = 3,
+                RadiusX = 1.5,
+                RadiusY = 1.5,
+                Fill = (Brush)FindResource("MossBrush"),
+                Opacity = _isLightMode ? 0.45 : 0.62,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -14, -12, 0),
+                IsHitTestVisible = false,
+            };
+            Rectangle blMoss = new()
+            {
+                Width = 10,
+                Height = 2.5,
+                RadiusX = 1.25,
+                RadiusY = 1.25,
+                Fill = (Brush)FindResource("MossDeepBrush"),
+                Opacity = _isLightMode ? 0.40 : 0.58,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(-12, 0, 0, -14),
+                IsHitTestVisible = false,
+            };
+            layer.Children.Add(trMoss);
+            layer.Children.Add(blMoss);
+        }
+
         return new Border
         {
             Style = (Style)FindResource("CardBorderStyle"),
             Margin = new Thickness(0, 0, 0, marginBottom),
-            Child = content,
+            Child = layer,
         };
     }
 
-    private TextBlock BuildCardHeading(string text, string? subtitle = null)
+    /// <summary>
+    /// Runic section header: amber diamond + tracked uppercase title + fading rule.
+    /// </summary>
+    private Grid BuildCardHeading(string text, string? subtitle = null)
     {
         _ = subtitle;
-        return new TextBlock
+        Grid g = new() { Margin = new Thickness(0, 0, 0, 12) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Rectangle diamond = BuildAmberDiamond(6);
+        diamond.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(diamond, 0);
+        g.Children.Add(diamond);
+
+        TextBlock title = new()
         {
-            Text = text,
-            FontSize = 13.5,
+            Text = text.ToUpperInvariant(),
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            Margin = new Thickness(0, 0, 0, 10),
+            Foreground = (Brush)FindResource("TextSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
         };
+        Grid.SetColumn(title, 1);
+        g.Children.Add(title);
+
+        Color strong = ((SolidColorBrush)FindResource("BorderBrushStrong")).Color;
+        LinearGradientBrush ruleGrad = new()
+        {
+            StartPoint = new Point(0, 0.5),
+            EndPoint = new Point(1, 0.5),
+        };
+        ruleGrad.GradientStops.Add(new GradientStop(strong, 0.0));
+        ruleGrad.GradientStops.Add(new GradientStop(Color.FromArgb(0, strong.R, strong.G, strong.B), 1.0));
+        ruleGrad.Freeze();
+
+        Border rule = new()
+        {
+            Height = 1,
+            Background = ruleGrad,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(rule, 2);
+        g.Children.Add(rule);
+        return g;
     }
+
+    private Rectangle BuildAmberDiamond(double size) => new()
+    {
+        Width = size,
+        Height = size,
+        RadiusX = 1,
+        RadiusY = 1,
+        Fill = (Brush)FindResource("AccentBrush"),
+        VerticalAlignment = VerticalAlignment.Center,
+        RenderTransformOrigin = new Point(0.5, 0.5),
+        RenderTransform = new RotateTransform(45),
+    };
 
     private static Grid BuildTwoColGrid(FrameworkElement left, FrameworkElement right, double gap = 14)
     {
@@ -1125,7 +1472,7 @@ public sealed partial class CustomizerWindow : Window
 
     private DockPanel BuildToggleRow(string label, string? description, bool isChecked, Action<bool> onChanged)
     {
-        DockPanel dp = new() { Margin = new Thickness(0, 4, 0, 8) };
+        DockPanel dp = new() { Margin = new Thickness(0, 4, 0, 9) };
         CheckBox toggle = new()
         {
             Style = (Style)FindResource("PillToggleStyle"),
@@ -1152,7 +1499,7 @@ public sealed partial class CustomizerWindow : Window
                 FontSize = 11,
                 Foreground = (Brush)FindResource("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 1, 0, 0),
+                Margin = new Thickness(0, 1.5, 0, 0),
             });
         }
 
@@ -1170,24 +1517,39 @@ public sealed partial class CustomizerWindow : Window
         bool isInt,
         Action<double> onChanged)
     {
-        StackPanel sp = new() { Margin = new Thickness(0, 4, 0, 10) };
-        DockPanel header = new() { Margin = new Thickness(0, 0, 0, 2) };
-        TextBlock readout = new()
+        StackPanel sp = new() { Margin = new Thickness(0, 4, 0, 11) };
+        DockPanel header = new() { Margin = new Thickness(0, 0, 0, 3) };
+
+        TextBlock readoutText = new()
         {
             Text = FormatSliderValue(value, unit, isInt),
-            FontSize = 11.5,
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
             FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
-            Foreground = (Brush)FindResource("AccentBrush"),
+            Foreground = (Brush)FindResource(_isLightMode ? "AccentBrush" : "AccentHighlightBrush"),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        DockPanel.SetDock(readout, Dock.Right);
-        header.Children.Add(readout);
+        Typography.SetNumeralAlignment(readoutText, FontNumeralAlignment.Tabular);
+
+        Border badge = new()
+        {
+            Background = (Brush)FindResource("InputBgBrush"),
+            BorderBrush = (Brush)FindResource("InputBorderBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(7, 1.5, 7, 1.5),
+            Child = readoutText,
+        };
+        DockPanel.SetDock(badge, Dock.Right);
+        header.Children.Add(badge);
+
         header.Children.Add(new TextBlock
         {
             Text = label,
             FontSize = 12,
             FontWeight = FontWeights.Medium,
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
         });
         sp.Children.Add(header);
 
@@ -1205,7 +1567,7 @@ public sealed partial class CustomizerWindow : Window
         slider.ValueChanged += (_, args) =>
         {
             double v = isInt ? Math.Round(args.NewValue) : args.NewValue;
-            readout.Text = FormatSliderValue(v, unit, isInt);
+            readoutText.Text = FormatSliderValue(v, unit, isInt);
             onChanged(v);
         };
         sp.Children.Add(slider);
@@ -1234,7 +1596,7 @@ public sealed partial class CustomizerWindow : Window
         Border track = new()
         {
             Background = (Brush)FindResource("InputBgBrush"),
-            BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
+            BorderBrush = (Brush)FindResource("InputBorderBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(3),
@@ -1270,7 +1632,7 @@ public sealed partial class CustomizerWindow : Window
             Width = 22,
             Height = 22,
             CornerRadius = new CornerRadius(6),
-            BorderBrush = (Brush)FindResource("BorderBrushStrong"),
+            BorderBrush = (Brush)FindResource("InputBorderBrush"),
             BorderThickness = new Thickness(1),
             Background = CreateFrozenBrush(ParseColorOr(hex, Colors.Gray)),
             Margin = new Thickness(0, 0, 8, 0),
@@ -1278,7 +1640,7 @@ public sealed partial class CustomizerWindow : Window
         TextBox box = new()
         {
             Style = (Style)FindResource("DarkTextBoxStyle"),
-            Width = 94,
+            Width = 96,
             Text = hex,
             FontFamily = new FontFamily("Consolas"),
         };
@@ -1312,10 +1674,10 @@ public sealed partial class CustomizerWindow : Window
         Border row = new()
         {
             CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF)),
+            Background = (Brush)FindResource("InputBgBrush"),
             BorderBrush = conflictReason is null ? (Brush)FindResource("BorderBrushSubtle") : (Brush)FindResource("DangerBrush"),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 8, 12, 8),
+            Padding = new Thickness(12, 8, 10, 8),
             Margin = new Thickness(0, 0, 0, 6),
         };
 
@@ -1328,7 +1690,8 @@ public sealed partial class CustomizerWindow : Window
             Style = isRecording ? (Style)FindResource("PrimaryButtonStyle") : (Style)FindResource("GhostButtonStyle"),
             Content = isRecording ? "Press keys..." : (string.IsNullOrWhiteSpace(gesture) ? "Record" : gesture),
             FontFamily = isRecording ? FontFamily : new FontFamily("Consolas, Segoe UI Variable Text"),
-            Padding = new Thickness(10, 4, 10, 4),
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
             FontSize = 11.5,
         };
         recordBtn.Click += (_, _) =>
@@ -1350,7 +1713,10 @@ public sealed partial class CustomizerWindow : Window
             {
                 Style = (Style)FindResource("GhostButtonStyle"),
                 Content = "×",
-                Padding = new Thickness(7, 4, 7, 4),
+                Width = 28,
+                Height = 28,
+                Padding = new Thickness(0),
+                FontSize = 13,
                 Margin = new Thickness(6, 0, 0, 0),
                 ToolTip = "Clear shortcut",
             };
@@ -1393,7 +1759,7 @@ public sealed partial class CustomizerWindow : Window
     private static Grid BuildReadOnlyRow(string label, string value, Brush labelBrush, Brush valueBrush)
     {
         Grid g = new() { Margin = new Thickness(0, 3, 0, 5) };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(146) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         TextBlock l = new() { Text = label, FontSize = 12, Foreground = labelBrush };
         TextBlock v = new() { Text = value, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = valueBrush, TextWrapping = TextWrapping.Wrap };
@@ -1445,7 +1811,7 @@ public sealed partial class CustomizerWindow : Window
 
     private static SolidColorBrush CreateAlphaBrush(string hex, float opacity)
     {
-        Color c = ParseColorOr(hex, Color.FromRgb(0x14, 0x16, 0x1B));
+        Color c = ParseColorOr(hex, Color.FromRgb(0x1A, 0x1D, 0x1B));
         byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255f), 0, 255);
         return CreateFrozenBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
     }

@@ -257,7 +257,8 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         float iconCx = rect.X + (20f * dpi);
         float iconCy = rect.Y + (rect.Height * 0.5f);
         context.DrawCircle(iconCx, iconCy, iconR, isActive ? tokens.AccentHex : tokens.BorderColorHex, isActive ? 0.92f : 0.22f);
-        DrawTileIcon(context, kind, iconCx, iconCy, 11f * dpi, isActive ? "#FFFFFF" : tokens.TextPrimaryHex);
+        string activeIconHex = IsBrightHex(tokens.AccentHex) ? "#14120C" : "#FFFFFF";
+        DrawTileIcon(context, kind, iconCx, iconCy, 11f * dpi, isActive ? activeIconHex : tokens.TextPrimaryHex);
 
         // Title + subtitle
         float textX = iconCx + iconR + (9f * dpi);
@@ -578,19 +579,42 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         float dpi = context.DpiScale;
         ThemeTokens tokens = context.Tokens;
         float font = tokens.BaseFontSizeDip;
+        bool isStoneCore = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
 
-        context.DrawRoundedRect(rect, 9f * dpi, enabled ? tokens.AccentHex : tokens.BorderColorHex, enabled ? 0.22f : 0.10f);
+        if (isStoneCore)
+        {
+            context.DrawRoundedRect(rect, 9f * dpi, enabled ? "#4D7C0F" : tokens.BorderColorHex, enabled ? 0.26f : 0.12f);
+            context.DrawRoundedRectStroke(rect, 9f * dpi, Math.Max(1f, dpi), enabled ? "#65A30D" : "#4A524C", enabled ? 0.62f : 0.36f);
+        }
+        else
+        {
+            context.DrawRoundedRect(rect, 9f * dpi, enabled ? tokens.AccentHex : tokens.BorderColorHex, enabled ? 0.22f : 0.10f);
+        }
+
         context.DrawText(label, rect.X + (12f * dpi), rect.Y + (rect.Height * 0.5f), tokens.TextPrimaryHex, 0.98f, font - 0.5f, 600, false);
 
         float pillW = 36f * dpi;
         float pillH = 20f * dpi;
         RectF pill = new(rect.Right - pillW - (10f * dpi), rect.Y + ((rect.Height - pillH) * 0.5f), pillW, pillH);
-        context.DrawRoundedRect(pill, pillH * 0.5f, enabled ? tokens.AccentHex : tokens.BorderColorHex, enabled ? 0.92f : 0.30f);
+        if (isStoneCore)
+        {
+            context.DrawRoundedRect(pill, pillH * 0.5f, enabled ? "#65A30D" : "#0F1110", enabled ? 0.96f : 0.90f);
+            context.DrawRoundedRectStroke(pill, pillH * 0.5f, Math.Max(1f, dpi), enabled ? "#84CC16" : "#4E5650", enabled ? 0.72f : 0.90f);
+        }
+        else
+        {
+            context.DrawRoundedRect(pill, pillH * 0.5f, enabled ? tokens.AccentHex : tokens.BorderColorHex, enabled ? 0.92f : 0.30f);
+        }
+
         float knobX = enabled ? pill.Right - (pillH * 0.5f) : pill.X + (pillH * 0.5f);
-        context.DrawCircle(knobX, pill.Y + (pillH * 0.5f), (pillH * 0.36f), "#FFFFFF", 0.98f);
+        string knobHex = isStoneCore ? (enabled ? "#E5E7E3" : "#A3AAA2") : "#FFFFFF";
+        context.DrawCircle(knobX, pill.Y + (pillH * 0.5f), pillH * 0.34f, knobHex, 0.98f);
 
         float sw = context.MeasureTextWidth(state, Math.Max(9f, font - 2.2f), 500, false);
-        context.DrawText(state, pill.X - sw - (8f * dpi), rect.Y + (rect.Height * 0.5f), enabled ? tokens.AccentHex : tokens.TextSecondaryHex, 0.88f, Math.Max(9f, font - 2.2f), 500, false);
+        string stateHex = isStoneCore
+            ? (enabled ? "#84CC16" : tokens.TextSecondaryHex)
+            : (enabled ? tokens.AccentHex : tokens.TextSecondaryHex);
+        context.DrawText(state, pill.X - sw - (8f * dpi), rect.Y + (rect.Height * 0.5f), stateHex, 0.92f, Math.Max(9f, font - 2.2f), 500, false);
         return rect;
     }
 
@@ -1082,6 +1106,39 @@ public sealed class QuickControlsPopoverContent : IPopoverContent
         }
 
         return "…";
+    }
+
+    private static bool IsBrightHex(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> s = hex.AsSpan().Trim();
+        if (s.Length > 0 && s[0] == '#')
+        {
+            s = s[1..];
+        }
+
+        if (s.Length == 8)
+        {
+            s = s[2..];
+        }
+
+        if (s.Length != 6)
+        {
+            return false;
+        }
+
+        if (!byte.TryParse(s[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r)
+            || !byte.TryParse(s.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g)
+            || !byte.TryParse(s.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+        {
+            return false;
+        }
+
+        return ((0.299 * r) + (0.587 * g) + (0.114 * b)) > 140.0;
     }
 
     private static bool Contains(RectF r, float x, float y) =>

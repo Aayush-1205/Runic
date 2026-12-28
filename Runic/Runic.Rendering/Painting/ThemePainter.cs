@@ -215,9 +215,10 @@ public sealed class ThemePainter : IDisposable
             canvas.DrawRoundRect(shadowRect, radiusPx, radiusPx, shadowPaint);
         }
 
-        SKColor tintBase = ParseColor(tokens.SurfaceTintHex, new SKColor(0x14, 0x16, 0x1B));
-        SKColor borderBase = ParseColor(tokens.BorderColorHex, SKColors.White);
-        SKColor accent = ParseColor(tokens.AccentHex, new SKColor(0x6C, 0xA6, 0xFF));
+        bool isStoneCore = BarShapePainter.IsStoneCore(tokens);
+        SKColor tintBase = ParseColor(tokens.SurfaceTintHex, isStoneCore ? new SKColor(0x1A, 0x1D, 0x1B) : new SKColor(0x14, 0x16, 0x1B));
+        SKColor borderBase = ParseColor(tokens.BorderColorHex, isStoneCore ? new SKColor(0x4A, 0x52, 0x4C) : SKColors.White);
+        SKColor accent = ParseColor(tokens.AccentHex, isStoneCore ? new SKColor(0xF5, 0x9E, 0x0B) : new SKColor(0x6C, 0xA6, 0xFF));
 
         float activeMix = Math.Clamp((hoverBlend * 0.08f) + (pressBlend * 0.20f), 0f, 0.35f);
         byte fillAlpha = (byte)Math.Clamp((int)Math.Round(Math.Clamp(tokens.SurfaceOpacity + (hoverBlend * 0.08f), 0.1f, 1f) * 255f), 26, 255);
@@ -263,7 +264,7 @@ public sealed class ThemePainter : IDisposable
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(tokens);
 
-        SKColor accent = ParseColor(tokens.AccentHex, new SKColor(0x6C, 0xA6, 0xFF));
+        SKColor accent = ParseColor(tokens.AccentHex, BarShapePainter.IsStoneCore(tokens) ? new SKColor(0xF5, 0x9E, 0x0B) : new SKColor(0x6C, 0xA6, 0xFF));
         SKColor color = Blend(accent, SKColors.White, Math.Clamp(pressBlend, 0f, 1f));
 
         using SKPaint paint = new()

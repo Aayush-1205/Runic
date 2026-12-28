@@ -3,13 +3,40 @@ using Runic.Core.Models;
 namespace Runic.Rendering.Painting;
 
 /// <summary>
-/// Curated catalog of 20 built-in Runic themes spanning dark glass, light glass,
+/// Curated catalog of 21 built-in Runic themes spanning Stone Core, dark glass, light glass,
 /// acrylic/frosted surfaces, and developer color palettes.
 /// </summary>
 public static class ThemeCatalog
 {
     public static readonly IReadOnlyList<ThemeDefinition> All =
     [
+        new(
+            Id: "stone-core",
+            Name: "Stone Core",
+            IsDarkMode: true,
+            SurfaceTintHex: "#1A1D1B",
+            SurfaceOpacity: 0.90f,
+            BorderColorHex: "#4A524C",
+            BorderOpacity: 0.72f,
+            BorderWidthDip: 1.0f,
+            PillCornerRadiusDip: 12f,
+            TextPrimaryHex: "#F1F3F0",
+            TextSecondaryHex: "#A3AAA2",
+            AccentHex: "#F59E0B",
+            AlertWarningHex: "#FDE047",
+            AlertCriticalHex: "#EA580C",
+            BackdropMode: BackdropMode.FrostedNoise,
+            SpecularSheenEnabled: true,
+            ShadowOpacity: 0.36f,
+            SubPillTintHex: "#252A27",
+            SubPillOpacity: 0.56f,
+            SubPillRadiusDip: 8f,
+            SurfaceGradient: new GradientSpec(true, 135f,
+            [
+                new GradientStop(0.0f, "#252A27"),
+                new GradientStop(0.55f, "#1A1D1B"),
+                new GradientStop(1.0f, "#111412"),
+            ])),
         new(
             Id: "obsidian",
             Name: "Obsidian",
@@ -461,6 +488,6 @@ public static class ThemeCatalog
             }
         }
 
-        return All[5]; // "dark"
+        return All[6]; // "dark"
     }
 }

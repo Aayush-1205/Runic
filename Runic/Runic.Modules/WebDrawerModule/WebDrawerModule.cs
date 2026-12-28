@@ -88,6 +88,18 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
         "#FB923C",
     ];
 
+    private static readonly string[] StoneCorePalette =
+    [
+        "#F59E0B",
+        "#84CC16",
+        "#D97706",
+        "#65A30D",
+        "#EA580C",
+        "#FBBF24",
+        "#A3AAA2",
+        "#FB923C",
+    ];
+
     private readonly IWebDrawerService _service;
     private readonly string _tintMode;
     private readonly Action<IReadOnlyList<BookmarkEntry>>? _onBookmarksPersisted;
@@ -217,7 +229,7 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
 
             BookmarkEntry b = filtered[i];
             bool hovered = string.Equals(_hoveredTileId, b.Id, StringComparison.OrdinalIgnoreCase);
-            string accentHex = ResolveCardTint(b);
+            string accentHex = ResolveCardTint(b, tokens);
             float tintOpacity = _tintMode.Equals("Muted", StringComparison.OrdinalIgnoreCase)
                 ? (hovered ? 0.16f : 0.10f)
                 : _tintMode.Equals("Vibrant", StringComparison.OrdinalIgnoreCase)
@@ -231,7 +243,7 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
             RectF iconBox = new(tile.X + (10f * dpi), tile.Y + (10f * dpi), 28f * dpi, 28f * dpi);
             DrawFaviconOrFallback(context, b, iconBox, accentHex, tokens);
 
-            // Hover actions: Edit & Remove (×)
+            // Hover actions: Edit & Remove (vector close)
             RectF removeBtn = RectF.Empty;
             RectF editBtn = RectF.Empty;
             if (hovered)
@@ -243,7 +255,7 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
                 ModuleVectorIcons.DrawEdit(context, editBtn.X + (editBtn.Width * 0.5f), editBtn.Y + (editBtn.Height * 0.5f), 9.5f * dpi, tokens.TextPrimaryHex, 0.94f);
 
                 context.DrawRoundedRect(removeBtn, 4f * dpi, tokens.AlertCriticalHex, 0.30f);
-                context.DrawText("×", removeBtn.X + (4.5f * dpi), removeBtn.Y + (8f * dpi), "#FFFFFF", 0.96f, Math.Max(9.5f, font - 2f), 700, false);
+                ModuleVectorIcons.DrawClose(context, removeBtn.X + (removeBtn.Width * 0.5f), removeBtn.Y + (removeBtn.Height * 0.5f), 9f * dpi, "#FFFFFF", 0.96f);
             }
 
             // Title & truncated domain subtitle
@@ -304,9 +316,10 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
         float ctw = context.MeasureTextWidth("Cancel", Math.Max(9.5f, font - 2f), 600, false);
         context.DrawText("Cancel", _cancelBtnPx.X + ((btnW - ctw) * 0.5f), _cancelBtnPx.Y + (fieldH * 0.5f), tokens.TextSecondaryHex, 0.92f, Math.Max(9.5f, font - 2f), 600, false);
 
-        context.DrawRoundedRect(_saveBtnPx, 6f * dpi, tokens.AccentHex, 0.85f);
+        bool isStoneCore = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
+        context.DrawRoundedRect(_saveBtnPx, 6f * dpi, tokens.AccentHex, isStoneCore ? 0.94f : 0.85f);
         float stw = context.MeasureTextWidth("Save", Math.Max(9.5f, font - 2f), 600, false);
-        context.DrawText("Save", _saveBtnPx.X + ((btnW - stw) * 0.5f), _saveBtnPx.Y + (fieldH * 0.5f), "#FFFFFF", 1f, Math.Max(9.5f, font - 2f), 600, false);
+        context.DrawText("Save", _saveBtnPx.X + ((btnW - stw) * 0.5f), _saveBtnPx.Y + (fieldH * 0.5f), isStoneCore ? "#14120C" : "#FFFFFF", 1f, Math.Max(9.5f, font - 2f), 600, false);
 
         if (!string.IsNullOrEmpty(_formError))
         {
@@ -393,7 +406,7 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
         return null;
     }
 
-    private string ResolveCardTint(BookmarkEntry b)
+    private string ResolveCardTint(BookmarkEntry b, ThemeTokens tokens)
     {
         if (!string.IsNullOrWhiteSpace(b.ColorHex) && b.ColorHex.Trim().StartsWith('#'))
         {
@@ -413,8 +426,11 @@ public sealed class WebDrawerPopoverContent : IPopoverContent
             hash = unchecked((hash * 31) + char.ToLowerInvariant(domain[i]));
         }
 
-        int idx = Math.Abs(hash) % DeterministicPalette.Length;
-        return DeterministicPalette[idx];
+        string[] palette = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase)
+            ? StoneCorePalette
+            : DeterministicPalette;
+        int idx = Math.Abs(hash) % palette.Length;
+        return palette[idx];
     }
 
     private List<string> BuildCategories()

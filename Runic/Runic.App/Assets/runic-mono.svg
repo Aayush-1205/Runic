@@ -1,10 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="Runic Monochrome Systray Icon">
-  <polygon points="12,1.4 21.2,6.7 21.2,17.3 12,22.6 2.8,17.3 2.8,6.7"
-           fill="none"
-           stroke="currentColor"
-           stroke-width="1.75"
-           stroke-linejoin="miter" />
-  <path d="M7.9,4.9 L9.8,6.0 L9.8,6.9 L13.5,6.9 L16.2,9.3 L16.2,11.6 L13.2,13.9 L16.8,19.0 L14.5,19.0 L11.4,14.3 L9.8,14.3 L9.8,18.4 L7.9,19.4 Z M9.8,8.7 L9.8,12.5 L12.4,12.5 L14.2,11.0 L14.2,10.0 L12.7,8.7 Z"
-        fill="currentColor"
-        fill-rule="evenodd" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" role="img" aria-label="Runic Stone Core Monochrome Tray Icon">
+  <rect x="2.2" y="2.2" width="19.6" height="19.6" rx="4.6"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linejoin="round" />
+  <path d="M9 17.5 V6.5 L15.2 10.1 L10.5 13 L15.5 17.5"
+        stroke="currentColor"
+        stroke-width="2.3"
+        stroke-linecap="round"
+        stroke-linejoin="round" />
 </svg>

@@ -13,7 +13,7 @@ namespace Runic.App.Customizer;
 /// </summary>
 internal static class CustomizerIcons
 {
-    public static readonly Geometry RunicMark = Freeze("M12 1.4L21.2 6.7V17.3L12 22.6L2.8 17.3V6.7Z M7.9 4.9L9.8 6V6.9H13.5L16.2 9.3V11.6L13.2 13.9L16.8 19H14.5L11.4 14.3H9.8V18.4L7.9 19.4Z M9.8 8.7V12.5H12.4L14.2 11V10L12.7 8.7Z");
+    public static readonly Geometry RunicMark = Freeze("M6.8 2.2H17.2A4.6 4.6 0 0 1 21.8 6.8V17.2A4.6 4.6 0 0 1 17.2 21.8H6.8A4.6 4.6 0 0 1 2.2 17.2V6.8A4.6 4.6 0 0 1 6.8 2.2Z M9 17.5V6.5L15.2 10.1L10.5 13L15.5 17.5");
     public static readonly Geometry Home = Freeze("M3 10.5L12 3L21 10.5V20A1 1 0 0 1 20 21H15V14H9V21H4A1 1 0 0 1 3 20Z");
     public static readonly Geometry Layout = Freeze("M3 6A2 2 0 0 1 5 4H19A2 2 0 0 1 21 6V18A2 2 0 0 1 19 20H5A2 2 0 0 1 3 18Z M3 10H21 M9 10V20");
     public static readonly Geometry Modules = Freeze("M4 4H10V10H4Z M14 4H20V10H14Z M4 14H10V20H4Z M14 14H20V20H14Z");
@@ -109,55 +109,33 @@ internal static class CustomizerIcons
         _ => Plug,
     };
 
-    private static readonly Uri s_appIconUri = new("pack://application:,,,/runic.ico", UriKind.Absolute);
-    private static readonly Dictionary<int, BitmapFrame> s_iconFrameCache = [];
-
-    /// <summary>
-    /// Selects a crisp high-resolution frame from the embedded multi-size ICO
-    /// so WPF downsamples cleanly instead of stretching a 16x16 or 24x24 frame.
-    /// </summary>
-    public static BitmapFrame? LoadAppIconFrame(int minPixelSize)
+    public static BitmapFrame? LoadAppIconFrame(int minPixelSize = 48)
     {
-        if (s_iconFrameCache.TryGetValue(minPixelSize, out BitmapFrame? cached))
-        {
-            return cached;
-        }
-
         try
         {
+            Uri icoUri = new("pack://application:,,,/runic.ico", UriKind.Absolute);
             BitmapDecoder decoder = BitmapDecoder.Create(
-                s_appIconUri,
+                icoUri,
                 BitmapCreateOptions.PreservePixelFormat,
                 BitmapCacheOption.OnLoad);
 
             BitmapFrame? best = null;
-            BitmapFrame? largest = null;
             for (int i = 0; i < decoder.Frames.Count; i++)
             {
                 BitmapFrame frame = decoder.Frames[i];
-                if (largest is null || frame.PixelWidth > largest.PixelWidth)
-                {
-                    largest = frame;
-                }
-
                 if (frame.PixelWidth >= minPixelSize && (best is null || frame.PixelWidth < best.PixelWidth))
                 {
                     best = frame;
                 }
             }
 
-            BitmapFrame? chosen = best ?? largest;
-            if (chosen is not null)
+            best ??= decoder.Frames.Count > 0 ? decoder.Frames[^1] : null;
+            if (best is not null && best.CanFreeze)
             {
-                if (chosen.CanFreeze)
-                {
-                    chosen.Freeze();
-                }
-
-                s_iconFrameCache[minPixelSize] = chosen;
+                best.Freeze();
             }
 
-            return chosen;
+            return best;
         }
         catch (Exception ex) when (ex is IOException or NotSupportedException or UriFormatException)
         {

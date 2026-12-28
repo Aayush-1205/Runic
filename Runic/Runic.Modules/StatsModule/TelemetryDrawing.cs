@@ -362,12 +362,16 @@ internal static class TelemetryDrawing
         SystemStatsSnapshot s = statsService.Current;
         bool hasLiveGpu = s.GpuPercent.HasValue;
 
+        string gpuAccent = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase)
+            ? AmberHex
+            : PurpleHex;
+
         DrawAreaGraph(
             context,
             new RectF(x, y, w, 74f * dpi),
             hasLiveGpu ? statsService.GpuHistory : [],
             100f,
-            PurpleHex,
+            gpuAccent,
             tokens,
             emptyHint: hasLiveGpu ? null : "No dedicated GPU utilization counter available");
         y += 82f * dpi;
@@ -392,7 +396,7 @@ internal static class TelemetryDrawing
                 : string.Create(CultureInfo.InvariantCulture, $"{s.GpuSharedTotalGb.Value:0.0} GB max"))
             : "N/A";
 
-        DrawStatCard(context, new RectF(x, y, cw, ch), "Usage", usageText, hasLiveGpu ? PurpleHex : tokens.TextSecondaryHex, tokens);
+        DrawStatCard(context, new RectF(x, y, cw, ch), "Usage", usageText, hasLiveGpu ? gpuAccent : tokens.TextSecondaryHex, tokens);
         DrawStatCard(context, new RectF(x + cw + gap, y, cw, ch), "Dedicated Memory", vramText, null, tokens);
         y += ch + gap;
         DrawStatCard(context, new RectF(x, y, w, ch), "Shared Memory", sharedText, null, tokens);

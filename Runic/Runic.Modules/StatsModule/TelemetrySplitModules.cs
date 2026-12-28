@@ -394,10 +394,13 @@ public sealed class GpuModule : IRunicModule, IPopoverModule
         float midY = bounds.Y + (bounds.Height * 0.5f);
 
         // Compact GPU card icon
+        string gpuAccent = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase)
+            ? TelemetryDrawing.AmberHex
+            : TelemetryDrawing.PurpleHex;
         RectF card = new(bounds.X + (3f * dpi), midY - (4.5f * dpi), 11f * dpi, 8.5f * dpi);
-        context.DrawRoundedRectStroke(card, 1.5f * dpi, Math.Max(1f, dpi), TelemetryDrawing.PurpleHex, 0.92f);
-        context.DrawCircle(card.X + (4f * dpi), card.Y + (4.25f * dpi), 1.8f * dpi, TelemetryDrawing.PurpleHex, 0.85f);
-        context.DrawCircle(card.X + (8f * dpi), card.Y + (4.25f * dpi), 1.4f * dpi, TelemetryDrawing.PurpleHex, 0.65f);
+        context.DrawRoundedRectStroke(card, 1.5f * dpi, Math.Max(1f, dpi), gpuAccent, 0.92f);
+        context.DrawCircle(card.X + (4f * dpi), card.Y + (4.25f * dpi), 1.8f * dpi, gpuAccent, 0.85f);
+        context.DrawCircle(card.X + (8f * dpi), card.Y + (4.25f * dpi), 1.4f * dpi, gpuAccent, 0.65f);
 
         string pct = _statsService.Current.GpuPercent.HasValue
             ? string.Create(CultureInfo.InvariantCulture, $"{_statsService.Current.GpuPercent.Value:0}%")

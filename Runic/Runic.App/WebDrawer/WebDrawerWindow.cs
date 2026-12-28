@@ -32,25 +32,36 @@ internal sealed class WebDrawerWindow : Window
     private readonly StackPanel _bookmarksPanel;
     private readonly TextBlock _statusText;
     private readonly Border _brandBadge;
+    private readonly Image _brandHeaderImage;
     private readonly Button _minBtn;
     private readonly Button _maxRestoreBtn;
     private readonly Button _closeBtn;
     private HwndSource? _hwndSource;
     private bool _isClosed;
 
-    private SolidColorBrush _appBgBrush = new(Color.FromRgb(10, 12, 16));
-    private SolidColorBrush _chromeBgBrush = new(Color.FromRgb(14, 17, 23));
-    private SolidColorBrush _cardBgBrush = new(Color.FromRgb(19, 23, 32));
-    private SolidColorBrush _cardHoverBgBrush = new(Color.FromRgb(26, 32, 44));
-    private SolidColorBrush _inputBgBrush = new(Color.FromRgb(15, 19, 27));
-    private SolidColorBrush _borderSubtleBrush = new(Color.FromArgb(36, 255, 255, 255));
-    private SolidColorBrush _borderStrongBrush = new(Color.FromArgb(61, 255, 255, 255));
-    private SolidColorBrush _textPrimaryBrush = new(Color.FromRgb(243, 246, 251));
-    private SolidColorBrush _textSecondaryBrush = new(Color.FromRgb(154, 164, 183));
-    private SolidColorBrush _textMutedBrush = new(Color.FromRgb(104, 115, 135));
-    private SolidColorBrush _accentBrush = new(Color.FromRgb(108, 166, 255));
-    private SolidColorBrush _accentSoftBrush = new(Color.FromArgb(38, 108, 166, 255));
-    private SolidColorBrush _accentTextBrush = new(Color.FromRgb(11, 18, 32));
+    private SolidColorBrush _appBgBrush = FreezeBrush(Color.FromRgb(0x0F, 0x11, 0x10));
+    private SolidColorBrush _chromeBgBrush = FreezeBrush(Color.FromRgb(0x14, 0x17, 0x15));
+    private SolidColorBrush _cardBgBrush = FreezeBrush(Color.FromRgb(0x1A, 0x1D, 0x1B));
+    private SolidColorBrush _cardHoverBgBrush = FreezeBrush(Color.FromRgb(0x25, 0x2A, 0x27));
+    private SolidColorBrush _inputBgBrush = FreezeBrush(Color.FromRgb(0x0F, 0x11, 0x10));
+    private SolidColorBrush _inputBorderBrush = FreezeBrush(Color.FromRgb(0x4E, 0x56, 0x50));
+    private SolidColorBrush _borderSubtleBrush = FreezeBrush(Color.FromRgb(0x2F, 0x35, 0x31));
+    private SolidColorBrush _borderStrongBrush = FreezeBrush(Color.FromRgb(0x3A, 0x41, 0x3C));
+    private SolidColorBrush _borderTopLitBrush = FreezeBrush(Color.FromRgb(0x4A, 0x52, 0x4C));
+    private SolidColorBrush _recessedShadowBrush = FreezeBrush(Color.FromRgb(0x08, 0x0A, 0x09));
+    private SolidColorBrush _textPrimaryBrush = FreezeBrush(Color.FromRgb(0xF1, 0xF3, 0xF0));
+    private SolidColorBrush _textSecondaryBrush = FreezeBrush(Color.FromRgb(0xA3, 0xAA, 0xA2));
+    private SolidColorBrush _textMutedBrush = FreezeBrush(Color.FromRgb(0x8C, 0x95, 0x8E));
+    private SolidColorBrush _accentBrush = FreezeBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+    private SolidColorBrush _accentHighlightBrush = FreezeBrush(Color.FromRgb(0xFD, 0xE0, 0x47));
+    private SolidColorBrush _accentDeepBrush = FreezeBrush(Color.FromRgb(0xEA, 0x58, 0x0C));
+    private SolidColorBrush _accentSoftBrush = FreezeBrush(Color.FromArgb(0x24, 0xF5, 0x9E, 0x0B));
+    private SolidColorBrush _accentTextBrush = FreezeBrush(Color.FromRgb(0x14, 0x12, 0x0C));
+    private Brush _stoneBevelBrush = CreateBevelBrush(
+        Color.FromRgb(0x4A, 0x52, 0x4C),
+        Color.FromRgb(0x3A, 0x41, 0x3C),
+        Color.FromRgb(0x1F, 0x24, 0x21),
+        Color.FromRgb(0x08, 0x0A, 0x09));
 
     public WebDrawerWindow(IWebDrawerService webDrawerService, IThemeProvider themeProvider, string? initialUrl = null)
     {
@@ -129,17 +140,36 @@ internal sealed class WebDrawerWindow : Window
             Margin = new Thickness(14, 0, 0, 0),
         };
 
+        _brandHeaderImage = new Image
+        {
+            Width = 18,
+            Height = 18,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            SnapsToDevicePixels = true,
+        };
+        RenderOptions.SetBitmapScalingMode(_brandHeaderImage, BitmapScalingMode.HighQuality);
+        BitmapFrame? headerIcon = CustomizerIcons.LoadAppIconFrame(48);
+        if (headerIcon is not null)
+        {
+            _brandHeaderImage.Source = headerIcon;
+        }
+
         _brandBadge = new Border
         {
-            Width = 22,
-            Height = 22,
+            Width = 24,
+            Height = 24,
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 9, 0),
-            Child = CustomizerIcons.Create(CustomizerIcons.Globe, 12, _accentBrush, 1.8),
+            SnapsToDevicePixels = true,
+            Child = headerIcon is not null
+                ? _brandHeaderImage
+                : CustomizerIcons.Create(CustomizerIcons.RunicMark, 13, _accentBrush, 1.8),
         };
-        _brandBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
-        _brandBadge.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSubtle");
+        _brandBadge.SetResourceReference(Border.BackgroundProperty, "CardBgBrush");
+        _brandBadge.SetResourceReference(Border.BorderBrushProperty, "BorderTopLitBrush");
         titleCluster.Children.Add(_brandBadge);
 
         TextBlock titleText = new()
@@ -203,9 +233,9 @@ internal sealed class WebDrawerWindow : Window
         Button openBtn = new()
         {
             Content = "Open",
-            Style = (Style)FindResource("PrimaryButtonStyle"),
+            Style = (Style)FindResource("AmberOutlineButtonStyle"),
             Height = 32,
-            Padding = new Thickness(13, 0, 13, 0),
+            Padding = new Thickness(14, 0, 14, 0),
             Margin = new Thickness(8, 0, 0, 0),
         };
         openBtn.Click += (_, _) => OpenEnteredUrl(_urlBox.Text);
@@ -329,50 +359,113 @@ internal sealed class WebDrawerWindow : Window
 
     private void ApplyThemeTokens(ThemeTokens tokens)
     {
+        bool isStoneCore = string.Equals(tokens.ThemePresetId, "stone-core", StringComparison.OrdinalIgnoreCase);
         bool dark = tokens.IsDarkMode;
-        Color surfaceBase = ParseColor(tokens.SurfaceTintHex, dark ? Color.FromRgb(14, 17, 23) : Color.FromRgb(242, 245, 250));
-        Color accent = ParseColor(tokens.AccentHex, Color.FromRgb(108, 166, 255));
-        Color textPrimary = ParseColor(tokens.TextPrimaryHex, dark ? Color.FromRgb(243, 246, 251) : Color.FromRgb(17, 24, 39));
-        Color textSecondary = ParseColor(tokens.TextSecondaryHex, dark ? Color.FromRgb(154, 164, 183) : Color.FromRgb(75, 85, 99));
 
-        Color appBg = dark ? BlendColor(surfaceBase, Color.FromRgb(9, 11, 16), 0.72f) : BlendColor(surfaceBase, Color.FromRgb(246, 248, 252), 0.65f);
-        Color chromeBg = dark ? BlendColor(appBg, Colors.White, 0.03f) : BlendColor(appBg, Colors.Black, 0.03f);
-        Color cardBg = dark ? BlendColor(appBg, Colors.White, 0.055f) : Colors.White;
-        Color cardHover = dark ? BlendColor(appBg, Colors.White, 0.095f) : Color.FromRgb(239, 243, 249);
-        Color inputBg = dark ? BlendColor(appBg, Colors.Black, 0.22f) : Color.FromRgb(236, 240, 247);
-        Color accentText = GetLuminance(accent) > 0.45 ? Color.FromRgb(11, 18, 32) : Colors.White;
+        Color appBg;
+        Color chromeBg;
+        Color cardBg;
+        Color cardHover;
+        Color inputBg;
+        Color inputBorder;
+        Color borderSubtle;
+        Color borderStrong;
+        Color borderTopLit;
+        Color recessedShadow;
+        Color textPrimary;
+        Color textSecondary;
+        Color textMuted;
+        Color accent;
+        Color accentHighlight;
+        Color accentDeep;
+        Color accentText;
+
+        if (isStoneCore)
+        {
+            appBg = Color.FromRgb(0x0F, 0x11, 0x10);
+            chromeBg = Color.FromRgb(0x14, 0x17, 0x15);
+            cardBg = Color.FromRgb(0x1A, 0x1D, 0x1B);
+            cardHover = Color.FromRgb(0x25, 0x2A, 0x27);
+            inputBg = Color.FromRgb(0x0F, 0x11, 0x10);
+            inputBorder = Color.FromRgb(0x4E, 0x56, 0x50);
+            borderSubtle = Color.FromRgb(0x2F, 0x35, 0x31);
+            borderStrong = Color.FromRgb(0x3A, 0x41, 0x3C);
+            borderTopLit = Color.FromRgb(0x4A, 0x52, 0x4C);
+            recessedShadow = Color.FromRgb(0x08, 0x0A, 0x09);
+            textPrimary = Color.FromRgb(0xF1, 0xF3, 0xF0);
+            textSecondary = Color.FromRgb(0xA3, 0xAA, 0xA2);
+            textMuted = Color.FromRgb(0x8C, 0x95, 0x8E);
+            accent = Color.FromRgb(0xF5, 0x9E, 0x0B);
+            accentHighlight = Color.FromRgb(0xFD, 0xE0, 0x47);
+            accentDeep = Color.FromRgb(0xEA, 0x58, 0x0C);
+            accentText = Color.FromRgb(0x14, 0x12, 0x0C);
+        }
+        else
+        {
+            Color surfaceBase = ParseColor(tokens.SurfaceTintHex, dark ? Color.FromRgb(0x14, 0x17, 0x15) : Color.FromRgb(0xEC, 0xE8, 0xDF));
+            accent = ParseColor(tokens.AccentHex, Color.FromRgb(0xF5, 0x9E, 0x0B));
+            textPrimary = ParseColor(tokens.TextPrimaryHex, dark ? Color.FromRgb(0xF1, 0xF3, 0xF0) : Color.FromRgb(0x1B, 0x1E, 0x1A));
+            textSecondary = ParseColor(tokens.TextSecondaryHex, dark ? Color.FromRgb(0xA3, 0xAA, 0xA2) : Color.FromRgb(0x43, 0x49, 0x41));
+            textMuted = Color.FromArgb(186, textSecondary.R, textSecondary.G, textSecondary.B);
+
+            appBg = dark ? BlendColor(surfaceBase, Color.FromRgb(0x0B, 0x0D, 0x0C), 0.72f) : BlendColor(surfaceBase, Color.FromRgb(0xF6, 0xF4, 0xEF), 0.65f);
+            chromeBg = dark ? BlendColor(appBg, Colors.White, 0.03f) : BlendColor(appBg, Colors.Black, 0.03f);
+            cardBg = dark ? BlendColor(appBg, Colors.White, 0.055f) : Colors.White;
+            cardHover = dark ? BlendColor(appBg, Colors.White, 0.095f) : Color.FromRgb(0xE8, 0xE4, 0xDC);
+            inputBg = dark ? BlendColor(appBg, Colors.Black, 0.22f) : Color.FromRgb(0xDF, 0xDA, 0xCE);
+            inputBorder = dark ? Color.FromRgb(0x4E, 0x56, 0x50) : Color.FromRgb(0x9E, 0x97, 0x88);
+            borderSubtle = dark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(30, 15, 23, 42);
+            borderStrong = dark ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(50, 15, 23, 42);
+            borderTopLit = dark ? BlendColor(cardBg, Colors.White, 0.16f) : Color.FromRgb(0xFF, 0xFD, 0xF7);
+            recessedShadow = dark ? Color.FromRgb(0x08, 0x0A, 0x09) : Color.FromArgb(36, 58, 65, 60);
+            accentHighlight = BlendColor(accent, Colors.White, 0.25f);
+            accentDeep = BlendColor(accent, Colors.Black, 0.20f);
+            accentText = GetLuminance(accent) > 0.45 ? Color.FromRgb(0x14, 0x12, 0x0C) : Colors.White;
+        }
 
         _appBgBrush = FreezeBrush(appBg);
         _chromeBgBrush = FreezeBrush(chromeBg);
         _cardBgBrush = FreezeBrush(cardBg);
         _cardHoverBgBrush = FreezeBrush(cardHover);
         _inputBgBrush = FreezeBrush(inputBg);
-        _borderSubtleBrush = FreezeBrush(dark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(26, 15, 23, 42));
-        _borderStrongBrush = FreezeBrush(dark ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(48, 15, 23, 42));
+        _inputBorderBrush = FreezeBrush(inputBorder);
+        _borderSubtleBrush = FreezeBrush(borderSubtle);
+        _borderStrongBrush = FreezeBrush(borderStrong);
+        _borderTopLitBrush = FreezeBrush(borderTopLit);
+        _recessedShadowBrush = FreezeBrush(recessedShadow);
         _textPrimaryBrush = FreezeBrush(textPrimary);
         _textSecondaryBrush = FreezeBrush(textSecondary);
-        _textMutedBrush = FreezeBrush(Color.FromArgb(180, textSecondary.R, textSecondary.G, textSecondary.B));
+        _textMutedBrush = FreezeBrush(textMuted);
         _accentBrush = FreezeBrush(accent);
-        _accentSoftBrush = FreezeBrush(Color.FromArgb(38, accent.R, accent.G, accent.B));
+        _accentHighlightBrush = FreezeBrush(accentHighlight);
+        _accentDeepBrush = FreezeBrush(accentDeep);
+        _accentSoftBrush = FreezeBrush(Color.FromArgb(isStoneCore ? (byte)0x24 : (byte)0x26, accent.R, accent.G, accent.B));
         _accentTextBrush = FreezeBrush(accentText);
+        _stoneBevelBrush = CreateBevelBrush(borderTopLit, borderStrong, BlendColor(cardBg, recessedShadow, 0.35f), recessedShadow);
 
         Resources["AppBgBrush"] = _appBgBrush;
         Resources["ChromeBgBrush"] = _chromeBgBrush;
         Resources["CardBgBrush"] = _cardBgBrush;
         Resources["CardHoverBgBrush"] = _cardHoverBgBrush;
         Resources["InputBgBrush"] = _inputBgBrush;
+        Resources["InputBorderBrush"] = _inputBorderBrush;
         Resources["BorderBrushSubtle"] = _borderSubtleBrush;
         Resources["BorderBrushStrong"] = _borderStrongBrush;
+        Resources["BorderTopLitBrush"] = _borderTopLitBrush;
+        Resources["RecessedShadowBrush"] = _recessedShadowBrush;
         Resources["TextPrimaryBrush"] = _textPrimaryBrush;
         Resources["TextSecondaryBrush"] = _textSecondaryBrush;
         Resources["TextMutedBrush"] = _textMutedBrush;
         Resources["AccentBrush"] = _accentBrush;
+        Resources["AccentHighlightBrush"] = _accentHighlightBrush;
+        Resources["AccentDeepBrush"] = _accentDeepBrush;
         Resources["AccentSoftBrush"] = _accentSoftBrush;
         Resources["AccentTextBrush"] = _accentTextBrush;
+        Resources["StoneBevelBorderBrush"] = _stoneBevelBrush;
 
-        if (_brandBadge is not null)
+        if (_brandBadge is not null && _brandHeaderImage is not null && _brandHeaderImage.Source is null)
         {
-            _brandBadge.Child = CustomizerIcons.Create(CustomizerIcons.Globe, 12, _accentBrush, 1.8);
+            _brandBadge.Child = CustomizerIcons.Create(CustomizerIcons.RunicMark, 13, _accentBrush, 1.8);
         }
 
         if (_minBtn is not null)
@@ -455,10 +548,11 @@ internal sealed class WebDrawerWindow : Window
             Border emptyCard = new()
             {
                 Background = _cardBgBrush,
-                BorderBrush = _borderSubtleBrush,
+                BorderBrush = _stoneBevelBrush,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(11),
                 Padding = new Thickness(16, 20, 16, 20),
+                SnapsToDevicePixels = true,
             };
             StackPanel emptyStack = new() { HorizontalAlignment = HorizontalAlignment.Center };
             emptyStack.Children.Add(CustomizerIcons.Create(CustomizerIcons.Globe, 20, _textMutedBrush, 1.5));
@@ -500,16 +594,32 @@ internal sealed class WebDrawerWindow : Window
         bool firstGroup = true;
         foreach (KeyValuePair<string, List<BookmarkEntry>> group in grouped)
         {
-            TextBlock heading = new()
+            StackPanel headingRow = new()
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, firstGroup ? 0 : 12, 4, 6),
+            };
+            headingRow.Children.Add(new Border
+            {
+                Width = 6,
+                Height = 6,
+                Background = _accentBrush,
+                Margin = new Thickness(1, 0, 7, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(45),
+            });
+            headingRow.Children.Add(new TextBlock
             {
                 Text = group.Key.ToUpperInvariant(),
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _textMutedBrush,
-                Margin = new Thickness(4, firstGroup ? 0 : 12, 4, 6),
-            };
+                VerticalAlignment = VerticalAlignment.Center,
+            });
             firstGroup = false;
-            _bookmarksPanel.Children.Add(heading);
+            _bookmarksPanel.Children.Add(headingRow);
 
             foreach (BookmarkEntry entry in group.Value)
             {
@@ -534,12 +644,13 @@ internal sealed class WebDrawerWindow : Window
         Border card = new()
         {
             Background = cardIdleBg,
-            BorderBrush = _borderSubtleBrush,
+            BorderBrush = _stoneBevelBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(10, 9, 10, 9),
             Margin = new Thickness(0, 0, 0, 6),
             Cursor = Cursors.Hand,
+            SnapsToDevicePixels = true,
         };
 
         Grid row = new();
@@ -583,7 +694,7 @@ internal sealed class WebDrawerWindow : Window
         Button openBtn = new()
         {
             Content = "Open",
-            Style = (Style)FindResource("PrimaryButtonStyle"),
+            Style = (Style)FindResource("AmberOutlineButtonStyle"),
             Padding = new Thickness(10, 4, 10, 4),
             FontSize = 11,
             Margin = new Thickness(8, 0, 0, 0),
@@ -622,7 +733,7 @@ internal sealed class WebDrawerWindow : Window
         card.MouseLeave += (_, _) =>
         {
             card.Background = cardIdleBg;
-            card.BorderBrush = _borderSubtleBrush;
+            card.BorderBrush = _stoneBevelBrush;
             actions.Opacity = 0.0;
         };
         card.MouseLeftButtonUp += (_, _) => OpenEnteredUrl(entry.Url);
@@ -808,6 +919,25 @@ internal sealed class WebDrawerWindow : Window
 
     private static double GetLuminance(Color c) =>
         ((0.2126 * c.R) + (0.7152 * c.G) + (0.0722 * c.B)) / 255.0;
+
+    private static LinearGradientBrush CreateBevelBrush(Color top, Color mid, Color lower, Color bottom)
+    {
+        LinearGradientBrush brush = new()
+        {
+            StartPoint = new Point(0.5, 0.0),
+            EndPoint = new Point(0.5, 1.0),
+        };
+        brush.GradientStops.Add(new GradientStop(top, 0.0));
+        brush.GradientStops.Add(new GradientStop(mid, 0.35));
+        brush.GradientStops.Add(new GradientStop(lower, 0.88));
+        brush.GradientStops.Add(new GradientStop(bottom, 1.0));
+        if (brush.CanFreeze)
+        {
+            brush.Freeze();
+        }
+
+        return brush;
+    }
 
     private static SolidColorBrush FreezeBrush(Color color)
     {

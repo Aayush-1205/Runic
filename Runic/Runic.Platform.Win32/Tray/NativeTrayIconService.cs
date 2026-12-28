@@ -72,54 +72,62 @@ public sealed class NativeTrayIconService : ITrayIconService
         _tooltip = string.IsNullOrWhiteSpace(tooltip) ? "Runic" : tooltip;
         s_instance = this;
 
-        unsafe
+        try
         {
-            _module = PInvoke.GetModuleHandle((PCWSTR)null);
-            _icon = LoadTrayIcon(_module, out _ownsIcon);
-
-            fixed (char* taskbarMsg = "TaskbarCreated")
+            unsafe
             {
-                _wmTaskbarCreated = PInvoke.RegisterWindowMessage(new PCWSTR(taskbarMsg));
-            }
+                _module = PInvoke.GetModuleHandle((PCWSTR)null);
+                _icon = LoadTrayIcon(_module, out _ownsIcon);
 
-            fixed (char* className = WindowClassName)
-            {
-                WNDCLASSEXW wc = new()
+                fixed (char* taskbarMsg = "TaskbarCreated")
                 {
-                    cbSize = (uint)sizeof(WNDCLASSEXW),
-                    lpfnWndProc = &WndProc,
-                    hInstance = _module,
-                    lpszClassName = new PCWSTR(className),
-                };
-
-                ushort atom = PInvoke.RegisterClassEx(&wc);
-                if (atom == 0)
-                {
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to register Runic tray host window class.");
+                    _wmTaskbarCreated = PInvoke.RegisterWindowMessage(new PCWSTR(taskbarMsg));
                 }
 
-                _classRegistered = true;
+                fixed (char* className = WindowClassName)
+                {
+                    WNDCLASSEXW wc = new()
+                    {
+                        cbSize = (uint)sizeof(WNDCLASSEXW),
+                        lpfnWndProc = &WndProc,
+                        hInstance = _module,
+                        lpszClassName = new PCWSTR(className),
+                    };
 
-                // Top-level invisible window (HWND.Null parent) ensures TaskbarCreated broadcasts arrive.
-                _hwnd = PInvoke.CreateWindowEx(
-                    WINDOW_EX_STYLE.WS_EX_TOOLWINDOW | WINDOW_EX_STYLE.WS_EX_NOACTIVATE,
-                    new PCWSTR(className),
-                    new PCWSTR(className),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    HWND.Null,
-                    HMENU.Null,
-                    _module,
-                    null);
-            }
+                    ushort atom = PInvoke.RegisterClassEx(&wc);
+                    if (atom == 0)
+                    {
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to register Runic tray host window class.");
+                    }
 
-            if (_hwnd.IsNull)
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Runic tray host window.");
+                    _classRegistered = true;
+
+                    // Top-level invisible window (HWND.Null parent) ensures TaskbarCreated broadcasts arrive.
+                    _hwnd = PInvoke.CreateWindowEx(
+                        WINDOW_EX_STYLE.WS_EX_TOOLWINDOW | WINDOW_EX_STYLE.WS_EX_NOACTIVATE,
+                        new PCWSTR(className),
+                        new PCWSTR(className),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        HWND.Null,
+                        HMENU.Null,
+                        _module,
+                        null);
+                }
+
+                if (_hwnd.IsNull)
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Runic tray host window.");
+                }
             }
+        }
+        catch
+        {
+            CleanupNativeResources();
+            throw;
         }
 
         TryAddOrUpdateIcon(add: true);
@@ -366,7 +374,11 @@ public sealed class NativeTrayIconService : ITrayIconService
 
         _disposed = true;
         RemoveIcon();
+        CleanupNativeResources();
+    }
 
+    private void CleanupNativeResources()
+    {
         if (!_hwnd.IsNull)
         {
             _ = PInvoke.DestroyWindow(_hwnd);
@@ -404,8 +416,11 @@ public sealed class NativeTrayIconService : ITrayIconService
         ownsIcon = false;
         PCWSTR resId = new((char*)AppIconResourceId);
 
-        int cx = Math.Max(16, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSMICON));
-        int cy = Math.Max(16, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSMICON));
+        int sysCx = Math.Max(16, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXSMICON));
+        int sysCy = Math.Max(16, PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYSMICON));
+        // Request exact system-DPI small icon size; runic.ico embeds crisp 16/24/32 PNG frames for 100%/125%/150%/200%.
+        int cx = Math.Min(48, sysCx);
+        int cy = Math.Min(48, sysCy);
 
         HANDLE loaded = PInvoke.LoadImage(
             new HINSTANCE(module.Value),

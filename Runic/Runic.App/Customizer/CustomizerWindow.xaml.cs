@@ -1,16 +1,20 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using Runic.Config.Schema;
 using Runic.Core.Models;
+using Runic.Platform.Win32.Windowing;
 using GradientStop = System.Windows.Media.GradientStop;
 
 namespace Runic.App.Customizer;
@@ -18,9 +22,12 @@ namespace Runic.App.Customizer;
 public sealed partial class CustomizerWindow : Window
 {
     private const string RuneDragFormat = "Runic.Customizer.RuneId";
+    private const int WmGetMinMaxInfo = 0x0024;
+    private const double LivePreviewOuterVerticalPadding = 20;
 
     private readonly CustomizerViewModel _vm;
     private readonly DispatcherTimer _toastTimer;
+    private HwndSource? _hwndSource;
     private string _activeTab = "Overview";
     private string? _activePopoverRuneId;
     private string? _openDrawerRuneId;
@@ -75,6 +82,16 @@ public sealed partial class CustomizerWindow : Window
         RefreshAll();
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+        {
+            _hwndSource = source;
+            _hwndSource.AddHook(WndProcHook);
+        }
+    }
+
     // ------------------------------------------------------------------
     // Window Chrome & Lifecycle
     // ------------------------------------------------------------------
@@ -101,11 +118,18 @@ public sealed partial class CustomizerWindow : Window
 
     private void UpdateMaxRestoreIcon()
     {
+        bool maximized = WindowState == WindowState.Maximized;
         Brush secondary = (Brush)FindResource("TextSecondaryBrush");
-        Geometry geo = WindowState == WindowState.Maximized ? CustomizerIcons.WinRestore : CustomizerIcons.WinMax;
+        Geometry geo = maximized ? CustomizerIcons.WinRestore : CustomizerIcons.WinMax;
         WinMaxButton.Content = CustomizerIcons.Create(geo, 10.5, secondary, 1.5);
-        WinMaxButton.ToolTip = WindowState == WindowState.Maximized ? "Restore" : "Maximize";
-        RootWindowBorder.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(0) : new Thickness(1);
+        WinMaxButton.ToolTip = maximized ? "Restore" : "Maximize";
+        RootWindowBorder.BorderThickness = maximized ? new Thickness(0) : new Thickness(1);
+
+        if (WindowChrome.GetWindowChrome(this) is WindowChrome chrome)
+        {
+            chrome.ResizeBorderThickness = maximized ? new Thickness(0) : new Thickness(6);
+            chrome.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(10);
+        }
     }
 
     private void InitializeSidebarNavContent()
@@ -150,6 +174,12 @@ public sealed partial class CustomizerWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _isClosing = true;
+        if (_hwndSource is not null)
+        {
+            _hwndSource.RemoveHook(WndProcHook);
+            _hwndSource = null;
+        }
+
         ReviewPopup.IsOpen = false;
         LivePreviewContainer.BeginAnimation(HeightProperty, null);
         LivePreviewContainer.BeginAnimation(OpacityProperty, null);
@@ -255,8 +285,9 @@ public sealed partial class CustomizerWindow : Window
             textSecondary = isLight ? Color.FromRgb(0x43, 0x49, 0x41) : Color.FromRgb(0xA3, 0xAA, 0xA2);
             textMuted = isLight ? Color.FromRgb(0x58, 0x60, 0x58) : Color.FromRgb(0x8C, 0x95, 0x8E);
             accent = ParseColorOr(draft.Appearance.AccentHex, isLight ? Color.FromRgb(0xB4, 0x53, 0x09) : Color.FromRgb(0xF5, 0x9E, 0x0B));
-            accentHighlight = Blend(accent, Color.FromRgb(0xFD, 0xE0, 0x47), isLight ? 0.15 : 0.45);
-            accentDeep = Blend(accent, Color.FromRgb(0xEA, 0x58, 0x0C), 0.50);
+            // Keep Follow Bar Theme gradient stops harmonious in the active accent hue (avoids muddy rose/purple blends).
+            accentHighlight = Blend(accent, Colors.White, isLight ? 0.18 : 0.30);
+            accentDeep = Blend(accent, Colors.Black, isLight ? 0.24 : 0.28);
             mossDeep = isLight ? Color.FromRgb(0x14, 0x53, 0x2D) : Color.FromRgb(0x4D, 0x7C, 0x0F);
             moss = isLight ? Color.FromRgb(0x15, 0x80, 0x3D) : Color.FromRgb(0x65, 0xA3, 0x0D);
             mossGlow = isLight ? Color.FromRgb(0x15, 0x80, 0x3D) : Color.FromRgb(0x84, 0xCC, 0x16);
@@ -426,19 +457,34 @@ public sealed partial class CustomizerWindow : Window
         }
     }
 
+    private void OnLivePreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (PreviewScrollViewer.ScrollableWidth <= 0)
+        {
+            return;
+        }
+
+        double step = e.Delta * 0.75;
+        double target = Math.Clamp(PreviewScrollViewer.HorizontalOffset - step, 0, PreviewScrollViewer.ScrollableWidth);
+        PreviewScrollViewer.ScrollToHorizontalOffset(target);
+        e.Handled = true;
+    }
+
     private double ComputeLivePreviewCanvasHeight(RunicConfig d)
     {
         BarShapeMode shape = CustomizerViewModel.GetEffectiveShapeMode(d);
         double barH = Math.Clamp(d.General.BarHeightDip, 24, 52);
         double topOff = shape is BarShapeMode.TopNotch or BarShapeMode.DockedBar ? 0 : Math.Clamp(d.General.TopOffsetDip, 0, 20);
-        double extraPopover = _activePopoverRuneId is not null ? 24 : 0;
-        return Math.Max(82, barH + topOff + 38 + extraPopover);
+        double extraPopover = _activePopoverRuneId is not null ? 36 : 0;
+        double barArea = barH + topOff + 38 + extraPopover;
+        const double metaRowAndBorder = 26;
+        return Math.Max(118, barArea + metaRowAndBorder);
     }
 
     private void ApplyLivePreviewExpanded(bool expanded, bool animate)
     {
         double canvasH = ComputeLivePreviewCanvasHeight(_vm.Draft);
-        double targetHeight = expanded ? canvasH + 18 : 0;
+        double targetHeight = expanded ? canvasH + LivePreviewOuterVerticalPadding : 0;
         double targetOpacity = expanded ? 1.0 : 0.0;
 
         if (!animate)
@@ -471,7 +517,7 @@ public sealed partial class CustomizerWindow : Window
                 _livePreviewAnimating = false;
                 if (LivePreviewToggle.IsChecked == true && !_isClosing)
                 {
-                    double settledHeight = ComputeLivePreviewCanvasHeight(_vm.Draft) + 18;
+                    double settledHeight = ComputeLivePreviewCanvasHeight(_vm.Draft) + LivePreviewOuterVerticalPadding;
                     LivePreviewContainer.BeginAnimation(HeightProperty, null);
                     LivePreviewContainer.BeginAnimation(OpacityProperty, null);
                     LivePreviewContainer.Opacity = 1.0;
@@ -528,13 +574,16 @@ public sealed partial class CustomizerWindow : Window
         PreviewDesktopCanvas.Height = canvasH;
         if (LivePreviewToggle.IsChecked == true && LivePreviewContainer.Visibility == Visibility.Visible && !_livePreviewAnimating)
         {
-            LivePreviewContainer.Height = canvasH + 18;
+            LivePreviewContainer.Height = canvasH + LivePreviewOuterVerticalPadding;
         }
+
+        bool stretchHost = shape is BarShapeMode.DockedBar or BarShapeMode.SegmentedIslands;
+        PreviewBarHost.HorizontalAlignment = stretchHost ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
 
         Grid host = new()
         {
             Margin = new Thickness(shape == BarShapeMode.DockedBar ? 0 : 12, topOff, shape == BarShapeMode.DockedBar ? 0 : 12, 0),
-            HorizontalAlignment = shape is BarShapeMode.DockedBar or BarShapeMode.SegmentedIslands ? HorizontalAlignment.Stretch : HorizontalAlignment.Center,
+            HorizontalAlignment = stretchHost ? HorizontalAlignment.Stretch : HorizontalAlignment.Center,
         };
 
         if (shape == BarShapeMode.SegmentedIslands)
@@ -613,7 +662,7 @@ public sealed partial class CustomizerWindow : Window
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, topOff + barH + 5, 0, 0),
+                Margin = new Thickness(0, topOff + barH + 8, 0, 0),
                 CornerRadius = new CornerRadius(9),
                 Background = BuildPreviewSurfaceBrush(d.Appearance with { SurfaceOpacity = Math.Max(0.90f, d.Appearance.SurfaceOpacity) }),
                 BorderBrush = barBorder,
@@ -1398,7 +1447,7 @@ public sealed partial class CustomizerWindow : Window
     }
 
     /// <summary>
-    /// Runic section header: amber diamond + tracked uppercase title + fading rule.
+    /// Runic section header: moss diamond + tracked uppercase title + fading rule.
     /// </summary>
     private Grid BuildCardHeading(string text, string? subtitle = null)
     {
@@ -1408,7 +1457,7 @@ public sealed partial class CustomizerWindow : Window
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        Rectangle diamond = BuildAmberDiamond(6);
+        Rectangle diamond = BuildMossDiamond(6);
         diamond.Margin = new Thickness(0, 0, 8, 0);
         Grid.SetColumn(diamond, 0);
         g.Children.Add(diamond);
@@ -1446,13 +1495,17 @@ public sealed partial class CustomizerWindow : Window
         return g;
     }
 
-    private Rectangle BuildAmberDiamond(double size) => new()
+    private Rectangle BuildAmberDiamond(double size) => BuildDiamond(size, "AccentBrush");
+
+    private Rectangle BuildMossDiamond(double size) => BuildDiamond(size, "MossGlowBrush");
+
+    private Rectangle BuildDiamond(double size, string brushKey) => new()
     {
         Width = size,
         Height = size,
         RadiusX = 1,
         RadiusY = 1,
-        Fill = (Brush)FindResource("AccentBrush"),
+        Fill = (Brush)FindResource(brushKey),
         VerticalAlignment = VerticalAlignment.Center,
         RenderTransformOrigin = new Point(0.5, 0.5),
         RenderTransform = new RotateTransform(45),
@@ -1815,5 +1868,43 @@ public sealed partial class CustomizerWindow : Window
         Color c = ParseColorOr(hex, Color.FromRgb(0x1A, 0x1D, 0x1B));
         byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255f), 0, 255);
         return CreateFrozenBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
+    }
+
+    private static nint WndProcHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == WmGetMinMaxInfo && lParam != 0)
+        {
+            if (LayeredPopoverWindow.TryGetMonitorBoundsForWindow(hwnd, out RectI workArea, out RectI monitorBounds) &&
+                workArea.Width > 0 &&
+                workArea.Height > 0)
+            {
+                NativeMinMaxInfo mmi = Marshal.PtrToStructure<NativeMinMaxInfo>(lParam);
+                mmi.MaxPosition.X = workArea.X - monitorBounds.X;
+                mmi.MaxPosition.Y = workArea.Y - monitorBounds.Y;
+                mmi.MaxSize.X = workArea.Width;
+                mmi.MaxSize.Y = workArea.Height;
+                Marshal.StructureToPtr(mmi, lParam, fDeleteOld: false);
+                handled = true;
+            }
+        }
+
+        return 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMinMaxInfo
+    {
+        public NativePoint Reserved;
+        public NativePoint MaxSize;
+        public NativePoint MaxPosition;
+        public NativePoint MinTrackSize;
+        public NativePoint MaxTrackSize;
     }
 }

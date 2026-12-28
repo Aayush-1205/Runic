@@ -598,7 +598,7 @@ public sealed partial class CustomizerWindow
             Width = 56,
             Height = 20,
             CornerRadius = new CornerRadius(10),
-            Background = (Brush)FindResource("AccentBrush"),
+            Background = (Brush)FindResource("EmberGradientBrush"),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0),

@@ -484,7 +484,7 @@
                                                            HorizontalAlignment="Center"
                                                            VerticalAlignment="Center"
                                                            Fill="{DynamicResource EmberGradientBrush}"
-                                                           Stroke="#FEF08A"
+                                                           Stroke="{DynamicResource AccentHighlightBrush}"
                                                            StrokeThickness="1.2"
                                                            RenderTransformOrigin="0.5,0.5">
                                                     <Rectangle.RenderTransform>
@@ -570,7 +570,8 @@
                             Margin="2" />
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="ThumbBd" Property="Background" Value="#99F59E0B" />
+                            <Setter TargetName="ThumbBd" Property="Background" Value="{DynamicResource AccentBrush}" />
+                            <Setter TargetName="ThumbBd" Property="Opacity" Value="0.65" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

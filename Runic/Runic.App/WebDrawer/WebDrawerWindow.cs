@@ -12,6 +12,7 @@ using Runic.App.Customizer;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Platform.Win32.Windowing;
+using GradientStop = System.Windows.Media.GradientStop;
 
 namespace Runic.App.WebDrawer;
 

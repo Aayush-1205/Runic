@@ -203,7 +203,7 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
         }
     }
 
-    private static float? ReadGpuUtilizationPercent(nint counterHandle)
+    private float? ReadGpuUtilizationPercent(nint counterHandle)
     {
         if (counterHandle == 0)
         {
@@ -291,7 +291,7 @@ public sealed partial class Win32HardwareSensorProvider : IHardwareSensorProvide
         return luid.Length > 0 && engType.Length > 0;
     }
 
-    private static float? ReadAdapterMemoryGb(nint counterHandle)
+    private float? ReadAdapterMemoryGb(nint counterHandle)
     {
         if (counterHandle == 0)
         {

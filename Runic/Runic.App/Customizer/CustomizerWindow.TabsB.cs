@@ -155,7 +155,7 @@ public sealed partial class CustomizerWindow
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceOpacity = (float)(v / 100.0) } })));
         glassBody.Children.Add(BuildSliderRow("Corner radius", d.Appearance.PillCornerRadiusDip, 0, 28, 1, " dp", true,
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { PillCornerRadiusDip = (float)v } })));
-        if (d.General.BarShape == BarShapeMode.DockedBar)
+        if (d.General.ShapeMode == BarShapeMode.DockedBar)
         {
             glassBody.Children.Add(BuildInlineNoticeBadge("Docked Bar spans edge-to-edge; corner radius applies to popovers & pills."));
         }

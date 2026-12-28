@@ -27,13 +27,17 @@ internal static class TelemetryDrawing
         if (safe >= 1_048_576f)
         {
             float mb = safe / 1_048_576f;
-            return string.Create(CultureInfo.InvariantCulture, mb >= 10f ? $"{mb:0}M" : $"{mb:0.0}M");
+            return mb >= 10f
+                ? string.Create(CultureInfo.InvariantCulture, $"{mb:0}M")
+                : string.Create(CultureInfo.InvariantCulture, $"{mb:0.0}M");
         }
 
         if (safe >= 1024f)
         {
             float kb = safe / 1024f;
-            return string.Create(CultureInfo.InvariantCulture, kb >= 100f ? $"{kb:0}K" : $"{kb:0.#}K");
+            return kb >= 100f
+                ? string.Create(CultureInfo.InvariantCulture, $"{kb:0}K")
+                : string.Create(CultureInfo.InvariantCulture, $"{kb:0.#}K");
         }
 
         return string.Create(CultureInfo.InvariantCulture, $"{safe:0}B");

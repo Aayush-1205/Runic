@@ -11,6 +11,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using Runic.Config.Schema;
 using Runic.Core.Models;
+using GradientStop = System.Windows.Media.GradientStop;
 
 namespace Runic.App.Customizer;
 

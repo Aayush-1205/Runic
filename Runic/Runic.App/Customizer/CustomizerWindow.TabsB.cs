@@ -688,7 +688,7 @@ public sealed partial class CustomizerWindow
         [
             ("Primary Display", MonitorTargetMode.Primary),
             ("All Monitors", MonitorTargetMode.AllMonitors),
-            ("Active Cursor Display", MonitorTargetMode.CursorMonitor),
+            ("Active Cursor Display", MonitorTargetMode.ActiveCursor),
         ];
         int monIdx = 0;
         for (int i = 0; i < monitors.Length; i++)

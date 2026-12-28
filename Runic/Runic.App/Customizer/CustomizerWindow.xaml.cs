@@ -103,6 +103,10 @@ public sealed partial class CustomizerWindow : Window
             BrandHeaderImage.Source = best;
             RenderOptions.SetBitmapScalingMode(BrandHeaderImage, BitmapScalingMode.HighQuality);
             BrandHeaderImage.SnapsToDevicePixels = true;
+
+            SidebarBrandImage.Source = best;
+            RenderOptions.SetBitmapScalingMode(SidebarBrandImage, BitmapScalingMode.HighQuality);
+            SidebarBrandImage.SnapsToDevicePixels = true;
         }
     }
 
@@ -431,6 +435,13 @@ public sealed partial class CustomizerWindow : Window
 
         backdrop.Freeze();
         PreviewDesktopCanvas.Background = backdrop;
+
+        SidebarThemeLabel.Text = mode switch
+        {
+            "Light Parchment-Stone" => "Parchment Stone",
+            "Follow Bar Theme" => "Follow Bar Theme",
+            _ => "Stone Core UI",
+        };
 
         InitializeChromeIcons();
         InitializeSidebarNavContent();
@@ -1407,35 +1418,35 @@ public sealed partial class CustomizerWindow : Window
 
         if (withMossTicks)
         {
-            // Subtle crevice moss corner ticks mirroring the Stone Core plaque
-            Rectangle trMoss = new()
+            // Subtle L-shaped crevice moss corner notches mirroring the Stone Core plaque
+            Border tlMoss = new()
             {
-                Width = 14,
-                Height = 3,
-                RadiusX = 1.5,
-                RadiusY = 1.5,
-                Fill = (Brush)FindResource("MossBrush"),
-                Opacity = _isLightMode ? 0.45 : 0.62,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, -14, -12, 0),
-                IsHitTestVisible = false,
-            };
-            Rectangle blMoss = new()
-            {
-                Width = 10,
-                Height = 2.5,
-                RadiusX = 1.25,
-                RadiusY = 1.25,
-                Fill = (Brush)FindResource("MossDeepBrush"),
-                Opacity = _isLightMode ? 0.40 : 0.58,
+                Width = 12,
+                Height = 12,
+                CornerRadius = new CornerRadius(5, 0, 0, 0),
+                BorderBrush = (Brush)FindResource("MossBrush"),
+                BorderThickness = new Thickness(1.5, 1.5, 0, 0),
+                Opacity = _isLightMode ? 0.50 : 0.72,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(-12, 0, 0, -14),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(-12, -12, 0, 0),
                 IsHitTestVisible = false,
             };
-            layer.Children.Add(trMoss);
-            layer.Children.Add(blMoss);
+            Border brMoss = new()
+            {
+                Width = 12,
+                Height = 12,
+                CornerRadius = new CornerRadius(0, 0, 5, 0),
+                BorderBrush = (Brush)FindResource("MossDeepBrush"),
+                BorderThickness = new Thickness(0, 0, 1.5, 1.5),
+                Opacity = _isLightMode ? 0.45 : 0.68,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, -12, -12),
+                IsHitTestVisible = false,
+            };
+            layer.Children.Add(tlMoss);
+            layer.Children.Add(brMoss);
         }
 
         return new Border
@@ -1447,15 +1458,23 @@ public sealed partial class CustomizerWindow : Window
     }
 
     /// <summary>
-    /// Runic section header: moss diamond + tracked uppercase title + fading rule.
+    /// Runic section header: moss diamond + tracked uppercase title + fading rule + optional meta hint / trailing control.
     /// </summary>
-    private Grid BuildCardHeading(string text, string? subtitle = null)
+    private Grid BuildCardHeading(string text, string? meta = null, UIElement? trailing = null)
     {
-        _ = subtitle;
         Grid g = new() { Margin = new Thickness(0, 0, 0, 12) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (!string.IsNullOrWhiteSpace(meta))
+        {
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        }
+
+        if (trailing is not null)
+        {
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        }
 
         Rectangle diamond = BuildMossDiamond(6);
         diamond.Margin = new Thickness(0, 0, 8, 0);
@@ -1492,6 +1511,34 @@ public sealed partial class CustomizerWindow : Window
         };
         Grid.SetColumn(rule, 2);
         g.Children.Add(rule);
+
+        int nextCol = 3;
+        if (!string.IsNullOrWhiteSpace(meta))
+        {
+            TextBlock metaTb = new()
+            {
+                Text = meta,
+                FontSize = 11,
+                Foreground = (Brush)FindResource("TextMutedBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0),
+            };
+            Grid.SetColumn(metaTb, nextCol++);
+            g.Children.Add(metaTb);
+        }
+
+        if (trailing is not null)
+        {
+            if (trailing is FrameworkElement fe)
+            {
+                fe.VerticalAlignment = VerticalAlignment.Center;
+                fe.Margin = new Thickness(10, 0, 0, 0);
+            }
+
+            Grid.SetColumn(trailing, nextCol);
+            g.Children.Add(trailing);
+        }
+
         return g;
     }
 
@@ -1732,21 +1779,78 @@ public sealed partial class CustomizerWindow : Window
             BorderBrush = conflictReason is null ? (Brush)FindResource("BorderBrushSubtle") : (Brush)FindResource("DangerBrush"),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 8, 10, 8),
-            Margin = new Thickness(0, 0, 0, 6),
+            Margin = new Thickness(0, 0, 0, 7),
         };
 
         DockPanel dp = new();
         StackPanel actions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         bool isRecording = string.Equals(_recordingHotkeyModuleId, moduleId, StringComparison.OrdinalIgnoreCase);
 
+        // Chiseled keycap badges (click to rebind)
+        StackPanel keycapGroup = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (isRecording)
+        {
+            Border recCap = new()
+            {
+                Style = (Style)FindResource("KeycapBorderStyle"),
+                Background = (Brush)FindResource("AccentSoftBrush"),
+                BorderBrush = (Brush)FindResource("AccentBrush"),
+                Child = new TextBlock
+                {
+                    Text = "Press key…",
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = (Brush)FindResource(_isLightMode ? "AccentBrush" : "AccentHighlightBrush"),
+                },
+            };
+            keycapGroup.Children.Add(recCap);
+        }
+        else if (string.IsNullOrWhiteSpace(gesture))
+        {
+            Border unsetCap = new()
+            {
+                Style = (Style)FindResource("KeycapBorderStyle"),
+                Child = new TextBlock
+                {
+                    Text = "Unset",
+                    FontSize = 11,
+                    FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
+                    Foreground = (Brush)FindResource("TextMutedBrush"),
+                },
+            };
+            keycapGroup.Children.Add(unsetCap);
+        }
+        else
+        {
+            string[] parts = gesture.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Border cap = new()
+                {
+                    Style = (Style)FindResource("KeycapBorderStyle"),
+                    Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = parts[i],
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
+                        Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                    },
+                };
+                keycapGroup.Children.Add(cap);
+            }
+        }
+
         Button recordBtn = new()
         {
-            Style = isRecording ? (Style)FindResource("PrimaryButtonStyle") : (Style)FindResource("GhostButtonStyle"),
-            Content = isRecording ? "Press keys..." : (string.IsNullOrWhiteSpace(gesture) ? "Record" : gesture),
-            FontFamily = isRecording ? FontFamily : new FontFamily("Consolas, Segoe UI Variable Text"),
-            Height = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            FontSize = 11.5,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            Padding = new Thickness(0),
+            Content = keycapGroup,
+            ToolTip = "Click to rebind shortcut",
+            Template = BuildFlatButtonTemplate(),
         };
         recordBtn.Click += (_, _) =>
         {
@@ -1770,7 +1874,7 @@ public sealed partial class CustomizerWindow : Window
                 Width = 28,
                 Height = 28,
                 Padding = new Thickness(0),
-                FontSize = 13,
+                FontSize = 13.5,
                 Margin = new Thickness(6, 0, 0, 0),
                 ToolTip = "Clear shortcut",
             };

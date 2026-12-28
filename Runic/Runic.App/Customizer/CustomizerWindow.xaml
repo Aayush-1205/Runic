@@ -212,11 +212,45 @@
                         BorderThickness="0,0,1,0">
                     <Grid>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <StackPanel x:Name="SidebarNavPanel" Grid.Row="0" Margin="10,14,10,10">
+                        <!-- Sidebar Brand Header (Stone Core icon socket + Runic / theme subtitle) -->
+                        <Border Grid.Row="0"
+                                BorderBrush="{DynamicResource BorderBrushSubtle}"
+                                BorderThickness="0,0,0,1"
+                                Margin="10,12,10,6"
+                                Padding="6,2,6,12">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="34" Height="34"
+                                        CornerRadius="8"
+                                        Background="{DynamicResource InputBgBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushStrong}"
+                                        BorderThickness="1"
+                                        Margin="0,0,10,0">
+                                    <Image x:Name="SidebarBrandImage"
+                                           Source="pack://application:,,,/runic.ico"
+                                           Width="24" Height="24"
+                                           RenderOptions.BitmapScalingMode="HighQuality"
+                                           SnapsToDevicePixels="True" />
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Runic"
+                                               FontSize="14.5"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock x:Name="SidebarThemeLabel"
+                                               Text="Stone Core UI"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,0.5,0,0" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel x:Name="SidebarNavPanel" Grid.Row="1" Margin="10,6,10,10">
                             <RadioButton x:Name="NavOverview" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Overview" IsChecked="True" Checked="OnNavTabChecked" />
                             <RadioButton x:Name="NavLayout" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Layout" Checked="OnNavTabChecked" />
                             <RadioButton x:Name="NavModules" GroupName="CustomizerTabs" Style="{StaticResource NavTabButtonStyle}" Tag="Modules" Checked="OnNavTabChecked" />
@@ -227,7 +261,7 @@
                         </StackPanel>
 
                         <!-- Clean Rail Footer: Version & x64 in #8C958E -->
-                        <Border Grid.Row="1"
+                        <Border Grid.Row="2"
                                 BorderBrush="{DynamicResource BorderBrushSubtle}"
                                 BorderThickness="0,1,0,0"
                                 Padding="16,11">

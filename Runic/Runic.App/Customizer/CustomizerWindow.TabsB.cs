@@ -3,146 +3,186 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using Microsoft.Win32;
 using Runic.Config.Schema;
 using Runic.Core.Contracts;
 using Runic.Core.Models;
 using Runic.Rendering.Painting;
+using GradientStop = System.Windows.Media.GradientStop;
 
 namespace Runic.App.Customizer;
 
 public sealed partial class CustomizerWindow
 {
+    private bool _paletteTokensOpen;
+
     // ------------------------------------------------------------------
-    // Tab 4: Themes & Glass
+    // Tab 4: Themes & Glass (Matches Approved Stone Core HTML)
     // ------------------------------------------------------------------
     private void RebuildThemesTab()
     {
         TabThemes.Children.Clear();
         RunicConfig d = _vm.Draft;
 
-        TabThemes.Children.Add(BuildPageHeader(
-            "Themes & Glass",
-            "Personalize both the Runic bar's glass surface and the Customizer studio theme."));
-
-        // Customizer Theme Card
-        Border studioThemeCard = BuildCard(out StackPanel studioBody, marginBottom: 14);
-        studioBody.Children.Add(BuildCardHeading("Customizer Theme"));
-        studioBody.Children.Add(BuildSegmentedRow(
-            "Studio chrome appearance (saves immediately, never alters the bar)",
-            [("Stone Core", "Stone Core"), ("Light Parchment-Stone", "Light Parchment-Stone"), ("Follow Bar Theme", "Follow Bar Theme")],
-            _vm.Preferences.CustomizerTheme,
-            val => _vm.SetCustomizerTheme(val)));
-        TabThemes.Children.Add(studioThemeCard);
-
-        // Collapsible 21-Theme Gallery Card (Stone Core featured first)
-        Border galleryCard = BuildCard(out StackPanel galleryBody);
-        DockPanel gHdr = new() { Margin = new Thickness(0, 0, 0, 10) };
-        Button toggleMore = new()
+        // Header Row: Title/Desc left, Refresh Accent button right
+        Button refreshAccentBtn = new()
         {
             Style = (Style)FindResource("GhostButtonStyle"),
-            Content = _showAllThemes ? "Show less" : string.Create(CultureInfo.InvariantCulture, $"View more ({ThemeCatalog.All.Count})"),
-            Padding = new Thickness(10, 4, 10, 4),
+            Content = "Refresh Accent",
+            Height = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+        };
+        refreshAccentBtn.Click += (_, _) => _vm.RefreshAdaptiveAccent();
+        TabThemes.Children.Add(BuildTabHeaderWithTrailing(
+            "Themes & Glass",
+            "Sync system accents, explore built-in palettes, and sculpt surface gradients and type.",
+            refreshAccentBtn));
+
+        // 1. Compact Adaptive Sync Plaque (2-col)
+        Border syncCard = BuildCard(out StackPanel syncBody, marginBottom: 16);
+        syncCard.Padding = new Thickness(16, 12, 16, 12);
+        DockPanel wpRow = BuildToggleRow(
+            "Follow Wallpaper Accent",
+            "Sample dominant tone on wallpaper changes",
+            d.Appearance.FollowWallpaperAccent,
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWallpaperAccent = on } });
+                RebuildThemesTab();
+            });
+        wpRow.Margin = new Thickness(0, 2, 0, 2);
+
+        DockPanel winRow = BuildToggleRow(
+            "Follow Windows Accent",
+            "Inherit DWM shell accent preference",
+            d.Appearance.FollowWindowsAccent,
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWindowsAccent = on } });
+                RebuildThemesTab();
+            });
+        winRow.Margin = new Thickness(0, 2, 0, 2);
+
+        Grid syncGrid = BuildTwoColGrid(wpRow, winRow, 24);
+        syncGrid.Margin = new Thickness(0);
+        syncBody.Children.Add(syncGrid);
+        if (d.Appearance.FollowWallpaperAccent && d.Appearance.FollowWindowsAccent)
+        {
+            Border conflictBadge = BuildInlineNoticeBadge(
+                "Both enabled: Windows Accent drives controls; Wallpaper drives glass surface tint.",
+                isWarning: true);
+            conflictBadge.Margin = new Thickness(0, 8, 0, 0);
+            syncBody.Children.Add(conflictBadge);
+        }
+
+        TabThemes.Children.Add(syncCard);
+
+        // 2. THEME GALLERY Header with inline Customizer Theme dropdown + View More (N)
+        StackPanel galleryTrailing = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        galleryTrailing.Children.Add(new TextBlock
+        {
+            Text = "Customizer Theme",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 7, 0),
+        });
+
+        ComboBox czThemeCombo = new()
+        {
+            Style = (Style)FindResource("DarkComboBoxStyle"),
+            Height = 28,
+            MinWidth = 148,
+            FontSize = 11.5,
+            Padding = new Thickness(8, 2, 8, 2),
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        string[] czOptions = ["Stone Core", "Light Parchment-Stone", "Follow Bar Theme"];
+        int czSelIdx = 0;
+        for (int i = 0; i < czOptions.Length; i++)
+        {
+            czThemeCombo.Items.Add(czOptions[i]);
+            if (string.Equals(czOptions[i], _vm.Preferences.CustomizerTheme, StringComparison.OrdinalIgnoreCase))
+            {
+                czSelIdx = i;
+            }
+        }
+
+        czThemeCombo.SelectedIndex = czSelIdx;
+        czThemeCombo.SelectionChanged += (_, _) =>
+        {
+            if (czThemeCombo.SelectedIndex >= 0 && czThemeCombo.SelectedIndex < czOptions.Length)
+            {
+                _vm.SetCustomizerTheme(czOptions[czThemeCombo.SelectedIndex]);
+            }
+        };
+        galleryTrailing.Children.Add(czThemeCombo);
+
+        int remainingCount = Math.Max(0, ThemeCatalog.All.Count - 8);
+        Button toggleMoreBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = _showAllThemes
+                ? "Show Less"
+                : string.Create(CultureInfo.InvariantCulture, $"View More ({remainingCount})"),
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
             FontSize = 11.5,
         };
-        toggleMore.Click += (_, _) =>
+        toggleMoreBtn.Click += (_, _) =>
         {
             _showAllThemes = !_showAllThemes;
             RebuildThemesTab();
         };
-        DockPanel.SetDock(toggleMore, Dock.Right);
-        gHdr.Children.Add(toggleMore);
-        gHdr.Children.Add(new TextBlock
-        {
-            Text = "Bar Theme Gallery",
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        galleryBody.Children.Add(gHdr);
+        galleryTrailing.Children.Add(toggleMoreBtn);
+        TabThemes.Children.Add(BuildCardHeading("Theme Gallery", trailing: galleryTrailing));
 
-        WrapPanel swatches = new();
+        // 4-Column Theme Gallery Grid with 12x12 ringed swatch dots (Stone Core featured first)
         int visibleCount = _showAllThemes ? ThemeCatalog.All.Count : Math.Min(8, ThemeCatalog.All.Count);
-        for (int i = 0; i < visibleCount; i++)
+        for (int rowStart = 0; rowStart < visibleCount; rowStart += 4)
         {
-            ThemeDefinition t = ThemeCatalog.All[i];
-            bool active = string.Equals(d.Appearance.ThemePresetId, t.Id, StringComparison.OrdinalIgnoreCase);
-            Border tile = new()
+            UIElement[] cells = new UIElement[4];
+            for (int col = 0; col < 4; col++)
             {
-                Width = 205,
-                Margin = new Thickness(0, 0, 10, 10),
-                Padding = new Thickness(10, 9, 10, 9),
-                CornerRadius = new CornerRadius(10),
-                Background = active ? (Brush)FindResource("AccentSoftBrush") : (Brush)FindResource("InputBgBrush"),
-                BorderBrush = active ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("BorderBrushSubtle"),
-                BorderThickness = new Thickness(active ? 1.5 : 1),
-                Cursor = Cursors.Hand,
-            };
+                int idx = rowStart + col;
+                cells[col] = idx < visibleCount
+                    ? BuildThemeSwatchCard(ThemeCatalog.All[idx], d.Appearance.ThemePresetId)
+                    : new Border();
+            }
 
-            StackPanel tp = new();
-            Border previewChip = new()
-            {
-                Height = 20,
-                CornerRadius = new CornerRadius(10),
-                Background = CreateAlphaBrush(t.SurfaceTintHex, Math.Max(0.55f, t.SurfaceOpacity)),
-                BorderBrush = CreateAlphaBrush(t.BorderColorHex, Math.Max(0.20f, t.BorderOpacity)),
-                BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 0, 7),
-                Child = new Border
-                {
-                    Width = 26,
-                    Height = 6,
-                    CornerRadius = new CornerRadius(3),
-                    Background = CreateFrozenBrush(ParseColorOr(t.AccentHex, Colors.White)),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    Margin = new Thickness(7, 0, 0, 0),
-                },
-            };
-            tp.Children.Add(previewChip);
-            tp.Children.Add(new TextBlock
-            {
-                Text = t.Name,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            });
-            tp.Children.Add(new TextBlock
-            {
-                Text = string.Equals(t.Id, "stone-core", StringComparison.OrdinalIgnoreCase)
-                    ? "Featured · Slate & Ember"
-                    : (t.IsDarkMode ? "Dark glass" : "Light glass"),
-                FontSize = 10.5,
-                Foreground = string.Equals(t.Id, "stone-core", StringComparison.OrdinalIgnoreCase)
-                    ? (Brush)FindResource("AccentBrush")
-                    : (Brush)FindResource("TextMutedBrush"),
-            });
-            tile.Child = tp;
-            tile.MouseLeftButtonDown += (_, _) =>
-            {
-                _vm.ApplyThemeDefinition(t);
-                if (string.Equals(_vm.Preferences.CustomizerTheme, "Follow Bar Theme", StringComparison.OrdinalIgnoreCase))
-                {
-                    ApplyCustomizerTheme(_vm.Preferences.CustomizerTheme, _vm.Draft);
-                }
-
-                RebuildThemesTab();
-            };
-            swatches.Children.Add(tile);
+            TabThemes.Children.Add(BuildFourColGrid(cells[0], cells[1], cells[2], cells[3], 10, 10));
         }
 
-        galleryBody.Children.Add(swatches);
-        TabThemes.Children.Add(galleryCard);
+        // 3. 2-Column Row: SURFACE & BACKDROP | GRADIENT BAR EDITOR
+        Border surfaceCard = BuildCard(out StackPanel surfaceBody, marginBottom: 0);
+        surfaceCard.Padding = new Thickness(16, 15, 16, 15);
+        surfaceBody.Children.Add(BuildCardHeading("Surface & Backdrop"));
+        surfaceBody.Children.Add(BuildSliderRow("Glass Opacity", d.Appearance.SurfaceOpacity * 100.0, 20, 100, 1, "%", true,
+            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceOpacity = (float)(v / 100.0) } })));
 
-        // 2-Column: Glass & Surface Tokens | Colors & Adaptive Sync
-        Border glassCard = BuildCard(out StackPanel glassBody, marginBottom: 0);
-        glassBody.Children.Add(BuildCardHeading("Glass & Surface Tokens"));
-        glassBody.Children.Add(BuildSegmentedRow(
-            "Backdrop mode",
-            [("Frosted", "FrostedNoise"), ("Acrylic", "DwmAcrylic"), ("Mica", "DwmMica"), ("Solid", "Solid")],
+        FrameworkElement borderOpacityRow = BuildSliderRow("Border Luminosity", d.Appearance.BorderOpacity * 100.0, 0, 60, 1, "%", true,
+            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderOpacity = (float)(v / 100.0) } }));
+        if (d.Appearance.BorderWidthDip <= 0f)
+        {
+            borderOpacityRow.IsEnabled = false;
+            borderOpacityRow.Opacity = 0.45;
+            surfaceBody.Children.Add(borderOpacityRow);
+            surfaceBody.Children.Add(BuildInlineNoticeBadge("Border width is 0 dp — border luminosity is dormant."));
+        }
+        else
+        {
+            surfaceBody.Children.Add(borderOpacityRow);
+        }
+
+        surfaceBody.Children.Add(BuildSegmentedRow(
+            "Backdrop Material",
+            [("None", "Solid"), ("Frosted", "FrostedNoise"), ("Acrylic", "DwmAcrylic"), ("Mica", "DwmMica")],
             d.Appearance.BackdropMode.ToString(),
             val =>
             {
@@ -151,124 +191,37 @@ public sealed partial class CustomizerWindow
                     _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BackdropMode = mode } });
                 }
             }));
-        glassBody.Children.Add(BuildSliderRow("Surface opacity", d.Appearance.SurfaceOpacity * 100.0, 20, 100, 1, "%", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceOpacity = (float)(v / 100.0) } })));
-        glassBody.Children.Add(BuildSliderRow("Corner radius", d.Appearance.PillCornerRadiusDip, 0, 28, 1, " dp", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { PillCornerRadiusDip = (float)v } })));
-        if (d.General.ShapeMode == BarShapeMode.DockedBar)
-        {
-            glassBody.Children.Add(BuildInlineNoticeBadge("Docked Bar spans edge-to-edge; corner radius applies to popovers & pills."));
-        }
 
-        glassBody.Children.Add(BuildSliderRow("Border width", d.Appearance.BorderWidthDip, 0, 3, 0.25, " dp", false,
+        surfaceBody.Children.Add(BuildSliderRow("Border Width", d.Appearance.BorderWidthDip, 0, 3, 0.25, " dp", false,
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderWidthDip = (float)v } })));
-        FrameworkElement borderOpacityRow = BuildSliderRow("Border opacity", d.Appearance.BorderOpacity * 100.0, 0, 60, 1, "%", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderOpacity = (float)(v / 100.0) } }));
-        if (d.Appearance.BorderWidthDip <= 0f)
-        {
-            borderOpacityRow.IsEnabled = false;
-            borderOpacityRow.Opacity = 0.48;
-            glassBody.Children.Add(borderOpacityRow);
-            glassBody.Children.Add(BuildInlineNoticeBadge("Border width is 0 dp — border opacity is hidden."));
-        }
-        else
-        {
-            glassBody.Children.Add(borderOpacityRow);
-        }
-
-        glassBody.Children.Add(BuildSliderRow("Shadow strength", d.Appearance.ShadowOpacity * 100.0, 0, 60, 1, "%", true,
+        surfaceBody.Children.Add(BuildSliderRow("Shadow Strength", d.Appearance.ShadowOpacity * 100.0, 0, 60, 1, "%", true,
             v => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { ShadowOpacity = (float)(v / 100.0) } })));
-        glassBody.Children.Add(BuildToggleRow("Specular top sheen", "Subtle glossy edge highlight on dark glass.", d.Appearance.SpecularSheenEnabled,
+        surfaceBody.Children.Add(BuildToggleRow("Specular Top Sheen", "Subtle etched highlight along top edge.", d.Appearance.SpecularSheenEnabled,
             on => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SpecularSheenEnabled = on } })));
-
-        bool accentSynced = d.Appearance.FollowWindowsAccent || d.Appearance.FollowWallpaperAccent;
-        bool tintSynced = d.Appearance.FollowWallpaperAccent;
-
-        Border colorCard = BuildCard(out StackPanel colorBody, marginBottom: 0);
-        colorBody.Children.Add(BuildCardHeading("Colors & Adaptive Sync"));
-        FrameworkElement tintRow = BuildColorRow("Surface tint", d.Appearance.SurfaceTintHex,
-            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceTintHex = hex } }));
-        if (tintSynced)
-        {
-            tintRow.IsEnabled = false;
-            tintRow.Opacity = 0.50;
-        }
-
-        colorBody.Children.Add(tintRow);
-        if (tintSynced)
-        {
-            colorBody.Children.Add(BuildInlineNoticeBadge("Overridden by Follow Wallpaper Accent."));
-        }
-
-        FrameworkElement accentRow = BuildColorRow("Accent color", d.Appearance.AccentHex,
-            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { AccentHex = hex } }));
-        if (accentSynced)
-        {
-            accentRow.IsEnabled = false;
-            accentRow.Opacity = 0.50;
-        }
-
-        colorBody.Children.Add(accentRow);
-        if (accentSynced)
-        {
-            colorBody.Children.Add(BuildInlineNoticeBadge(
-                d.Appearance.FollowWindowsAccent
-                    ? "Overridden by Follow Windows Accent."
-                    : "Overridden by Follow Wallpaper Accent."));
-        }
-
-        colorBody.Children.Add(BuildColorRow("Border color", d.Appearance.BorderColorHex,
-            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderColorHex = hex } })));
-        colorBody.Children.Add(BuildColorRow("Primary text", d.Appearance.TextPrimaryHex,
-            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { TextPrimaryHex = hex } })));
-        colorBody.Children.Add(BuildColorRow("Secondary text", d.Appearance.TextSecondaryHex,
-            hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { TextSecondaryHex = hex } })));
-        colorBody.Children.Add(BuildToggleRow("Follow system theme", "Sync light/dark polarity with Windows.", d.Appearance.FollowSystemTheme,
+        surfaceBody.Children.Add(BuildToggleRow("Follow System Theme", "Sync light/dark polarity with Windows.", d.Appearance.FollowSystemTheme,
             on =>
             {
                 _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowSystemTheme = on } });
                 RebuildThemesTab();
             }));
-        colorBody.Children.Add(BuildToggleRow("Follow wallpaper accent", "Sample dominant color from desktop wallpaper.", d.Appearance.FollowWallpaperAccent,
-            on =>
-            {
-                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWallpaperAccent = on } });
-                RebuildThemesTab();
-            }));
-        colorBody.Children.Add(BuildToggleRow("Follow Windows accent", "Use Windows personalization accent color.", d.Appearance.FollowWindowsAccent,
-            on =>
-            {
-                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { FollowWindowsAccent = on } });
-                RebuildThemesTab();
-            }));
-        if (d.Appearance.FollowWallpaperAccent && d.Appearance.FollowWindowsAccent)
-        {
-            colorBody.Children.Add(BuildInlineNoticeBadge(
-                "Both enabled: Windows Accent drives controls; Wallpaper drives glass surface tint.",
-                isWarning: true));
-        }
 
-        Button refreshAccentBtn = new()
-        {
-            Style = (Style)FindResource("GhostButtonStyle"),
-            Content = "Refresh Adaptive Accent",
-            Margin = new Thickness(0, 4, 0, 0),
-        };
-        refreshAccentBtn.Click += (_, _) => _vm.RefreshAdaptiveAccent();
-        colorBody.Children.Add(refreshAccentBtn);
-
-        TabThemes.Children.Add(BuildTwoColGrid(glassCard, colorCard, 12));
-
-        // 2-Column: Surface Gradient Editor | Typography & Custom Fonts
+        // Gradient Bar Editor (live preview strip + 3 stop chips + angle slider)
         Border gradCard = BuildCard(out StackPanel gradBody, marginBottom: 0);
-        gradBody.Children.Add(BuildCardHeading("Surface Gradient Editor"));
-        GradientConfig sg = EnsureTwoStops(d.Appearance.SurfaceGradient);
-        gradBody.Children.Add(BuildToggleRow("Enable surface gradient", "Blend two or more stops across the bar surface.", sg.Enabled,
+        gradCard.Padding = new Thickness(16, 15, 16, 15);
+        gradBody.Children.Add(BuildCardHeading("Gradient Bar Editor"));
+
+        GradientConfig sg = EnsureThreeStops(d.Appearance.SurfaceGradient);
+        gradBody.Children.Add(BuildToggleRow(
+            "Enable Surface Gradient",
+            "Blend 3 stops across the bar surface.",
+            sg.Enabled,
             on =>
             {
-                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = sg with { Enabled = on } } });
+                _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceGradient = EnsureThreeStops(cfg.Appearance.SurfaceGradient) with { Enabled = on } } });
                 RebuildThemesTab();
             }));
+
+        bool gradControlsActive = sg.Enabled && !d.Appearance.FollowWallpaperAccent;
         if (sg.Enabled && d.Appearance.FollowWallpaperAccent)
         {
             gradBody.Children.Add(BuildInlineNoticeBadge(
@@ -276,68 +229,157 @@ public sealed partial class CustomizerWindow
                 isWarning: true));
         }
 
-        bool gradControlsActive = sg.Enabled && !d.Appearance.FollowWallpaperAccent;
-        FrameworkElement angleRow = BuildSliderRow("Gradient angle", sg.AngleDegrees, 0, 360, 5, "°", true,
+        // Live Gradient Preview Bar (16px tall)
+        Border gradPreviewBar = new()
+        {
+            Height = 16,
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = (Brush)FindResource("InputBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 4, 0, 10),
+            Background = BuildGradientPreviewBrush(sg),
+            Opacity = gradControlsActive ? 1.0 : 0.45,
+        };
+        gradBody.Children.Add(gradPreviewBar);
+
+        // 3-Stop Chips Grid ([20x20 swatch] #HEX TextBox)
+        Grid stopGrid = new() { Margin = new Thickness(0, 0, 0, 12) };
+        stopGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        stopGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+        stopGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        stopGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+        stopGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        for (int sIdx = 0; sIdx < 3; sIdx++)
+        {
+            int capturedIdx = sIdx;
+            Border chip = BuildGradientStopChip(sg.Stops[sIdx].ColorHex, hex =>
+            {
+                _vm.UpdateDraft(cfg =>
+                {
+                    GradientConfig cur = EnsureThreeStops(cfg.Appearance.SurfaceGradient);
+                    List<GradientStopConfig> stops = [.. cur.Stops];
+                    stops[capturedIdx] = stops[capturedIdx] with { ColorHex = hex };
+                    GradientConfig next = cur with { Stops = stops };
+                    gradPreviewBar.Background = BuildGradientPreviewBrush(next);
+                    return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = next } };
+                });
+            });
+            chip.IsEnabled = gradControlsActive;
+            chip.Opacity = gradControlsActive ? 1.0 : 0.45;
+            Grid.SetColumn(chip, sIdx * 2);
+            stopGrid.Children.Add(chip);
+        }
+
+        gradBody.Children.Add(stopGrid);
+
+        FrameworkElement angleRow = BuildSliderRow("Gradient Angle", sg.AngleDegrees, 0, 360, 5, "°", true,
             v => _vm.UpdateDraft(cfg =>
             {
-                GradientConfig cur = EnsureTwoStops(cfg.Appearance.SurfaceGradient);
-                return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = cur with { AngleDegrees = (float)v } } };
-            }));
-        FrameworkElement stopStartRow = BuildColorRow("Start stop", sg.Stops[0].ColorHex,
-            hex => _vm.UpdateDraft(cfg =>
-            {
-                GradientConfig cur = EnsureTwoStops(cfg.Appearance.SurfaceGradient);
-                List<GradientStopConfig> stops = [.. cur.Stops];
-                stops[0] = stops[0] with { ColorHex = hex };
-                return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = cur with { Stops = stops } } };
-            }));
-        FrameworkElement stopEndRow = BuildColorRow("End stop", sg.Stops[^1].ColorHex,
-            hex => _vm.UpdateDraft(cfg =>
-            {
-                GradientConfig cur = EnsureTwoStops(cfg.Appearance.SurfaceGradient);
-                List<GradientStopConfig> stops = [.. cur.Stops];
-                stops[^1] = stops[^1] with { ColorHex = hex };
-                return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = cur with { Stops = stops } } };
+                GradientConfig cur = EnsureThreeStops(cfg.Appearance.SurfaceGradient);
+                GradientConfig next = cur with { AngleDegrees = (float)v };
+                gradPreviewBar.Background = BuildGradientPreviewBrush(next);
+                return cfg with { Appearance = cfg.Appearance with { SurfaceGradient = next } };
             }));
         if (!gradControlsActive)
         {
             angleRow.IsEnabled = false;
-            angleRow.Opacity = 0.48;
-            stopStartRow.IsEnabled = false;
-            stopStartRow.Opacity = 0.48;
-            stopEndRow.IsEnabled = false;
-            stopEndRow.Opacity = 0.48;
+            angleRow.Opacity = 0.45;
         }
 
         gradBody.Children.Add(angleRow);
-        gradBody.Children.Add(stopStartRow);
-        gradBody.Children.Add(stopEndRow);
 
-        Border fontCard = BuildCard(out StackPanel fontBody, marginBottom: 0);
+        // Collapsible Custom Palette Tokens inside Gradient card bottom (keeps default viewport clean!)
+        gradBody.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)FindResource("BorderBrushSubtle"),
+            Margin = new Thickness(0, 6, 0, 8),
+        });
+        Button tokensToggle = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = _paletteTokensOpen ? "▾ Hide Palette Hex Tokens" : "▸ Edit Palette Hex Tokens",
+            HorizontalAlignment = HorizontalAlignment.Left,
+            FontSize = 11.5,
+            Padding = new Thickness(10, 4, 10, 4),
+        };
+        tokensToggle.Click += (_, _) =>
+        {
+            _paletteTokensOpen = !_paletteTokensOpen;
+            RebuildThemesTab();
+        };
+        gradBody.Children.Add(tokensToggle);
+
+        if (_paletteTokensOpen)
+        {
+            bool accentSynced = d.Appearance.FollowWindowsAccent || d.Appearance.FollowWallpaperAccent;
+            bool tintSynced = d.Appearance.FollowWallpaperAccent;
+            StackPanel tokPanel = new() { Margin = new Thickness(0, 8, 0, 0) };
+
+            FrameworkElement tintRow = BuildColorRow("Surface Tint", d.Appearance.SurfaceTintHex,
+                hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { SurfaceTintHex = hex } }));
+            if (tintSynced)
+            {
+                tintRow.IsEnabled = false;
+                tintRow.Opacity = 0.48;
+            }
+
+            tokPanel.Children.Add(tintRow);
+            if (tintSynced)
+            {
+                tokPanel.Children.Add(BuildInlineNoticeBadge("Overridden by Follow Wallpaper Accent."));
+            }
+
+            FrameworkElement accentRow = BuildColorRow("Accent Color", d.Appearance.AccentHex,
+                hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { AccentHex = hex } }));
+            if (accentSynced)
+            {
+                accentRow.IsEnabled = false;
+                accentRow.Opacity = 0.48;
+            }
+
+            tokPanel.Children.Add(accentRow);
+            if (accentSynced)
+            {
+                tokPanel.Children.Add(BuildInlineNoticeBadge(
+                    d.Appearance.FollowWindowsAccent ? "Overridden by Follow Windows Accent." : "Overridden by Follow Wallpaper Accent."));
+            }
+
+            tokPanel.Children.Add(BuildColorRow("Border Color", d.Appearance.BorderColorHex,
+                hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { BorderColorHex = hex } })));
+            tokPanel.Children.Add(BuildColorRow("Primary Text", d.Appearance.TextPrimaryHex,
+                hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { TextPrimaryHex = hex } })));
+            tokPanel.Children.Add(BuildColorRow("Secondary Text", d.Appearance.TextSecondaryHex,
+                hex => _vm.UpdateDraft(cfg => cfg with { Appearance = cfg.Appearance with { TextSecondaryHex = hex } })));
+            gradBody.Children.Add(tokPanel);
+        }
+
+        surfaceCard.VerticalAlignment = VerticalAlignment.Stretch;
+        gradCard.VerticalAlignment = VerticalAlignment.Stretch;
+        BorderSpacerTop(6, TabThemes);
+        TabThemes.Children.Add(BuildTwoColGrid(surfaceCard, gradCard, 12));
+
+        // 4. TYPOGRAPHY Full-Width Plaque — exact 2×2 grid
+        Border fontCard = BuildCard(out StackPanel fontBody, marginBottom: 14);
+        fontCard.Padding = new Thickness(16, 15, 16, 15);
         fontBody.Children.Add(BuildCardHeading("Typography"));
 
-        // 2×2 Typography Grid: Font Family | Base Size, Font Weight | Tabular Numerals
-        Grid typGrid = new();
-        typGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        typGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-        typGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        typGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        typGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid typoGrid = new();
+        typoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        typoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        typoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        typoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        typoGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(12) });
+        typoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // Cell (0,0): Font Family
-        StackPanel fontFamCell = new() { Margin = new Thickness(0, 2, 0, 10) };
-        fontFamCell.Children.Add(new TextBlock
-        {
-            Text = "Font family",
-            FontSize = 12,
-            FontWeight = FontWeights.Medium,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            Margin = new Thickness(0, 0, 0, 5),
-        });
+        // Row 0, Col 0: Font Dropdown (Height=36)
         IReadOnlyList<FontEntry> fonts = _vm.GetAvailableFonts();
         ComboBox fontCombo = new()
         {
             Style = (Style)FindResource("DarkComboBoxStyle"),
+            Height = 36,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         int selectedIdx = 0;
         for (int i = 0; i < fonts.Count; i++)
@@ -361,21 +403,55 @@ public sealed partial class CustomizerWindow
                 _vm.SelectFontEntry(fonts[fontCombo.SelectedIndex]);
             }
         };
-        fontFamCell.Children.Add(fontCombo);
-        Grid.SetRow(fontFamCell, 0);
-        Grid.SetColumn(fontFamCell, 0);
-        typGrid.Children.Add(fontFamCell);
+        Grid.SetRow(fontCombo, 0);
+        Grid.SetColumn(fontCombo, 0);
+        typoGrid.Children.Add(fontCombo);
 
-        // Cell (0,2): Base Font Size
-        FrameworkElement sizeCell = BuildSliderRow("Base font size", d.Typography.BaseFontSizeDip, 10, 18, 0.5, " dp", false,
+        // Row 0, Col 2: Upload Font (.ttf/.otf) (Height=36)
+        Button uploadFontBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = "Upload Font (.ttf / .otf)",
+            Height = 36,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(14, 0, 14, 0),
+        };
+        uploadFontBtn.Click += OnUploadFontClick;
+        Grid.SetRow(uploadFontBtn, 0);
+        Grid.SetColumn(uploadFontBtn, 2);
+        typoGrid.Children.Add(uploadFontBtn);
+
+        // Row 2, Col 0: Base Font Size slider
+        FrameworkElement sizeCell = BuildSliderRow("Base Font Size", d.Typography.BaseFontSizeDip, 10, 18, 0.5, " dp", false,
             v => _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { BaseFontSizeDip = (float)v } }));
-        Grid.SetRow(sizeCell, 0);
-        Grid.SetColumn(sizeCell, 2);
-        typGrid.Children.Add(sizeCell);
+        sizeCell.Margin = new Thickness(0);
+        Grid.SetRow(sizeCell, 2);
+        Grid.SetColumn(sizeCell, 0);
+        typoGrid.Children.Add(sizeCell);
 
-        // Cell (1,0): Font Weight
-        FrameworkElement weightCell = BuildSegmentedRow(
-            "Font weight",
+        // Row 2, Col 2: Tabular Numerals toggle
+        DockPanel tabularCell = BuildToggleRow(
+            "Tabular Numerals",
+            "Keep telemetry and clock digits aligned.",
+            d.Typography.UseTabularNumerals,
+            on => _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { UseTabularNumerals = on } }));
+        tabularCell.VerticalAlignment = VerticalAlignment.Center;
+        tabularCell.Margin = new Thickness(0);
+        Grid.SetRow(tabularCell, 2);
+        Grid.SetColumn(tabularCell, 2);
+        typoGrid.Children.Add(tabularCell);
+
+        fontBody.Children.Add(typoGrid);
+
+        // Compact hairline + Font Weight selector
+        fontBody.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)FindResource("BorderBrushSubtle"),
+            Margin = new Thickness(0, 12, 0, 8),
+        });
+        fontBody.Children.Add(BuildSegmentedRow(
+            "Font Weight",
             [("400", "400"), ("500", "500"), ("600", "600"), ("700", "700")],
             d.Typography.FontWeight.ToString(CultureInfo.InvariantCulture),
             val =>
@@ -384,32 +460,153 @@ public sealed partial class CustomizerWindow
                 {
                     _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { FontWeight = w } });
                 }
-            });
-        Grid.SetRow(weightCell, 1);
-        Grid.SetColumn(weightCell, 0);
-        typGrid.Children.Add(weightCell);
+            }));
 
-        // Cell (1,2): Tabular Numerals
-        FrameworkElement tabularCell = BuildToggleRow("Tabular numerals", "Zero jitter on clock & telemetry digits.", d.Typography.UseTabularNumerals,
-            on => _vm.UpdateDraft(cfg => cfg with { Typography = cfg.Typography with { UseTabularNumerals = on } }));
-        tabularCell.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetRow(tabularCell, 1);
-        Grid.SetColumn(tabularCell, 2);
-        typGrid.Children.Add(tabularCell);
+        TabThemes.Children.Add(fontCard);
+    }
 
-        fontBody.Children.Add(typGrid);
+    private Border BuildThemeSwatchCard(ThemeDefinition t, string activeThemeId)
+    {
+        bool active = string.Equals(activeThemeId, t.Id, StringComparison.OrdinalIgnoreCase);
+        bool isStoneCore = string.Equals(t.Id, "stone-core", StringComparison.OrdinalIgnoreCase);
 
-        Button uploadFontBtn = new()
+        Border card = new()
         {
-            Style = (Style)FindResource("GhostButtonStyle"),
-            Content = "Upload Custom Font (.ttf / .otf)",
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 6, 0, 0),
+            CornerRadius = new CornerRadius(9),
+            Background = active ? (Brush)FindResource("AccentSoftBrush") : (Brush)FindResource("CardBgBrush"),
+            BorderBrush = active ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("BorderBrushStrong"),
+            BorderThickness = new Thickness(active ? 1.5 : 1),
+            Padding = new Thickness(12, 10, 12, 10),
+            Cursor = Cursors.Hand,
+            SnapsToDevicePixels = true,
         };
-        uploadFontBtn.Click += OnUploadFontClick;
-        fontBody.Children.Add(uploadFontBtn);
 
-        TabThemes.Children.Add(BuildTwoColGrid(gradCard, fontCard, 12));
+        StackPanel body = new();
+
+        // 12x12 ringed color swatch dots
+        StackPanel dotsRow = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        string thirdDotHex = isStoneCore ? "#65A30D" : t.BorderColorHex;
+        string[] dots = [t.SurfaceTintHex, t.AccentHex, thirdDotHex];
+        for (int i = 0; i < dots.Length; i++)
+        {
+            dotsRow.Children.Add(new Border
+            {
+                Width = 12,
+                Height = 12,
+                CornerRadius = new CornerRadius(6),
+                Background = CreateFrozenBrush(ParseColorOr(dots[i], Color.FromRgb(0x3A, 0x41, 0x3C))),
+                BorderBrush = CreateFrozenBrush(t.IsDarkMode
+                    ? Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(0x40, 0x1B, 0x1E, 0x1A)),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 5, 0),
+            });
+        }
+
+        body.Children.Add(dotsRow);
+        body.Children.Add(new TextBlock
+        {
+            Text = t.Name,
+            FontSize = 12.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = isStoneCore
+                ? "Featured · Slate & Ember"
+                : (t.IsDarkMode ? "Built-in · Dark" : "Built-in · Light"),
+            FontSize = 10.5,
+            Foreground = isStoneCore && active
+                ? (Brush)FindResource(_isLightMode ? "AccentBrush" : "AccentHighlightBrush")
+                : (Brush)FindResource("TextMutedBrush"),
+            Margin = new Thickness(0, 1, 0, 0),
+        });
+
+        card.Child = body;
+        card.MouseLeftButtonUp += (_, _) =>
+        {
+            _vm.ApplyThemeDefinition(t);
+            if (string.Equals(_vm.Preferences.CustomizerTheme, "Follow Bar Theme", StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyCustomizerTheme(_vm.Preferences.CustomizerTheme, _vm.Draft);
+            }
+
+            RebuildThemesTab();
+        };
+        return card;
+    }
+
+    private Border BuildGradientStopChip(string hex, Action<string> onValidHex)
+    {
+        Border chip = new()
+        {
+            CornerRadius = new CornerRadius(7),
+            Background = (Brush)FindResource("InputBgBrush"),
+            BorderBrush = (Brush)FindResource("InputBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6, 4, 6, 4),
+        };
+        DockPanel dp = new();
+        Border swatch = new()
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(4),
+            Background = CreateFrozenBrush(ParseColorOr(hex, Color.FromRgb(0xF5, 0x9E, 0x0B))),
+            BorderBrush = CreateFrozenBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 7, 0),
+        };
+        DockPanel.SetDock(swatch, Dock.Left);
+        dp.Children.Add(swatch);
+
+        TextBox tb = new()
+        {
+            Text = hex.ToUpperInvariant(),
+            FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            CaretBrush = (Brush)FindResource("AccentBrush"),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            MaxLength = 9,
+        };
+        tb.TextChanged += (_, _) =>
+        {
+            string candidate = tb.Text.Trim();
+            if (CustomizerViewModel.IsValidHex(candidate))
+            {
+                swatch.Background = CreateFrozenBrush(ParseColorOr(candidate, Color.FromRgb(0xF5, 0x9E, 0x0B)));
+                onValidHex(candidate);
+            }
+        };
+        dp.Children.Add(tb);
+        chip.Child = dp;
+        return chip;
+    }
+
+    private static LinearGradientBrush BuildGradientPreviewBrush(GradientConfig sg)
+    {
+        double rad = (sg.AngleDegrees - 90.0) * Math.PI / 180.0;
+        double dx = Math.Cos(rad) * 0.5;
+        double dy = Math.Sin(rad) * 0.5;
+        LinearGradientBrush lgb = new()
+        {
+            StartPoint = new Point(0.5 - dx, 0.5 - dy),
+            EndPoint = new Point(0.5 + dx, 0.5 + dy),
+        };
+        for (int i = 0; i < sg.Stops.Count; i++)
+        {
+            GradientStopConfig st = sg.Stops[i];
+            lgb.GradientStops.Add(new GradientStop(ParseColorOr(st.ColorHex, Color.FromRgb(0xF5, 0x9E, 0x0B)), Math.Clamp(st.Offset, 0f, 1f)));
+        }
+
+        lgb.Freeze();
+        return lgb;
     }
 
     private void OnUploadFontClick(object sender, RoutedEventArgs e)
@@ -428,22 +625,27 @@ public sealed partial class CustomizerWindow
     }
 
     // ------------------------------------------------------------------
-    // Tab 5: Behavior
+    // Tab 5: Behavior (Fixes OLED AppBar Precedence + Tray & Startup Plaque)
     // ------------------------------------------------------------------
     private void RebuildBehaviorTab()
     {
         TabBehavior.Children.Clear();
         RunicConfig d = _vm.Draft;
+        bool reservesTop = d.General.AnchorMode == BarAnchorMode.DockedAppBar;
+        bool oledEnabled = d.General.OledHoverOnly.Enabled;
+        bool oledEffective = oledEnabled && !reservesTop;
 
         TabBehavior.Children.Add(BuildPageHeader(
             "Behavior",
-            "Control window z-order, fullscreen rules, multi-monitor placement, and OLED protection."));
+            "Control AppBar reservation, OLED auto-hide protection, monitors, and tray startup rules."));
 
+        // 2-Column Top Row: Placement & Reservation | OLED Hover-Only Protection
         Border placeCard = BuildCard(out StackPanel placeBody, marginBottom: 0);
-        placeBody.Children.Add(BuildCardHeading("Windowing & Placement"));
+        placeCard.Padding = new Thickness(16, 15, 16, 15);
+        placeBody.Children.Add(BuildCardHeading("Placement & Reservation"));
         placeBody.Children.Add(BuildSegmentedRow(
-            "Screen space",
-            [("Reserve Top Space", "DockedAppBar"), ("Float Over Windows", "FloatingPill")],
+            string.Empty,
+            [("Reserve Top Space (AppBar)", "DockedAppBar"), ("Float Over Windows", "FloatingPill")],
             d.General.AnchorMode.ToString(),
             val =>
             {
@@ -453,20 +655,12 @@ public sealed partial class CustomizerWindow
                     RebuildBehaviorTab();
                 }
             }));
-        placeBody.Children.Add(new TextBlock
-        {
-            Text = "When reserving top space, maximized windows (Chrome, VS Code, Explorer) start cleanly below Runic while keeping your chosen bar shape.",
-            FontSize = 11,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)FindResource("TextMutedBrush"),
-            Margin = new Thickness(0, -2, 0, 8),
-        });
-        bool reservesTop = d.General.AnchorMode == BarAnchorMode.DockedAppBar;
+
         FrameworkElement bottomGapRow = BuildSliderRow(
-            "Bottom gap (reserved strip)",
+            "Bottom Gap",
             d.General.BottomGapDip,
             0,
-            16,
+            24,
             1,
             " dp",
             true,
@@ -474,29 +668,62 @@ public sealed partial class CustomizerWindow
         if (!reservesTop)
         {
             bottomGapRow.IsEnabled = false;
-            bottomGapRow.Opacity = 0.48;
+            bottomGapRow.Opacity = 0.45;
             placeBody.Children.Add(bottomGapRow);
-            placeBody.Children.Add(BuildInlineNoticeBadge("Only applies when Reserve Top Space is selected."));
+            placeBody.Children.Add(BuildInlineNoticeBadge("Only applies when Reserve Top Space (AppBar) is selected."));
         }
         else
         {
             placeBody.Children.Add(bottomGapRow);
         }
 
-        placeBody.Children.Add(BuildSegmentedRow(
-            "Monitor target",
-            [("Primary", "Primary"), ("All Monitors", "AllMonitors"), ("Cursor Display", "CursorMonitor")],
-            d.General.MonitorTarget.ToString(),
-            val =>
+        DockPanel monitorRow = new() { Margin = new Thickness(0, 2, 0, 12) };
+        ComboBox monitorCombo = new()
+        {
+            Style = (Style)FindResource("DarkComboBoxStyle"),
+            MinWidth = 178,
+            Height = 32,
+        };
+        (string Display, MonitorTargetMode Mode)[] monitors =
+        [
+            ("Primary Display", MonitorTargetMode.Primary),
+            ("All Monitors", MonitorTargetMode.AllMonitors),
+            ("Active Cursor Display", MonitorTargetMode.CursorMonitor),
+        ];
+        int monIdx = 0;
+        for (int i = 0; i < monitors.Length; i++)
+        {
+            monitorCombo.Items.Add(monitors[i].Display);
+            if (monitors[i].Mode == d.General.MonitorTarget)
             {
-                if (Enum.TryParse(val, out MonitorTargetMode target))
-                {
-                    _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { MonitorTarget = target } });
-                }
-            }));
+                monIdx = i;
+            }
+        }
+
+        monitorCombo.SelectedIndex = monIdx;
+        monitorCombo.SelectionChanged += (_, _) =>
+        {
+            if (monitorCombo.SelectedIndex >= 0 && monitorCombo.SelectedIndex < monitors.Length)
+            {
+                MonitorTargetMode target = monitors[monitorCombo.SelectedIndex].Mode;
+                _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { MonitorTarget = target } });
+            }
+        };
+        DockPanel.SetDock(monitorCombo, Dock.Right);
+        monitorRow.Children.Add(monitorCombo);
+        monitorRow.Children.Add(new TextBlock
+        {
+            Text = "Monitor Target",
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        placeBody.Children.Add(monitorRow);
+
         placeBody.Children.Add(BuildToggleRow(
-            "Always on top (Overlay every window)",
-            "Keep Runic floating above normal and maximized desktop windows (still respects fullscreen hide).",
+            "Always on Top",
+            "Keep bar above normal desktop windows.",
             d.General.AlwaysOnTop,
             on =>
             {
@@ -504,45 +731,44 @@ public sealed partial class CustomizerWindow
                 RebuildBehaviorTab();
             }));
         placeBody.Children.Add(BuildToggleRow(
-            "Hide in fullscreen",
-            "Automatically tuck the bar away during fullscreen games, video, and presentations.",
+            "Hide in Fullscreen",
+            "Suspend drawing for exclusive/borderless games.",
             d.General.HideInFullscreen,
             on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { HideInFullscreen = on } })));
         if (!d.General.AlwaysOnTop && d.General.HideInFullscreen)
         {
-            placeBody.Children.Add(BuildInlineNoticeBadge("When Always on top is off, fullscreen apps already cover the bar."));
+            placeBody.Children.Add(BuildInlineNoticeBadge("When Always on Top is off, fullscreen apps already cover the bar."));
         }
 
         placeBody.Children.Add(BuildToggleRow(
             "Pause on Battery Saver",
-            "Suspend background telemetry and animations while Windows Battery Saver is active.",
+            "Throttle telemetry intervals when saver activates.",
             d.General.PauseOnBatterySaver,
             on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { PauseOnBatterySaver = on } })));
 
-        bool oledEnabled = d.General.OledHoverOnly.Enabled;
+        // Right Card: OLED Hover-Only Protection
         Border oledCard = BuildCard(out StackPanel oledBody, marginBottom: 0);
+        oledCard.Padding = new Thickness(16, 15, 16, 15);
         oledBody.Children.Add(BuildCardHeading("OLED Hover-Only Protection"));
         oledBody.Children.Add(BuildToggleRow(
-            "Enable OLED hover-only mode",
-            "Keep the top edge blank until your cursor dwells inside the thin invisible wake strip.",
+            "Enable OLED Auto-Hide",
+            "Retract bar until cursor enters top edge strip.",
             oledEnabled,
             on =>
             {
                 _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { Enabled = on } } });
                 RebuildBehaviorTab();
             }));
-        if (!oledEnabled)
-        {
-            oledBody.Children.Add(BuildInlineNoticeBadge("Enable OLED hover-only mode to adjust wake strip timings."));
-        }
 
-        FrameworkElement triggerRow = BuildSliderRow("Trigger strip height", d.General.OledHoverOnly.TriggerHeightPx, 2, 12, 1, " px", true,
+        FrameworkElement triggerRow = BuildSliderRow("Trigger Strip Height", d.General.OledHoverOnly.TriggerHeightPx, 2, 12, 1, " px", true,
             v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { TriggerHeightPx = (int)Math.Round(v) } } }));
-        FrameworkElement revealRow = BuildSliderRow("Reveal / open delay", d.General.OledHoverOnly.RevealDelayMs, 0, 1000, 10, " ms", true,
+        FrameworkElement revealRow = BuildSliderRow("Reveal Delay", d.General.OledHoverOnly.RevealDelayMs, 0, 1000, 10, " ms", true,
             v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { RevealDelayMs = (int)Math.Round(v) } } }));
-        FrameworkElement hideRow = BuildSliderRow("Hide delay", d.General.OledHoverOnly.HideDelayMs, 200, 6000, 50, " ms", true,
+        FrameworkElement hideRow = BuildSliderRow("Hide Delay", d.General.OledHoverOnly.HideDelayMs, 200, 6000, 50, " ms", true,
             v => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { OledHoverOnly = cfg.General.OledHoverOnly with { HideDelayMs = (int)Math.Round(v) } } }));
-        if (!oledEnabled)
+
+        // Visually dim & disable dormant sliders whenever OFF OR overridden by AppBar reservation
+        if (!oledEffective)
         {
             triggerRow.IsEnabled = false;
             triggerRow.Opacity = 0.42;
@@ -556,56 +782,285 @@ public sealed partial class CustomizerWindow
         oledBody.Children.Add(revealRow);
         oledBody.Children.Add(hideRow);
 
+        // Rule precedence diamond-gem notice matching all 4 HTML states
+        string ruleText;
+        bool isRuleWarning;
+        if (oledEnabled && reservesTop)
+        {
+            ruleText = "Reserve Top Space (AppBar) overrides OLED Auto-Hide — switch to Float Over Windows to activate.";
+            isRuleWarning = true;
+        }
+        else if (oledEffective)
+        {
+            ruleText = "OLED Auto-Hide active — bar floats and retracts after hide delay.";
+            isRuleWarning = false;
+        }
+        else if (reservesTop)
+        {
+            ruleText = "AppBar reservation active — OLED auto-hide is currently dormant.";
+            isRuleWarning = false;
+        }
+        else
+        {
+            ruleText = "Floating overlay mode — enable OLED Auto-Hide to activate edge-hover retraction.";
+            isRuleWarning = false;
+        }
+
+        oledBody.Children.Add(BuildRulePrecedenceNote(ruleText, isRuleWarning, oledEffective));
+
         placeCard.VerticalAlignment = VerticalAlignment.Stretch;
         oledCard.VerticalAlignment = VerticalAlignment.Stretch;
         TabBehavior.Children.Add(BuildTwoColGrid(placeCard, oledCard, 12));
+
+        // Full-Width Baseline-Locked TRAY & STARTUP Plaque
+        Border trayCard = BuildCard(out StackPanel trayBody, marginBottom: 14);
+        trayCard.Padding = new Thickness(16, 15, 16, 15);
+        trayBody.Children.Add(BuildCardHeading("Tray & Startup"));
+
+        Grid trayGrid = new();
+        trayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        trayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        trayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        trayGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        trayGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        DockPanel startToggle = BuildToggleRow(
+            "Launch at Windows Sign-In",
+            "Start minimized to tray before desktop settles.",
+            d.General.StartWithWindows,
+            on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { StartWithWindows = on } }));
+        DockPanel trayToggle = BuildToggleRow(
+            "Show System Tray Icon",
+            "Display the Runic tray icon for quick actions.",
+            d.General.ShowTrayIcon,
+            on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { ShowTrayIcon = on } }));
+
+        Grid.SetRow(startToggle, 0);
+        Grid.SetColumn(startToggle, 0);
+        Grid.SetRow(trayToggle, 0);
+        Grid.SetColumn(trayToggle, 2);
+        trayGrid.Children.Add(startToggle);
+        trayGrid.Children.Add(trayToggle);
+
+        TextBlock trayHint = new()
+        {
+            Text = "Tray icon uses crisp 16 px & 24 px vector cuts.",
+            FontSize = 11.5,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 2),
+        };
+        Grid.SetRow(trayHint, 1);
+        Grid.SetColumn(trayHint, 0);
+        Grid.SetColumnSpan(trayHint, 3);
+        trayGrid.Children.Add(trayHint);
+
+        trayBody.Children.Add(trayGrid);
+        TabBehavior.Children.Add(trayCard);
+    }
+
+    private Border BuildRulePrecedenceNote(string bodyText, bool isWarning, bool isMossActive)
+    {
+        Border note = new()
+        {
+            CornerRadius = new CornerRadius(7),
+            Background = isWarning ? (Brush)FindResource("AccentSoftBrush") : (Brush)FindResource("InputBgBrush"),
+            BorderBrush = isWarning ? (Brush)FindResource("AccentBorderBrush") : (Brush)FindResource("BorderBrushSubtle"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+        DockPanel dp = new();
+        Rectangle gem = BuildDiamond(6, isMossActive ? "MossGlowBrush" : "AccentBrush");
+        gem.VerticalAlignment = VerticalAlignment.Top;
+        gem.Margin = new Thickness(0, 4, 9, 0);
+        DockPanel.SetDock(gem, Dock.Left);
+        dp.Children.Add(gem);
+
+        TextBlock tb = new()
+        {
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = isWarning
+                ? (Brush)FindResource(_isLightMode ? "AccentBrush" : "AccentHighlightBrush")
+                : (Brush)FindResource("TextSecondaryBrush"),
+        };
+        tb.Inlines.Add(new Run("Rule precedence: ") { FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("TextPrimaryBrush") });
+        tb.Inlines.Add(new Run(bodyText));
+        dp.Children.Add(tb);
+        note.Child = dp;
+        return note;
     }
 
     // ------------------------------------------------------------------
-    // Tab 6: Motion
+    // Tab 6: Motion (Live Spring Curve Plot + IDLE · 0 FPS Badge)
     // ------------------------------------------------------------------
     private void RebuildMotionTab()
     {
         TabMotion.Children.Clear();
         RunicConfig d = _vm.Draft;
 
-        TabMotion.Children.Add(BuildPageHeader(
-            "Motion",
-            "Tune Runic's zero-idle spring physics, frame rate caps, and transition timings."));
+        // Header Row with right-aligned IDLE · 0 FPS moss badge
+        Border idleBadge = new()
+        {
+            Background = (Brush)FindResource("MossSoftBrush"),
+            BorderBrush = (Brush)FindResource("MossBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 4, 10, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        StackPanel idleRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Rectangle idleGem = BuildMossDiamond(6);
+        idleGem.Margin = new Thickness(0, 0, 7, 0);
+        idleRow.Children.Add(idleGem);
+        idleRow.Children.Add(new TextBlock
+        {
+            Text = "IDLE · 0 FPS",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
+            Foreground = (Brush)FindResource("MossGlowBrush"),
+        });
+        idleBadge.Child = idleRow;
 
+        TabMotion.Children.Add(BuildTabHeaderWithTrailing(
+            "Motion",
+            "Dial spring physics and frame budgets while keeping idle rendering at 0 FPS.",
+            idleBadge));
+
+        // Pre-allocate live curve plot & readout elements so slider drags update in real time without rebuilding the tab
+        Canvas curveCanvas = new() { Width = 320, Height = 156, SnapsToDevicePixels = false };
+        TextBlock dampingReadoutText = new()
+        {
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
+            Foreground = (Brush)FindResource(_isLightMode ? "AccentBrush" : "AccentHighlightBrush"),
+        };
+        TextBlock settleReadoutText = new()
+        {
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
+            Foreground = (Brush)FindResource("MossGlowBrush"),
+        };
+
+        void RefreshCurve() => UpdateSpringCurvePlot(curveCanvas, dampingReadoutText, settleReadoutText, _vm.Draft.Animation);
+
+        // Left Card: SPRING PHYSICS
         Border springCard = BuildCard(out StackPanel springBody, marginBottom: 0);
+        springCard.Padding = new Thickness(16, 15, 16, 15);
         springBody.Children.Add(BuildCardHeading("Spring Physics"));
         springBody.Children.Add(BuildSliderRow("Stiffness", d.Animation.SpringStiffness, 100, 900, 10, "", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { SpringStiffness = (float)v } })));
+            v =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { SpringStiffness = (float)v } });
+                RefreshCurve();
+            }));
         springBody.Children.Add(BuildSliderRow("Damping", d.Animation.SpringDamping, 8, 80, 1, "", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { SpringDamping = (float)v } })));
+            v =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { SpringDamping = (float)v } });
+                RefreshCurve();
+            }));
         springBody.Children.Add(BuildSliderRow("Mass", d.Animation.SpringMass, 0.2, 4.0, 0.1, "", false,
-            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { SpringMass = (float)v } })));
-
-        // Interactive Bounce Preview Box
-        Border bounceStage = new()
+            v =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { SpringMass = (float)v } });
+                RefreshCurve();
+            }));
+        springBody.Children.Add(BuildToggleRow(
+            "Respect System Reduced Motion",
+            "Snap popovers immediately when Windows reduces motion.",
+            d.Animation.RespectSystemReducedMotion,
+            on =>
+            {
+                _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { RespectSystemReducedMotion = on } });
+                RebuildMotionTab();
+            }));
+        if (d.Animation.RespectSystemReducedMotion)
         {
-            Height = 44,
-            CornerRadius = new CornerRadius(10),
+            springBody.Children.Add(BuildInlineNoticeBadge(
+                "Spring overshoots are softened while Respect System Reduced Motion is enabled.",
+                isWarning: true));
+        }
+
+        // Right Card: CURVE & BOUNCE GAUGE
+        Border gaugeCard = BuildCard(out StackPanel gaugeBody, marginBottom: 0);
+        gaugeCard.Padding = new Thickness(16, 15, 16, 15);
+        gaugeBody.Children.Add(BuildCardHeading("Curve & Bounce Gauge"));
+
+        Border motionWell = new()
+        {
+            CornerRadius = new CornerRadius(9),
             Background = (Brush)FindResource("InputBgBrush"),
             BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
             BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 8, 0, 8),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        StackPanel wellStack = new();
+        Viewbox curveBox = new()
+        {
+            Stretch = Stretch.Uniform,
+            MaxHeight = 160,
+            Child = curveCanvas,
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        wellStack.Children.Add(curveBox);
+
+        // Bounce track + forged-amber puck
+        Border bounceStage = new()
+        {
+            Height = 36,
+            CornerRadius = new CornerRadius(18),
+            Background = (Brush)FindResource("CardBgBrush"),
+            BorderBrush = (Brush)FindResource("BorderBrushStrong"),
+            BorderThickness = new Thickness(1),
             ClipToBounds = true,
+            Margin = new Thickness(0, 0, 0, 10),
         };
         Border bouncePuck = new()
         {
-            Width = 56,
-            Height = 20,
-            CornerRadius = new CornerRadius(10),
+            Width = 48,
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
             Background = (Brush)FindResource("EmberGradientBrush"),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
+            Margin = new Thickness(10, 0, 0, 0),
             RenderTransform = new TranslateTransform(0, 0),
         };
         bounceStage.Child = bouncePuck;
-        springBody.Children.Add(bounceStage);
+        wellStack.Children.Add(bounceStage);
+
+        // Live damping ratio + settling readout row
+        DockPanel readoutRow = new();
+        StackPanel leftRo = new() { Orientation = Orientation.Horizontal };
+        leftRo.Children.Add(new TextBlock
+        {
+            Text = "Damping ratio: ",
+            FontSize = 11.5,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+        });
+        leftRo.Children.Add(dampingReadoutText);
+
+        StackPanel rightRo = new() { Orientation = Orientation.Horizontal };
+        rightRo.Children.Add(new TextBlock
+        {
+            Text = "Settling: ",
+            FontSize = 11.5,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+        });
+        rightRo.Children.Add(settleReadoutText);
+        DockPanel.SetDock(rightRo, Dock.Right);
+        readoutRow.Children.Add(rightRo);
+        readoutRow.Children.Add(leftRo);
+        wellStack.Children.Add(readoutRow);
+
+        motionWell.Child = wellStack;
+        gaugeBody.Children.Add(motionWell);
 
         Button testBounceBtn = new()
         {
@@ -617,7 +1072,7 @@ public sealed partial class CustomizerWindow
         {
             AnimationConfig animCfg = _vm.Draft.Animation;
             double dampingRatio = Math.Clamp(animCfg.SpringDamping / (2.0 * Math.Sqrt(Math.Max(1.0, animCfg.SpringStiffness * animCfg.SpringMass))), 0.2, 1.2);
-            double distance = Math.Max(120, bounceStage.ActualWidth - 92);
+            double distance = Math.Max(120, bounceStage.ActualWidth - 78);
             DoubleAnimation anim = new(0, distance, TimeSpan.FromMilliseconds(Math.Clamp(600 / Math.Max(0.4, dampingRatio), 320, 900)))
             {
                 AutoReverse = true,
@@ -633,40 +1088,208 @@ public sealed partial class CustomizerWindow
                 tt.BeginAnimation(TranslateTransform.XProperty, anim);
             }
         };
-        springBody.Children.Add(testBounceBtn);
+        gaugeBody.Children.Add(testBounceBtn);
 
-        Border timingCard = BuildCard(out StackPanel timingBody, marginBottom: 0);
-        timingBody.Children.Add(BuildCardHeading("Timing & Refresh"));
-        timingBody.Children.Add(BuildSliderRow("Max refresh rate", d.Animation.MaxRefreshHz, 30, 240, 10, " Hz", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { MaxRefreshHz = (int)Math.Round(v) } })));
-        timingBody.Children.Add(BuildSliderRow("Hover expand duration", d.Animation.HoverExpandDurationMs, 0, 500, 10, " ms", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { HoverExpandDurationMs = (int)Math.Round(v) } })));
-        timingBody.Children.Add(BuildSliderRow("Popover transition", d.Animation.PopoverTransitionMs, 0, 500, 10, " ms", true,
-            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { PopoverTransitionMs = (int)Math.Round(v) } })));
-        if (d.Animation.RespectSystemReducedMotion)
-        {
-            springBody.Children.Add(BuildInlineNoticeBadge(
-                "Spring overshoots are softened while Respect System Reduced Motion is enabled.",
-                isWarning: true));
-        }
-
-        timingBody.Children.Add(BuildToggleRow(
-            "Respect system reduced motion",
-            "Disable spring overshoots when Windows animations are turned off.",
-            d.Animation.RespectSystemReducedMotion,
-            on =>
-            {
-                _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { RespectSystemReducedMotion = on } });
-                RebuildMotionTab();
-            }));
+        RefreshCurve();
 
         springCard.VerticalAlignment = VerticalAlignment.Stretch;
-        timingCard.VerticalAlignment = VerticalAlignment.Stretch;
-        TabMotion.Children.Add(BuildTwoColGrid(springCard, timingCard, 12));
+        gaugeCard.VerticalAlignment = VerticalAlignment.Stretch;
+        TabMotion.Children.Add(BuildTwoColGrid(springCard, gaugeCard, 12));
+
+        // Bottom Full-Width FRAME BUDGET & TRANSITIONS Plaque (baseline-locked 2-col)
+        Border frameCard = BuildCard(out StackPanel frameBody, marginBottom: 14);
+        frameCard.Padding = new Thickness(16, 15, 16, 15);
+        frameBody.Children.Add(BuildCardHeading("Frame Budget & Transitions"));
+
+        Grid frameGrid = new();
+        frameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        frameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        frameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        frameGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        frameGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
+        frameGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        FrameworkElement maxHzRow = BuildSliderRow("Max Refresh Cap", d.Animation.MaxRefreshHz, 30, 240, 10, " Hz", true,
+            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { MaxRefreshHz = (int)Math.Round(v) } }));
+        FrameworkElement hoverMsRow = BuildSliderRow("Hover Expand Duration", d.Animation.HoverExpandDurationMs, 0, 500, 10, " ms", true,
+            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { HoverExpandDurationMs = (int)Math.Round(v) } }));
+        FrameworkElement popMsRow = BuildSliderRow("Popover Transition", d.Animation.PopoverTransitionMs, 0, 500, 10, " ms", true,
+            v => _vm.UpdateDraft(cfg => cfg with { Animation = cfg.Animation with { PopoverTransitionMs = (int)Math.Round(v) } }));
+
+        maxHzRow.Margin = new Thickness(0);
+        hoverMsRow.Margin = new Thickness(0);
+        popMsRow.Margin = new Thickness(0);
+
+        Border idleStatusRow = new()
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("InputBgBrush"),
+            BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 9, 12, 9),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        DockPanel isDp = new();
+        StackPanel isBadge = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Rectangle isGem = BuildMossDiamond(6);
+        isGem.Margin = new Thickness(0, 0, 6, 0);
+        isBadge.Children.Add(isGem);
+        isBadge.Children.Add(new TextBlock
+        {
+            Text = "Always On",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("MossGlowBrush"),
+        });
+        DockPanel.SetDock(isBadge, Dock.Right);
+        isDp.Children.Add(isBadge);
+        StackPanel isLabels = new() { Margin = new Thickness(0, 0, 10, 0) };
+        isLabels.Children.Add(new TextBlock
+        {
+            Text = "Zero-FPS Idle Render",
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+        });
+        isLabels.Children.Add(new TextBlock
+        {
+            Text = "Render loop suspends automatically when bar state is static.",
+            FontSize = 10.5,
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+        });
+        isDp.Children.Add(isLabels);
+        idleStatusRow.Child = isDp;
+
+        Grid.SetRow(maxHzRow, 0);
+        Grid.SetColumn(maxHzRow, 0);
+        Grid.SetRow(hoverMsRow, 0);
+        Grid.SetColumn(hoverMsRow, 2);
+        Grid.SetRow(popMsRow, 2);
+        Grid.SetColumn(popMsRow, 0);
+        Grid.SetRow(idleStatusRow, 2);
+        Grid.SetColumn(idleStatusRow, 2);
+        frameGrid.Children.Add(maxHzRow);
+        frameGrid.Children.Add(hoverMsRow);
+        frameGrid.Children.Add(popMsRow);
+        frameGrid.Children.Add(idleStatusRow);
+
+        frameBody.Children.Add(frameGrid);
+        TabMotion.Children.Add(frameCard);
+    }
+
+    private void UpdateSpringCurvePlot(Canvas curveCanvas, TextBlock dampingOut, TextBlock settleOut, AnimationConfig anim)
+    {
+        curveCanvas.Children.Clear();
+        double k = Math.Max(1.0, anim.SpringStiffness);
+        double c = Math.Max(1.0, anim.SpringDamping);
+        double m = Math.Max(0.1, anim.SpringMass);
+
+        PointCollection pts = [];
+        double x = 0;
+        double v = 0;
+        const double dt = 0.012;
+        const int steps = 115;
+        double lastOutOfBand = 0;
+        for (int i = 0; i <= steps; i++)
+        {
+            double force = (-k * (x - 1.0)) - (c * v);
+            v += (force / m) * dt;
+            x += v * dt;
+            if (Math.Abs(1.0 - x) > 0.02)
+            {
+                lastOutOfBand = i * dt;
+            }
+
+            double px = ((double)i / steps) * 320.0;
+            double py = 132.0 - (x * 88.0);
+            pts.Add(new Point(px, Math.Clamp(py, 8.0, 148.0)));
+        }
+
+        double wn = Math.Sqrt(k / m);
+        double zeta = c / (2.0 * Math.Sqrt(k * m));
+        int settleMs = (int)Math.Round(Math.Clamp(lastOutOfBand * 1000.0, 120.0, 2000.0));
+
+        // Dashed moss target 1.0 line
+        Line targetLine = new()
+        {
+            X1 = 0,
+            Y1 = 44,
+            X2 = 320,
+            Y2 = 44,
+            Stroke = (Brush)FindResource("MossBrush"),
+            StrokeThickness = 1,
+            StrokeDashArray = [3, 4],
+            Opacity = 0.65,
+        };
+        curveCanvas.Children.Add(targetLine);
+
+        // Mid guide line
+        Line midLine = new()
+        {
+            X1 = 0,
+            Y1 = 88,
+            X2 = 320,
+            Y2 = 88,
+            Stroke = (Brush)FindResource("BorderBrushSubtle"),
+            StrokeThickness = 1,
+            StrokeDashArray = [2, 6],
+            Opacity = 0.7,
+        };
+        curveCanvas.Children.Add(midLine);
+
+        // Baseline 0.0
+        Line baseLine = new()
+        {
+            X1 = 0,
+            Y1 = 132,
+            X2 = 320,
+            Y2 = 132,
+            Stroke = (Brush)FindResource("BorderBrushStrong"),
+            StrokeThickness = 1,
+        };
+        curveCanvas.Children.Add(baseLine);
+
+        // Amber curve polyline
+        Polyline poly = new()
+        {
+            Points = pts,
+            Stroke = (Brush)FindResource("AccentBrush"),
+            StrokeThickness = 2.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+        };
+        curveCanvas.Children.Add(poly);
+
+        TextBlock targetLbl = new()
+        {
+            Text = "target 1.0",
+            FontSize = 9.5,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = (Brush)FindResource("MossGlowBrush"),
+            Opacity = 0.85,
+        };
+        Canvas.SetLeft(targetLbl, 6);
+        Canvas.SetTop(targetLbl, 28);
+        curveCanvas.Children.Add(targetLbl);
+
+        TextBlock baseLbl = new()
+        {
+            Text = string.Create(CultureInfo.InvariantCulture, $"0.0 · ωn={wn:0.0}"),
+            FontSize = 9.5,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+        };
+        Canvas.SetLeft(baseLbl, 6);
+        Canvas.SetTop(baseLbl, 136);
+        curveCanvas.Children.Add(baseLbl);
+
+        dampingOut.Text = zeta.ToString("0.00", CultureInfo.InvariantCulture);
+        settleOut.Text = string.Create(CultureInfo.InvariantCulture, $"~{settleMs} ms");
     }
 
     // ------------------------------------------------------------------
-    // Tab 7: Advanced
+    // Tab 7: Advanced (Matches Approved Stone Core HTML)
     // ------------------------------------------------------------------
     private void RebuildAdvancedTab()
     {
@@ -675,40 +1298,35 @@ public sealed partial class CustomizerWindow
 
         TabAdvanced.Children.Add(BuildPageHeader(
             "Advanced",
-            "Startup integration, global hotkeys, storage paths, diagnostics, presets, and raw config inspection."));
+            "Global keybindings, configuration storage, presets, and native runtime providers."));
 
-        // Row 1: Startup & Global Hotkeys | Paths & Storage
-        Border startCard = BuildCard(out StackPanel startBody, marginBottom: 0);
-        startBody.Children.Add(BuildCardHeading("Startup & Integration"));
-        startBody.Children.Add(BuildToggleRow("Launch at Windows startup", "Start Runic automatically on user sign-in.", d.General.StartWithWindows,
-            on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { StartWithWindows = on } })));
-        startBody.Children.Add(BuildToggleRow("Show system tray icon", "Display the Runic tray icon for quick actions.", d.General.ShowTrayIcon,
-            on => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { ShowTrayIcon = on } })));
-
-        startBody.Children.Add(new TextBlock
-        {
-            Text = "Global Hotkeys",
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("TextPrimaryBrush"),
-            Margin = new Thickness(0, 10, 0, 6),
-        });
+        // 1. Top 2-Col: GLOBAL HOTKEYS | CONFIG, PRESETS & STORAGE
+        Border hkCard = BuildCard(out StackPanel hkBody, marginBottom: 0);
+        hkCard.Padding = new Thickness(16, 15, 16, 15);
+        hkBody.Children.Add(BuildCardHeading("Global Hotkeys"));
         IReadOnlyList<HotkeyBindingEntry> hotkeys = _vm.GetAllHotkeyEntries();
         for (int i = 0; i < hotkeys.Count; i++)
         {
             HotkeyBindingEntry hk = hotkeys[i];
-            startBody.Children.Add(BuildHotkeyRow(hk.ModuleId, hk.DisplayName, hk.ActionLabel, hk.Gesture, hk.ConflictReason));
+            hkBody.Children.Add(BuildHotkeyRow(hk.ModuleId, hk.DisplayName, hk.ActionLabel, hk.Gesture, hk.ConflictReason));
         }
 
-        Border pathsCard = BuildCard(out StackPanel pathsBody, marginBottom: 0);
-        pathsBody.Children.Add(BuildCardHeading("Paths & Storage"));
-        pathsBody.Children.Add(BuildPathRow("Config Directory", _vm.ConfigDirectoryPath, CustomizerIcons.Folder, () => OpenShellPath(_vm.ConfigDirectoryPath)));
-        pathsBody.Children.Add(BuildPathRow("Rolling Log File", _vm.LogsFilePath, CustomizerIcons.FileText, () => OpenShellPath(_vm.LogsFilePath)));
-        pathsBody.Children.Add(BuildPathRow("Plugins Folder", _vm.PluginsDirectoryPath, CustomizerIcons.Plug, () => OpenShellPath(_vm.PluginsDirectoryPath)));
-        pathsBody.Children.Add(BuildPathRow("Custom Fonts", _vm.FontsDirectoryPath, CustomizerIcons.Type, () => OpenShellPath(_vm.FontsDirectoryPath)));
+        Border storageCard = BuildCard(out StackPanel storageBody, marginBottom: 0);
+        storageCard.Padding = new Thickness(16, 15, 16, 15);
+        storageBody.Children.Add(BuildCardHeading("Config, Presets & Storage"));
+        storageBody.Children.Add(BuildPathRow("Config Directory", _vm.ConfigDirectoryPath, CustomizerIcons.Folder, () => OpenShellPath(_vm.ConfigDirectoryPath)));
+        storageBody.Children.Add(BuildPathRow("Rolling Log File", _vm.LogsFilePath, CustomizerIcons.FileText, () => OpenShellPath(_vm.LogsFilePath)));
+        storageBody.Children.Add(BuildPathRow("Plugins Folder", _vm.PluginsDirectoryPath, CustomizerIcons.Plug, () => OpenShellPath(_vm.PluginsDirectoryPath)));
+        storageBody.Children.Add(BuildPathRow("Custom Fonts", _vm.FontsDirectoryPath, CustomizerIcons.Type, () => OpenShellPath(_vm.FontsDirectoryPath)));
 
-        DockPanel cacheRow = new() { Margin = new Thickness(0, 10, 0, 0) };
-        Button clearCacheBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Clear Cache" };
+        DockPanel cacheRow = new() { Margin = new Thickness(0, 6, 0, 8) };
+        Button clearCacheBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = "Clear Cache",
+            Padding = new Thickness(10, 4, 10, 4),
+            FontSize = 11.5,
+        };
         clearCacheBtn.Click += (_, _) =>
         {
             _vm.ClearCache();
@@ -719,173 +1337,223 @@ public sealed partial class CustomizerWindow
         cacheRow.Children.Add(new TextBlock
         {
             Text = $"Local cache: {CustomizerViewModel.FormatBytes(_vm.GetCacheSizeBytes())}",
-            FontSize = 12,
+            FontSize = 11.5,
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
             VerticalAlignment = VerticalAlignment.Center,
         });
-        pathsBody.Children.Add(cacheRow);
+        storageBody.Children.Add(cacheRow);
 
-        TabAdvanced.Children.Add(BuildTwoColGrid(startCard, pathsCard, 12));
+        storageBody.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)FindResource("BorderBrushSubtle"),
+            Margin = new Thickness(0, 4, 0, 10),
+        });
 
-        // Row 2: Diagnostics & Logging | Preset Management
-        Border diagCard = BuildCard(out StackPanel diagBody, marginBottom: 0);
-        diagBody.Children.Add(BuildCardHeading("Diagnostics & Logging"));
-        diagBody.Children.Add(BuildSegmentedRow(
-            "Rolling file log level",
-            [("Info", "Info"), ("Debug", "Debug")],
-            d.General.LogLevel,
-            val => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { LogLevel = val } })));
-        WrapPanel diagBtns = new();
-        Button copyReportBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Copy Diagnostic Report", Margin = new Thickness(0, 0, 8, 6) };
+        DockPanel presetBar = new();
+        Button resetBtn = new()
+        {
+            Style = (Style)FindResource("DangerButtonStyle"),
+            Content = "Reset Defaults",
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 11.5,
+        };
+        resetBtn.Click += OnResetDefaultsClick;
+        DockPanel.SetDock(resetBtn, Dock.Right);
+        presetBar.Children.Add(resetBtn);
+
+        StackPanel leftPresetBtns = new() { Orientation = Orientation.Horizontal };
+        Button importBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = "Import Preset",
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        importBtn.Click += OnImportPresetClick;
+        Button exportBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = "Export Preset",
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 11.5,
+        };
+        exportBtn.Click += OnExportPresetClick;
+        leftPresetBtns.Children.Add(importBtn);
+        leftPresetBtns.Children.Add(exportBtn);
+        presetBar.Children.Add(leftPresetBtns);
+        storageBody.Children.Add(presetBar);
+
+        hkCard.VerticalAlignment = VerticalAlignment.Stretch;
+        storageCard.VerticalAlignment = VerticalAlignment.Stretch;
+        TabAdvanced.Children.Add(BuildTwoColGrid(hkCard, storageCard, 12));
+
+        // 2. ENGINE & RUNTIME STATUS (2-Column Status Card Grid + Compact Diagnostics)
+        Border engineCard = BuildCard(out StackPanel engineBody, marginBottom: 14);
+        engineCard.Padding = new Thickness(16, 15, 16, 15);
+        engineBody.Children.Add(BuildCardHeading("Engine & Runtime Status"));
+
+        IReadOnlyList<EngineStatusEntry> engines = _vm.GetEngineStatuses();
+        List<Border> statusCards =
+        [
+            BuildRuntimeStatusCard("Renderer", $"{d.Rendering.Backend} · Layered Surface", "Active · 0 FPS", isAvailable: true),
+        ];
+        for (int i = 0; i < engines.Count; i++)
+        {
+            EngineStatusEntry eng = engines[i];
+            statusCards.Add(BuildRuntimeStatusCard(
+                eng.DisplayName,
+                eng.BackendName,
+                eng.IsAvailable ? "Active" : "Standby",
+                eng.IsAvailable));
+        }
+
+        for (int i = 0; i < statusCards.Count; i += 2)
+        {
+            if (i + 1 < statusCards.Count)
+            {
+                engineBody.Children.Add(BuildTwoColGrid(statusCards[i], statusCards[i + 1], 10));
+            }
+            else
+            {
+                engineBody.Children.Add(BuildTwoColGrid(statusCards[i], new Border(), 10));
+            }
+        }
+
+        engineBody.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)FindResource("BorderBrushSubtle"),
+            Margin = new Thickness(0, 6, 0, 10),
+        });
+        DockPanel diagBar = new();
+        StackPanel diagRightBtns = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Button copyReportBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = "Copy Diagnostic Report",
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
         copyReportBtn.Click += (_, _) =>
         {
             Clipboard.SetText(_vm.BuildDiagnosticReport());
             ShowToast("Copied diagnostic report to clipboard.", false);
         };
-        Button exportBundleBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Export Debug Bundle", Margin = new Thickness(0, 0, 0, 6) };
-        exportBundleBtn.Click += OnExportDebugBundleClick;
-        diagBtns.Children.Add(copyReportBtn);
-        diagBtns.Children.Add(exportBundleBtn);
-        diagBody.Children.Add(diagBtns);
-
-        Border presetCard = BuildCard(out StackPanel presetBody, marginBottom: 0);
-        presetBody.Children.Add(BuildCardHeading("Preset Management"));
-        presetBody.Children.Add(new TextBlock
+        Button exportBundleBtn = new()
         {
-            Text = "Share or back up your entire Runic configuration as a portable JSON file.",
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = "Export Debug Bundle",
+            Padding = new Thickness(11, 5, 11, 5),
             FontSize = 11.5,
-            Foreground = (Brush)FindResource("TextMutedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10),
-        });
-        WrapPanel pBtns = new();
-        Button importBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Import JSON", Margin = new Thickness(0, 0, 8, 6) };
-        importBtn.Click += OnImportPresetClick;
-        Button exportBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Export JSON", Margin = new Thickness(0, 0, 0, 6) };
-        exportBtn.Click += OnExportPresetClick;
-        pBtns.Children.Add(importBtn);
-        pBtns.Children.Add(exportBtn);
-        presetBody.Children.Add(pBtns);
+        };
+        exportBundleBtn.Click += OnExportDebugBundleClick;
+        diagRightBtns.Children.Add(copyReportBtn);
+        diagRightBtns.Children.Add(exportBundleBtn);
+        DockPanel.SetDock(diagRightBtns, Dock.Right);
+        diagBar.Children.Add(diagRightBtns);
 
-        // Visually isolate destructive Reset Defaults below a hairline divider
-        presetBody.Children.Add(new Border
-        {
-            Height = 1,
-            Background = (Brush)FindResource("BorderBrushSubtle"),
-            Margin = new Thickness(0, 10, 0, 10),
-        });
-        DockPanel resetRow = new();
-        Button resetBtn = new() { Style = (Style)FindResource("DangerButtonStyle"), Content = "Reset Defaults" };
-        resetBtn.Click += OnResetDefaultsClick;
-        DockPanel.SetDock(resetBtn, Dock.Right);
-        resetRow.Children.Add(resetBtn);
-        resetRow.Children.Add(new TextBlock
-        {
-            Text = "Restores factory defaults immediately.",
-            FontSize = 11,
-            Foreground = (Brush)FindResource("TextMutedBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
-        });
-        presetBody.Children.Add(resetRow);
-
-        diagCard.VerticalAlignment = VerticalAlignment.Stretch;
-        presetCard.VerticalAlignment = VerticalAlignment.Stretch;
-        TabAdvanced.Children.Add(BuildTwoColGrid(diagCard, presetCard, 12));
-
-        // Row 3: Rendering Backend & Native Engine Seams (Read-Only)
-        Border engineCard = BuildCard(out StackPanel engineBody);
-        engineBody.Children.Add(BuildCardHeading("Rendering Backend & Native Engine Seams"));
-        Brush lblBrush = (Brush)FindResource("TextMutedBrush");
-        Brush valBrush = (Brush)FindResource("TextPrimaryBrush");
-        engineBody.Children.Add(BuildReadOnlyRow("Active Backend", $"{d.Rendering.Backend} (UpdateLayeredWindowIndirect)", lblBrush, valBrush));
-        IReadOnlyList<EngineStatusEntry> engines = _vm.GetEngineStatuses();
-        for (int i = 0; i < engines.Count; i++)
-        {
-            EngineStatusEntry eng = engines[i];
-            engineBody.Children.Add(BuildReadOnlyRow(
-                eng.DisplayName,
-                $"{eng.BackendName} · {(eng.IsAvailable ? "Available" : "Stub")}",
-                lblBrush,
-                valBrush));
-        }
+        FrameworkElement logSeg = BuildSegmentedRow(
+            "Log Level",
+            [("Info", "Info"), ("Debug", "Debug")],
+            d.General.LogLevel,
+            val => _vm.UpdateDraft(cfg => cfg with { General = cfg.General with { LogLevel = val } }));
+        logSeg.Margin = new Thickness(0);
+        diagBar.Children.Add(logSeg);
+        engineBody.Children.Add(diagBar);
 
         TabAdvanced.Children.Add(engineCard);
 
-        // Row 4: Collapsible config.json Inspector
-        Border inspectorCard = BuildCard(out StackPanel inspBody);
+        // 3. Collapsible config.json Inspector
+        Border inspectorCard = BuildCard(out StackPanel inspBody, marginBottom: 14);
+        inspectorCard.Padding = new Thickness(16, 12, 16, 12);
+        string formattedJson = _vm.GetFormattedDraftJson();
+
         DockPanel inspHdr = new();
         StackPanel inspRight = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        Border validPill = new()
+        Border validBadge = new()
         {
             Background = (Brush)FindResource("MossSoftBrush"),
             BorderBrush = (Brush)FindResource("MossBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(8, 2, 8, 2),
+            Padding = new Thickness(8, 2.5, 8, 2.5),
             Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = "Valid JSON",
-                FontSize = 10.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)FindResource("MossGlowBrush"),
-            },
         };
-        inspRight.Children.Add(validPill);
+        StackPanel validRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Rectangle validGem = BuildMossDiamond(5);
+        validGem.Margin = new Thickness(0, 0, 6, 0);
+        validRow.Children.Add(validGem);
+        validRow.Children.Add(new TextBlock
+        {
+            Text = "Valid JSON",
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("MossGlowBrush"),
+        });
+        validBadge.Child = validRow;
+        inspRight.Children.Add(validBadge);
 
-        Button toggleInsp = new()
+        Button copyJsonBtn = new()
         {
             Style = (Style)FindResource("GhostButtonStyle"),
-            Content = _configInspectorOpen ? "Hide" : "Inspect JSON",
+            Content = "Copy JSON",
             Padding = new Thickness(10, 4, 10, 4),
             FontSize = 11.5,
         };
-        toggleInsp.Click += (_, _) =>
+        copyJsonBtn.Click += (_, _) =>
+        {
+            Clipboard.SetText(formattedJson);
+            ShowToast("Copied draft config.json to clipboard.", false);
+        };
+        inspRight.Children.Add(copyJsonBtn);
+        DockPanel.SetDock(inspRight, Dock.Right);
+        inspHdr.Children.Add(inspRight);
+
+        Button toggleInspBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Padding = new Thickness(10, 4, 10, 4),
+            FontSize = 11.5,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        StackPanel inspBtnContent = new() { Orientation = Orientation.Horizontal };
+        inspBtnContent.Children.Add(new TextBlock
+        {
+            Text = _configInspectorOpen ? "▾ " : "▸ ",
+            FontFamily = new FontFamily("Consolas"),
+        });
+        inspBtnContent.Children.Add(new TextBlock
+        {
+            Text = "config.json",
+            FontFamily = new FontFamily("Consolas"),
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 5, 0),
+        });
+        inspBtnContent.Children.Add(new TextBlock { Text = "Inspector" });
+        toggleInspBtn.Content = inspBtnContent;
+        toggleInspBtn.Click += (_, _) =>
         {
             _configInspectorOpen = !_configInspectorOpen;
             RebuildAdvancedTab();
         };
-        inspRight.Children.Add(toggleInsp);
-        DockPanel.SetDock(inspRight, Dock.Right);
-        inspHdr.Children.Add(inspRight);
-
-        StackPanel inspTitleRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        inspTitleRow.Children.Add(BuildAmberDiamond(6));
-        inspTitleRow.Children.Add(new TextBlock
-        {
-            Text = "CONFIG.JSON INSPECTOR",
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("TextSecondaryBrush"),
-            Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        inspHdr.Children.Add(inspTitleRow);
+        inspHdr.Children.Add(toggleInspBtn);
         inspBody.Children.Add(inspHdr);
 
         if (_configInspectorOpen)
         {
-            string formatted = _vm.GetFormattedDraftJson();
-            StackPanel actions = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 8) };
-            Button copyJsonBtn = new() { Style = (Style)FindResource("AmberOutlineButtonStyle"), Content = "Copy JSON", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
-            copyJsonBtn.Click += (_, _) =>
-            {
-                Clipboard.SetText(formatted);
-                ShowToast("Copied draft config.json to clipboard.", false);
-            };
-            actions.Children.Add(copyJsonBtn);
-            inspBody.Children.Add(actions);
-
             TextBox jsonBox = new()
             {
                 Style = (Style)FindResource("DarkTextBoxStyle"),
-                Text = formatted,
+                Text = formattedJson,
                 IsReadOnly = true,
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 11.5,
                 MaxHeight = 280,
+                Margin = new Thickness(0, 10, 0, 0),
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 AcceptsReturn = true,
@@ -895,6 +1563,73 @@ public sealed partial class CustomizerWindow
 
         TabAdvanced.Children.Add(inspectorCard);
     }
+
+    private Border BuildRuntimeStatusCard(string providerName, string backendSubtitle, string statusLabel, bool isAvailable)
+    {
+        Border tile = new()
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("InputBgBrush"),
+            BorderBrush = (Brush)FindResource("BorderBrushSubtle"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 9, 12, 9),
+        };
+        DockPanel dp = new();
+        StackPanel status = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        Rectangle gem = BuildDiamond(6, isAvailable ? "MossGlowBrush" : "AccentBrush");
+        gem.Margin = new Thickness(0, 0, 7, 0);
+        status.Children.Add(gem);
+        status.Children.Add(new TextBlock
+        {
+            Text = statusLabel,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource(isAvailable ? "MossGlowBrush" : (_isLightMode ? "AccentBrush" : "AccentHighlightBrush")),
+        });
+        DockPanel.SetDock(status, Dock.Right);
+        dp.Children.Add(status);
+
+        StackPanel meta = new() { Margin = new Thickness(0, 0, 10, 0) };
+        meta.Children.Add(new TextBlock
+        {
+            Text = providerName,
+            FontSize = 12.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+        });
+        meta.Children.Add(new TextBlock
+        {
+            Text = backendSubtitle,
+            FontSize = 10.5,
+            FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"),
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        dp.Children.Add(meta);
+        tile.Child = dp;
+        return tile;
+    }
+
+    private DockPanel BuildTabHeaderWithTrailing(string title, string subtitle, UIElement trailing)
+    {
+        DockPanel hdr = new() { Margin = new Thickness(0, 0, 0, 16) };
+        if (trailing is FrameworkElement fe)
+        {
+            fe.VerticalAlignment = VerticalAlignment.Center;
+            fe.Margin = new Thickness(12, 0, 0, 0);
+        }
+
+        DockPanel.SetDock(trailing, Dock.Right);
+        hdr.Children.Add(trailing);
+
+        StackPanel header = BuildPageHeader(title, subtitle);
+        header.Margin = new Thickness(0);
+        hdr.Children.Add(header);
+        return hdr;
+    }
+
+    private static void BorderSpacerTop(double height, Panel parent) =>
+        parent.Children.Add(new Border { Height = height });
 
     private Border BuildPathRow(string label, string path, Geometry icon, Action onOpen)
     {
@@ -908,7 +1643,13 @@ public sealed partial class CustomizerWindow
             Margin = new Thickness(0, 0, 0, 6),
         };
         DockPanel dp = new();
-        Button openBtn = new() { Style = (Style)FindResource("GhostButtonStyle"), Content = "Open", Padding = new Thickness(8, 3, 8, 3), FontSize = 11 };
+        Button openBtn = new()
+        {
+            Style = (Style)FindResource("GhostButtonStyle"),
+            Content = "Open",
+            Padding = new Thickness(9, 3, 9, 3),
+            FontSize = 11,
+        };
         openBtn.Click += (_, _) => onOpen();
         DockPanel.SetDock(openBtn, Dock.Right);
         dp.Children.Add(openBtn);
@@ -920,7 +1661,7 @@ public sealed partial class CustomizerWindow
 
         StackPanel meta = new() { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         meta.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = (Brush)FindResource("TextPrimaryBrush") });
-        meta.Children.Add(new TextBlock { Text = path, FontSize = 10.5, Foreground = (Brush)FindResource("TextMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+        meta.Children.Add(new TextBlock { Text = path, FontSize = 10.5, FontFamily = new FontFamily("Consolas, Segoe UI Variable Text"), Foreground = (Brush)FindResource("TextMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
         dp.Children.Add(meta);
         row.Child = dp;
         return row;
@@ -933,7 +1674,7 @@ public sealed partial class CustomizerWindow
             string target = path;
             if (!Directory.Exists(target) && !File.Exists(target))
             {
-                string? dir = Path.GetDirectoryName(target);
+                string? dir = System.IO.Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(dir))
                 {
                     Directory.CreateDirectory(dir);
@@ -996,11 +1737,28 @@ public sealed partial class CustomizerWindow
         await _vm.ResetToDefaultsAsync().ConfigureAwait(true);
     }
 
-    private static GradientConfig EnsureTwoStops(GradientConfig? source)
+    private static GradientConfig EnsureThreeStops(GradientConfig? source)
     {
-        if (source is not null && source.Stops.Count >= 2)
+        if (source is not null && source.Stops.Count >= 3)
         {
             return source;
+        }
+
+        if (source is not null && source.Stops.Count == 2)
+        {
+            Color c0 = ParseColorOr(source.Stops[0].ColorHex, Color.FromRgb(0xFD, 0xE0, 0x47));
+            Color c2 = ParseColorOr(source.Stops[1].ColorHex, Color.FromRgb(0xEA, 0x58, 0x0C));
+            Color mid = Blend(c0, c2, 0.5);
+            string midHex = string.Create(CultureInfo.InvariantCulture, $"#{mid.R:X2}{mid.G:X2}{mid.B:X2}");
+            return source with
+            {
+                Stops =
+                [
+                    source.Stops[0] with { Offset = 0f },
+                    new GradientStopConfig { Offset = 0.5f, ColorHex = midHex },
+                    source.Stops[1] with { Offset = 1f },
+                ],
+            };
         }
 
         return new GradientConfig
@@ -1009,8 +1767,9 @@ public sealed partial class CustomizerWindow
             AngleDegrees = source?.AngleDegrees ?? 135f,
             Stops =
             [
-                new GradientStopConfig { Offset = 0f, ColorHex = "#252A27" },
-                new GradientStopConfig { Offset = 1f, ColorHex = "#111412" },
+                new GradientStopConfig { Offset = 0f, ColorHex = "#FDE047" },
+                new GradientStopConfig { Offset = 0.5f, ColorHex = "#F59E0B" },
+                new GradientStopConfig { Offset = 1f, ColorHex = "#EA580C" },
             ],
         };
     }
